@@ -6,6 +6,8 @@
  *
  *   node fixtures.mjs setup      # idempotent: re-running reuses what exists and re-issues connections
  *   node fixtures.mjs status     # what exists (no secrets printed)
+ *   node fixtures.mjs reset      # idempotent reset: reject open approvals, revoke connections, new run id, rebuild data and connections
+ *   node fixtures.mjs setup --business qa-sedra-app-1 --partner qa-market   # ONE permanent QA business for all six profiles
  *   node fixtures.mjs teardown   # revoke connections, reject open approvals, remove the members; optional purge
  *   node fixtures.mjs connect-guide P3   # how the owner connects real ChatGPT / Claude to a profile
  *
@@ -23,10 +25,16 @@ import { DIR, loadProfiles } from "./lib/expected-tools.mjs"
 import { DEFAULT_STATE, loadState, saveState, resolveTemplate, varsFor, UnresolvedError } from "./lib/state.mjs"
 import { openDb, lit } from "./lib/verify.mjs"
 import { assertLocalTargets, coreClient, gatewayClient, rid } from "../lib/mcp-client.mjs"
-import { installWriteGuard, allowCreatedBusiness, REAL_BUSINESSES, PERMANENT_QA_BUSINESSES } from "../qa-allowlist.mjs"
+import { installWriteGuard, allowCreatedBusiness, REAL_BUSINESSES, PERMANENT_QA_BUSINESSES, isPermanentQaBusiness } from "../qa-allowlist.mjs"
 import { suiteEmail } from "../lib/qa-suite.mjs"
+import { runPlan } from "./lib/seed.mjs"
 
 const cmd = process.argv[2] ?? "status"
+const argv = process.argv.slice(2)
+const flag = (k) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined }
+/** --business qa-sedra-app-1 [--partner qa-market]: ONE permanent QA business carries all six connection profiles (QA credentials may only be seated on permanent QA businesses). */
+const SHARED = flag("business") ?? null
+const SHARED_PARTNER = flag("partner") ?? null
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
 const GW = (process.env.GATEWAY || "http://localhost:8790").replace(/\/$/, "")
 const SECRET = process.env.DEV_AUTH_SECRET
@@ -40,9 +48,15 @@ assertLocalTargets(GW, BASE)
 installWriteGuard({ base: BASE, also: [GW] })
 const core = coreClient(BASE)
 const gw = gatewayClient(GW)
-const handles = [...Object.values(P.profiles).map((p) => p.handle), P.businesses.partner.handle]
-for (const h of handles) {
-  if (REAL_BUSINESSES.includes(h) || PERMANENT_QA_BUSINESSES.includes(h) || !/^qa-acc-[a-z0-9]+$/.test(h)) throw new Error(`refusing handle ${h}: only qa-acc-* synthetic businesses`)
+if (SHARED) {
+  for (const h of [SHARED, SHARED_PARTNER]) if (!h || !isPermanentQaBusiness(h) || REAL_BUSINESSES.includes(h)) throw new Error(`refusing --business/--partner ${h}: only a permanent QA business (qa-shop, qa-market, qa-sedra-app-1) and never a real business`)
+  if (SHARED === SHARED_PARTNER) throw new Error("--business and --partner must differ")
+  for (const p of Object.values(P.profiles)) p.handle = SHARED
+  P.businesses.partner = { ...P.businesses.partner, handle: SHARED_PARTNER }
+} else {
+  for (const h of [...Object.values(P.profiles).map((p) => p.handle), P.businesses.partner.handle]) {
+    if (REAL_BUSINESSES.includes(h) || PERMANENT_QA_BUSINESSES.includes(h) || !/^qa-acc-[a-z0-9]+$/.test(h)) throw new Error(`refusing handle ${h}: only qa-acc-* synthetic businesses`)
+  }
 }
 
 function guide(pid) {
@@ -61,6 +75,7 @@ async function devSession(email) {
 }
 
 async function ensureTenant(p, admin) {
+  if (SHARED) { const me = await core("GET", `/sedra/app/admin/tenants?q=${p.handle}`, { token: admin }); const f = (me.json?.tenants ?? []).find((x) => x.handle === p.handle); if (!f) throw new Error(`permanent QA business ${p.handle} not found on this stack`); return f.id }
   const body = { handle: p.handle, name: `Acceptance ${p.handle}`, mode: "single", default_locale: "en", test_business: true }
   const r = await core("POST", "/sedra/app/admin/tenants", { token: admin, body })
   const t = r.json?.tenant ?? r.json
@@ -86,24 +101,12 @@ async function ensureOwner(handle, tenantId, admin, key) {
 
 const unwrap = (r) => r.json?.data ?? r.json?.result ?? r.json
 async function seed(pid, p, owner) {
-  const vars = state.profiles[pid].vars
-  const run = async (cap, key, extra = {}) => {
-    const entry = inputs.capabilities?.[cap] ?? inputs[cap]
-    if (!entry) return null
-    let input
-    try { input = resolveTemplate(entry.input, { ...varsFor(state, pid), ...extra, run: state.run, today: new Date().toISOString().slice(0, 10), in30: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10) }) } catch (e) { if (e instanceof UnresolvedError) return null; throw e }
-    const r = await core("POST", `/sedra/app/invoke/${cap}`, { token: owner.token, body: { tenant: p.handle, input, idempotency_key: `acc-seed-${key}-${pid}-${state.run}`.slice(0, 120) } })
-    return r.status === 200 ? unwrap(r) : (console.log(`  seed ${cap} on ${p.handle}: ${r.status} ${r.json?.error?.code ?? ""}`), null)
-  }
-  const cat = await run("catalog.categories.create", "cat")
-  vars.category_id = cat?.id ?? cat?.category?.id
-  const prod = await run("catalog.products.create", "prod", { "own.category_id": vars.category_id })
-  vars.product_id = prod?.id ?? prod?.product?.id
-  const cust = await run("customers.business.create", "cust")
-  vars.customer_id = cust?.id ?? cust?.customer?.id
-  vars.customer_email = `customer-${state.run}@example.com`
-  vars.customer_phone = "+97300000000"
-  // Rows whose creation shapes are not yet verified live stay unset: scenarios needing them report "blocked", never a guess.
+  const st = state.profiles[pid]
+  const failures = await runPlan({ core, owner, handle: p.handle, run: `${state.run}s${pid.toLowerCase()}`, vars: st.vars, log: (m) => console.log(`  seed ${m}`) })
+  st.vars.customer_email = `omar-${state.run}s${pid.toLowerCase()}@acceptance.example.com`
+  st.vars.customer_phone = "+97300000001"
+  st.seed_failures = failures
+  console.log(`  seeded ${Object.keys(st.vars).length} variables, ${failures.length} problem(s)`)
 }
 
 async function connect(pid, p, owner) {
@@ -124,8 +127,9 @@ async function setup() {
     for (const m of p.modules ?? []) await core("POST", `/sedra/app/businesses/${p.handle}/modules/${m}`, { token: admin, body: { enabled: true } })
     await core("POST", `/sedra/app/admin/tenants/${tenantId}/entitlements`, { token: admin, body: { override: { key: "features.ai_integrations", value: true, reason: "acceptance fixture", expires_at: new Date(Date.now() + 7 * 864e5).toISOString() } } })
     const owner = await ensureOwner(p.handle, tenantId, admin, pid.toLowerCase())
+    if (cmd === "reset") state.profiles[pid] = { ...(state.profiles[pid] ?? {}), vars: {} }
     state.profiles[pid] = { ...(state.profiles[pid] ?? {}), handle: p.handle, tenant_id: tenantId, vars: state.profiles[pid]?.vars ?? {} }
-    if (!state.profiles[pid].vars.category_id) await seed(pid, p, owner)
+    if (cmd === "reset" || !state.profiles[pid].vars.category_id) await seed(pid, p, owner)
     try {
       const conn = await connect(pid, p, owner)
       Object.assign(state.profiles[pid], conn)
@@ -174,7 +178,15 @@ async function ensureRestricted(p, owner, admin) {
   return { token: s.access_token, user_id: me.json?.user?.id, email }
 }
 
-async function teardown() {
+/** Idempotent reset: rejects every open approval, revokes live connections, starts a new run id and rebuilds the data and the connections. */
+async function resetEnvironment() {
+  const old = loadState()
+  if (old) { state.owners = old.owners ?? {}; await teardown({ keepState: true }) }
+  state.profiles = {}
+  await setup()
+}
+
+async function teardown({ keepState = false } = {}) {
   const s = loadState()
   if (!s) { console.log("nothing to tear down"); return }
   const admin = SECRET ? (await devSession(SUPER)).access_token : null
@@ -189,17 +201,18 @@ async function teardown() {
     console.log(`  ${p.handle}: connections revoked, ${open.length} approval(s) rejected`)
   }
   // There is no admin tenant delete: the businesses stay (test_business, so reports exclude them) and are suspended when the API allows it.
-  if (admin) for (const p of Object.values(s.profiles ?? {})) await core("POST", `/sedra/app/admin/tenants/${p.tenant_id}`, { token: admin, body: { status: "suspended" } })
+  // permanent QA businesses are never suspended; the synthetic ones are, when the API allows it
+  if (admin && !SHARED && !keepState) for (const p of Object.values(s.profiles ?? {})) await core("POST", `/sedra/app/admin/tenants/${p.tenant_id}`, { token: admin, body: { status: "suspended" } })
   if (process.argv.includes("--purge") && process.env.ACC_DB_URL) {
     const db = openDb(process.env.ACC_DB_URL)   // refuses anything but a local scratch database
     for (const p of Object.values(s.profiles ?? {})) db.run(`delete from foulad_audit_log where tenant_id = ${lit(p.tenant_id)}; delete from foulad_idempotency_record where tenant_id = ${lit(p.tenant_id)}`)
     console.log("  audit and idempotency rows of the synthetic businesses purged from the local scratch database")
   }
-  fs.rmSync(DEFAULT_STATE, { force: true })
-  console.log("state file removed")
+  if (!keepState) { fs.rmSync(DEFAULT_STATE, { force: true }); console.log("state file removed") }
 }
 
 if (cmd === "setup") await setup()
+else if (cmd === "reset") { state.run = rid(); await resetEnvironment() }
 else if (cmd === "teardown") await teardown()
 else if (cmd === "status") {
   const s = loadState()

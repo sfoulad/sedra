@@ -157,3 +157,34 @@ test("synth builds valid minimal values and an alternative payload that differs"
   assert.ok(alt && JSON.stringify(alt) !== JSON.stringify(v))
   assert.equal(alt.kind, "a", "an enumeration is never altered")
 })
+
+test("every fixture variable a ready scenario uses is produced by the seed plan (or is a proposal-only stand-in)", async () => {
+  const { PLAN, PROPOSAL_ONLY_FALLBACKS } = await import("./seed-plan.mjs")
+  const produced = new Set(Object.keys(PROPOSAL_ONLY_FALLBACKS).concat(["customer_email", "customer_phone"]))
+  for (const e of PLAN) for (const sfxCopy of e.copies) for (const st of e.steps) {
+    for (const k of Object.keys(st.capture ?? {})) produced.add(k.replace("{sfx}", sfxCopy))
+    for (const k of Object.keys(st.set ?? {})) produced.add(k)
+  }
+  const used = new Set()
+  for (const s of cat.scenarios.filter((x) => x.status === "ready")) for (const m of JSON.stringify(s).matchAll(/\{\{own\.([a-z0-9_#]+)\}\}/g)) used.add(m[1])
+  const missing = [...used].filter((v) => !produced.has(v))
+  assert.deepEqual(missing, [])
+})
+
+test("the shared-business mode refuses real and non-permanent businesses", () => {
+  assert.throws(() => execFileSync("node", [path.join(DIR, "fixtures.mjs"), "setup", "--business", "foulad-store", "--partner", "qa-market"], { stdio: "pipe", env: { ...process.env, GATEWAY: "http://localhost:8790", BASE_URL: "http://localhost:9000" } }), /refusing/)
+})
+
+test("the acceptance package and the runbook tables are current, and the package holds no secret", () => {
+  execFileSync("node", [path.join(DIR, "build-package.mjs"), "--check"], { stdio: "pipe" })
+  execFileSync("node", [path.join(DIR, "runbook.mjs"), "--check"], { stdio: "pipe" })
+  const zipPath = path.resolve(DIR, "../../../docs/mcp-acceptance-package/sedra-mcp-acceptance-package.zip")
+  return import("./lib/zip.mjs").then(({ unzip }) => {
+    const files = unzip(fs.readFileSync(zipPath))
+    for (const need of ["OWNER-INSTRUCTIONS.md", "OWNER-INSTRUCTIONS.ar.md", "prompts.en.csv", "prompts.ar.csv", "benchmark-prompts.csv", "evidence/evidence-template.csv", "scorer/report.mjs", "MANIFEST.json"]) assert.ok(files.has(need), need)
+    for (const [name, data] of files) assert.ok(!/(eyJ[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,}|Bearer [A-Za-z0-9._-]{20,}|DEV_AUTH_SECRET=\S+)/.test(data.toString()), `secret-like text in ${name}`)
+    const en = files.get("prompts.en.csv").toString().trim().split("\n").length - 1
+    assert.ok(en >= 111)
+    assert.ok(/[\u0600-\u06ff]/.test(files.get("prompts.ar.csv").toString()))
+  })
+})

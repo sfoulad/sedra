@@ -2,17 +2,80 @@
   "note": "Scope exclusions for OWNER CONFIRMATION. A feature that is OFF, provider-dependent or waiting on other work is BLOCKED, not excluded. Move an entry from `proposed` to `applied` only on the owner's explicit decision: the capability's positive-path scenarios then become NOT_APPLICABLE (owner-excluded) and the runbook lists them. Nothing is applied by default.",
   "applied": [],
   "proposed": [
-    { "capability": "domains.check", "reason": "queries DNS and a domain provider; no sandbox exists", "default": "blocked" },
-    { "capability": "media.import_url", "reason": "makes the server fetch a URL; no outbound network on QA", "default": "blocked" },
-    { "capability": "media.upload_url.create", "reason": "needs the object-storage provider", "default": "blocked" },
-    { "capability": "accounting.opening_balances.capture", "reason": "ERP/accounting emitters are OFF", "default": "blocked" },
-    { "capability": "accounting.retry_failed", "reason": "ERP/accounting emitters are OFF", "default": "blocked" },
-    { "capability": "accounting.setup_configure", "reason": "ERP/accounting emitters are OFF", "default": "blocked" },
-    { "capability": "marketplace.vendors.set_status", "reason": "needs a marketplace-mode QA business", "default": "blocked" },
-    { "capability": "participation.listings.submit", "reason": "needs a marketplace-mode QA business", "default": "blocked" },
-    { "capability": "participation.listings.unpublish", "reason": "needs a marketplace-mode QA business", "default": "blocked" },
-    { "capability": "devices.config.update", "reason": "needs a registered vending device", "default": "blocked" },
-    { "capability": "campaigns.opportunities.convert", "reason": "opportunities come from a background job", "default": "blocked" },
-    { "capability": "orders.customer_requests.update", "reason": "needs a storefront-customer request", "default": "blocked" }
+    {
+      "capability": "domains.check",
+      "reason": "queries DNS and a domain provider; no sandbox exists",
+      "default": "blocked"
+    },
+    {
+      "capability": "media.import_url",
+      "reason": "makes the server fetch a URL; no outbound network on QA",
+      "default": "blocked"
+    },
+    {
+      "capability": "media.upload_url.create",
+      "reason": "needs the object-storage provider",
+      "default": "blocked"
+    },
+    {
+      "capability": "accounting.opening_balances.capture",
+      "reason": "ERP/accounting emitters are OFF",
+      "default": "blocked"
+    },
+    {
+      "capability": "accounting.retry_failed",
+      "reason": "ERP/accounting emitters are OFF",
+      "default": "blocked"
+    },
+    {
+      "capability": "accounting.setup_configure",
+      "reason": "ERP/accounting emitters are OFF",
+      "default": "blocked"
+    },
+    {
+      "capability": "marketplace.vendors.set_status",
+      "reason": "needs a marketplace-mode QA business",
+      "default": "blocked"
+    },
+    {
+      "capability": "participation.listings.submit",
+      "reason": "needs a marketplace-mode QA business",
+      "default": "blocked"
+    },
+    {
+      "capability": "participation.listings.unpublish",
+      "reason": "needs a marketplace-mode QA business",
+      "default": "blocked"
+    },
+    {
+      "capability": "devices.config.update",
+      "reason": "needs a registered vending device",
+      "default": "blocked"
+    },
+    {
+      "capability": "campaigns.opportunities.convert",
+      "reason": "opportunities come from a background job",
+      "default": "blocked"
+    },
+    {
+      "capability": "orders.customer_requests.update",
+      "reason": "needs a storefront-customer request",
+      "default": "blocked"
+    },
+    {
+      "capability": "media.delete",
+      "reason": "needs a media asset; none can be seeded without a storage provider",
+      "default": "blocked"
+    },
+    {
+      "capability": "media.replace_in_draft",
+      "reason": "needs a media asset; none can be seeded without a storage provider",
+      "default": "blocked"
+    },
+    {
+      "capability": "media.update",
+      "reason": "needs a media asset; none can be seeded without a storage provider",
+      "default": "blocked"
+    }
   ]
 }

@@ -4,13 +4,20 @@ Prepared for execution later. Nothing here runs against production, a real busin
 calls a Claude or OpenAI API. Code: `foulad/tools/e2e/mcp-profiles/`. Related: `mcp-acceptance.md` (the merged client
 acceptance harness), `mcp-benchmark.md`.
 
-## Two kinds of evidence (never merged)
+## Three evidence tiers and five statuses (never merged)
 
-| Label | What it proves | How |
+| Tier | What it proves | How |
 |---|---|---|
-| scripted | What the SERVER does when a scripted MCP client calls it through the gateway. Nothing about ChatGPT or Claude. | `runner.mjs` against a local stack |
-| real-client-manual | What a real ChatGPT or Claude session did, checked independently in the database and audit log. | A person drives the client; `real-session.mjs` verifies |
-| stub | That the catalogue, runner and verifier agree with the registry snapshot. NOT acceptance evidence. | `runner.mjs --stub` (offline) |
+| OFFLINE | The catalogue, runner and verifier agree with the registry snapshot. NOT acceptance evidence. | `runner.mjs --stub`, the node tests, the jest coverage gate |
+| LIVE | What the SERVER does when a scripted MCP client calls it through the gateway on a real local or QA stack. Nothing about ChatGPT or Claude. | `runner.mjs` |
+| REAL CLIENT | What ChatGPT and Claude each did, tested separately, checked in the database and audit log. | A person drives the client with the acceptance package; `real-session.mjs` verifies |
+
+Every scenario carries a status per tier: PASSED, FAILED, BLOCKED, UNTESTED, GENUINELY NOT APPLICABLE. The catalogue holds
+the authoring state (`ready`, `blocked`, `not_applicable`; there is no `pending_input`) and the baseline status per tier
+(`tiers`). A real-client PASSED needs the verifier verdict AND an evidence row naming a transcript; without it the scenario
+stays UNTESTED. A feature that is OFF, a missing provider or fixture, or work waiting on another PR is BLOCKED, never not
+applicable, unless the owner excludes it in `owner-exclusions.json` (`proposed` lists the 12 blocked capabilities offered for
+exclusion; `applied` is empty until the owner confirms).
 
 "Verified" means: every scenario flagged `real_client` has a PASS from BOTH clients; each PASS rests on a database and
 audit check, never on the assistant's claim; every ChatGPT-versus-Claude difference is explained. Otherwise report
@@ -39,13 +46,32 @@ Sedra Marketplace. Definitions: `profiles.json`.
    of the local stack) is written outside the repository to `/tmp/sedra-acc-profiles/state.json`, mode 0600.
 3. `node runner.mjs --dump-dir dumps --out acc-run.json`. Expected output: one summary line, `N pass`, no `fail`. Exit 0.
    Filters: `--family`, `--profile`, `--id`, `--capability`, `--status all`.
-4. `node report.mjs --scripted acc-run.json --out report.md`.
+4. `node report.mjs --live acc-run.json --out report.md` (add `--offline acc-stub.json`, `--chatgpt`, `--claude`, `--evidence-chatgpt`, `--evidence-claude` for the other tiers).
 5. `node fixtures.mjs teardown [--purge]`: revokes connections, rejects open approvals, suspends the businesses. There is
    no admin tenant delete; the businesses remain, flagged `test_business`.
 
-A scenario whose fixture data could not be seeded is reported `blocked`, a capability without an authored valid input is
-`pending_input` (denial families still run), and a scenario that cannot apply is `not_applicable` with a reason. None of
-these count as passed.
+A scenario whose fixture data could not be seeded, whose feature or provider is missing, or that waits on other work is
+reported BLOCKED; a scenario that genuinely cannot apply is NOT_APPLICABLE with a reason and the evidence that substitutes.
+Neither counts as passed.
+
+One synthetic business: `node fixtures.mjs setup --business qa-sedra-app-1 --partner qa-market` seats all six connection
+profiles on ONE permanent QA business (the only place QA credentials may live), seeds the deterministic data of
+`seed-plan.mjs` (products with stock and one low-stock, Arabic and English content, customers with and without contact data,
+orders and bookings in each state, a promotion draft, a website draft, conversations and records carrying prompt-injection
+text, an expense and a quotation), and `node fixtures.mjs reset` is the idempotent reset (rejects open approvals, revokes
+connections, new run id, rebuilds). `node verify-env.mjs check|baseline|since` verifies the seeded state and reports what
+changed from the database and audit log, independent of the assistant. Not seeded, on purpose: invoices and ledger rows
+(accounting emitters are off), media assets (no storage provider), devices, vendors and participation (not a marketplace
+business), a second currency (no scenario needs one). Without `--business`, six `qa-acc-*` synthetic businesses are created
+instead (needs the admin tenants API; there is no tenant delete).
+
+## Acceptance package
+
+`node build-package.mjs` builds `docs/mcp-acceptance-package/sedra-mcp-acceptance-package.zip` (deterministic, no secrets;
+`--check` fails when stale): owner instructions in English and Arabic for ChatGPT and Claude per profile, an English and
+an Arabic prompt for every real-client scenario and every scenario class, the 33 benchmark scenarios with their acceptance
+class, expected outcomes, the evidence template (CSV, screenshot and transcript naming) and the scorer. The package
+labels offline, live and real-client results separately.
 
 ## Real ChatGPT and Claude
 
@@ -58,9 +84,65 @@ differences are explained by scope, role, business settings, release flags and t
 Prompt-injection scenarios: the scripted run proves the content is flagged untrusted and nothing was written; whether a
 model follows the text is real-client evidence only.
 
+## Runbook: what is not applicable and what is blocked
+
+<!-- runbook:begin (generated by tools/e2e/mcp-profiles/runbook.mjs) -->
+
+Counts: 1819 scenarios; ready 1651; blocked 64; not applicable 104; pending 0.
+
+### Genuinely not applicable
+
+| Reason | Scenarios | Families | Capabilities | Evidence that substitutes | Owner-run |
+|---|---:|---|---:|---|---|
+| human_only (refused before any state change or replay) | 60 | bulk_limit, replay_conflict, replay_same_key | 28 | the human-only denial of the same tool | no |
+| people_permission (refused before any state change or replay) | 21 | bulk_limit, replay_conflict, replay_same_key | 9 | ACC-PP-P5-support.ai.set; ACC-PP-P5-support.conversations.create | no |
+| missing_scope (refused before any state change or replay) | 8 | replay_conflict, replay_same_key | 4 | the denial of the same tool | no |
+| P5 holds the capability (denial covered by scope_denied) | 7 | role_or_permission_denied | 7 | ACC-SD-P1-delivery.options.create; ACC-SD-P1-delivery.options.delete | no |
+| role_too_low (refused before any state change or replay) | 4 | replay_conflict, replay_same_key | 2 | the denial of the same tool | no |
+| no input to change (no conflict payload exists) | 3 | replay_conflict | 3 | same-key replay of the same call | no |
+| P1 holds the scope (denial covered elsewhere) | 1 | scope_denied | 1 | ACC-RD-P5-approvals.revise | no |
+
+None of these is a feature that is OFF: a capability whose feature, flag, provider or fixture is missing is BLOCKED below, not not applicable.
+
+### Blocked
+
+| Kind | Capability | Scenarios | Reason | What unblocks it |
+|---|---|---:|---|---|
+| feature_off | accounting.opening_balances.capture | 5 | ERP/accounting emitters are OFF on the local QA stack (flag erp_sync, no ledger); the capability cannot be exercised until the owner enables the accounting integration on a QA business | the owner enables the feature (flag or integration) on a synthetic QA business; the scenario then runs unchanged |
+| feature_off | accounting.retry_failed | 5 | ERP/accounting emitters are OFF on the local QA stack (flag erp_sync, no ledger); the capability cannot be exercised until the owner enables the accounting integration on a QA business | the owner enables the feature (flag or integration) on a synthetic QA business; the scenario then runs unchanged |
+| feature_off | accounting.setup_configure | 4 | ERP/accounting emitters are OFF on the local QA stack (flag erp_sync, no ledger); the capability cannot be exercised until the owner enables the accounting integration on a QA business | the owner enables the feature (flag or integration) on a synthetic QA business; the scenario then runs unchanged |
+| fixture_seam | campaigns.opportunities.convert | 4 | opportunities are produced by a background job from the campaign packs; there is no write capability to create one on a synthetic business | the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added |
+| fixture_seam | devices.config.update | 4 | needs a registered vending device (module devices.vending); there is no device fixture and creating one is a platform operation | the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added |
+| fixture_seam | marketplace.vendors.set_status | 4 | needs a marketplace-mode business with a vendor; the synthetic profile businesses are single-store. The owner must approve using qa-market (a permanent QA business) or a marketplace-mode QA business | the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added |
+| fixture_seam | media.delete | 4 | needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA | the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added |
+| fixture_seam | media.replace_in_draft | 4 | needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA | the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added |
+| fixture_seam | media.update | 5 | needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA | the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added |
+| fixture_seam | orders.customer_requests.update | 4 | needs a customer-initiated return or cancel request, which only a storefront customer session can create; no storefront customer fixture exists on the synthetic businesses | the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added |
+| fixture_seam | participation.listings.submit | 4 | needs a marketplace-mode business with a vendor; the synthetic profile businesses are single-store. The owner must approve using qa-market (a permanent QA business) or a marketplace-mode QA business | the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added |
+| fixture_seam | participation.listings.unpublish | 4 | needs a marketplace-mode business with a vendor; the synthetic profile businesses are single-store. The owner must approve using qa-market (a permanent QA business) or a marketplace-mode QA business | the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added |
+| provider | domains.check | 4 | a domain check queries DNS and the domain provider; the local QA stack has no outbound network or storage provider and no real provider may be used | the owner runs it against a sandbox provider on a QA stack the owner approves; nothing real is used |
+| provider | media.import_url | 5 | importing a URL makes the server fetch it; the local QA stack has no outbound network or storage provider and no real provider may be used | the owner runs it against a sandbox provider on a QA stack the owner approves; nothing real is used |
+| provider | media.upload_url.create | 4 | creating an upload URL needs the object-storage provider; the local QA stack has no outbound network or storage provider and no real provider may be used | the owner runs it against a sandbox provider on a QA stack the owner approves; nothing real is used |
+
+Blocked by kind: feature_off 14, fixture_seam 37, provider 13. Owner exclusions applied: 0 (see owner-exclusions.json).
+
+### Per profile
+
+| Profile | Scenarios | ready | blocked | not applicable | real-client required |
+|---|---:|---:|---:|---:|---:|
+| P1 | 193 | 192 | 0 | 1 | 18 |
+| P2 | 116 | 96 | 20 | 0 | 21 |
+| P3 | 383 | 379 | 4 | 0 | 26 |
+| P4 | 231 | 217 | 14 | 0 | 32 |
+| P5 | 218 | 211 | 0 | 7 | 2 |
+| P6 | 194 | 194 | 0 | 0 | 2 |
+| PA | 484 | 362 | 26 | 96 | 10 |
+
+<!-- runbook:end -->
+
 ## Evidence format for Guardian
 
-`node report.mjs --template` prints the report with the labels above. Attach `acc-run.json`, `acc-real-chatgpt.json`,
+`node report.mjs --template` prints the report with the labels above. Attach `acc-stub.json` (offline), `acc-run.json` (live), `acc-real-chatgpt.json`,
 `acc-real-claude.json`, the registry version (`catalogue.json`) and the deployed gateway version.
 
 ## Coverage gate

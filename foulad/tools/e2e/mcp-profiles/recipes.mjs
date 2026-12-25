@@ -97,10 +97,10 @@ export const RECIPES = {
 
   "locations.address.set": D({ location_id: own("location_id"), address: { country_code: "BH", area: "Manama", block: "304", road: "10", building: "12" } }),
   "marketplace.vendors.set_status": { in: {}, blocked: NO_MKT },
-  "media.delete": D({ id: own("media_id") }, { consumes: ["media_id"] }),
+  "media.delete": { in: {}, blocked: { kind: "fixture_seam", reason: "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA" } },
   "media.import_url": { in: {}, blocked: NO_NET("importing a URL makes the server fetch it") },
-  "media.replace_in_draft": D({ from_url: "https://example.com/acc-old.jpg", to_asset_id: own("media_id") }),
-  "media.update": D({ id: own("media_id"), title: "Acceptance media {{run}}" }),
+  "media.replace_in_draft": { in: {}, blocked: { kind: "fixture_seam", reason: "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA" } },
+  "media.update": { in: {}, blocked: { kind: "fixture_seam", reason: "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA" } },
   "media.upload_url.create": { in: {}, blocked: NO_NET("creating an upload URL needs the object-storage provider") },
 
   // memory (business_workspace)

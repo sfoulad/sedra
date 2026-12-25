@@ -25,7 +25,9 @@ export function loadEntries(snapshot) {
         const input = synth(schema, { over: r.in })
         const gate = cap.approval_class
         const outcome = r.out ?? (gate === "approval" || gate === "proposal" ? "approval_created" : "allowed")
-        const alt = r.noAlt ? null : (r.alt ?? deriveAlt(input, schema))
+        const ALT_LITERAL = { booking_location_id: "bloc_01ARZ3NDEKTSV4RRFFQ69G5FAW", quotation_id: "quo_0123456789abcdef0124", sku: "ACC-ALT-{{RUN}}" }
+        const fixAlt = (a) => (a ? JSON.parse(JSON.stringify(a).replace(/\{\{own\.([a-z0-9_]+)#dr\}\}/g, (m, v) => ((r.consumes ?? []).includes(v) ? m : ALT_LITERAL[v] ?? "acc_{{run}}_alt"))) : a)
+        const alt = r.noAlt ? null : fixAlt(r.alt ?? deriveAlt(input, schema))
         if (!alt && !r.noAlt) throw new Error("no alternative payload could be derived: add alt to the recipe")
         const db = r.db ?? (outcome === "approval_created" ? { mode: "only_approval" } : { mode: "changed_own_only" })
         e = { outcome, input, alt, noAlt: !!r.noAlt, db, consumes: r.consumes ?? [], pre: r.pre ?? [], profile: r.profile, note: r.note, assumed: !!r.assumed }

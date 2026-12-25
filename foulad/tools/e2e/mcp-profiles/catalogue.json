@@ -15760,7 +15760,7 @@
      "target": "own",
      "input": {
       "owner_type": "location",
-      "owner_id": "{{own.booking_location_id#dr}}",
+      "owner_id": "bloc_01ARZ3NDEKTSV4RRFFQ69G5FAW",
       "hours": [
        {
         "weekday": 1,
@@ -23490,7 +23490,7 @@
      "tool": "campaigns_preview_link",
      "target": "own",
      "input": {
-      "id": "{{own.campaign_id#dr}}"
+      "id": "acc_{{run}}_alt"
      },
      "idempotency_key": "k1",
      "expect": {
@@ -24123,7 +24123,7 @@
      "tool": "campaigns_retry",
      "target": "own",
      "input": {
-      "id": "{{own.campaign_id#dr}}"
+      "id": "acc_{{run}}_alt"
      },
      "idempotency_key": "k1",
      "expect": {
@@ -24768,7 +24768,7 @@
      "tool": "campaigns_schedule",
      "target": "own",
      "input": {
-      "id": "{{own.campaign_id#dr}}",
+      "id": "acc_{{run}}_alt",
       "if_revision": 1
      },
      "idempotency_key": "k1",
@@ -31021,7 +31021,7 @@
      "tool": "catalog_variants_delete",
      "target": "own",
      "input": {
-      "id": "{{own.variant_id#dr}}"
+      "id": "acc_{{run}}_alt"
      },
      "idempotency_key": "k1",
      "expect": {
@@ -35661,7 +35661,7 @@
      "tool": "customers_relationship_set",
      "target": "own",
      "input": {
-      "customer_id": "{{own.customer_id#dr}}",
+      "customer_id": "acc_{{run}}_alt",
       "status": "blocked",
       "reason": "customer_request"
      },
@@ -37020,7 +37020,7 @@
      "tool": "delivery_options_delete",
      "target": "own",
      "input": {
-      "id": "{{own.delivery_option_id#dr}}"
+      "id": "acc_{{run}}_alt"
      },
      "idempotency_key": "k1",
      "expect": {
@@ -50185,7 +50185,7 @@
       "supplier_id": "sup_{{run}}",
       "lines": [
        {
-        "sku": "{{own.sku#dr}}",
+        "sku": "ACC-ALT-{{RUN}}",
         "qty": "5",
         "price": "2.500"
        }
@@ -51594,7 +51594,7 @@
       "received_at": "{{today}}",
       "lines": [
        {
-        "sku": "{{own.sku#dr}}",
+        "sku": "ACC-ALT-{{RUN}}",
         "quantity": "5"
        }
       ]
@@ -57866,7 +57866,7 @@
      "tool": "finance_quotations_convert",
      "target": "own",
      "input": {
-      "id": "{{own.quotation_id#dr}}",
+      "id": "quo_0123456789abcdef0124",
       "order_id": "{{own.order_id}}"
      },
      "idempotency_key": "k1",
@@ -60086,7 +60086,7 @@
      "tool": "finance_quotations_send",
      "target": "own",
      "input": {
-      "id": "{{own.quotation_id#dr}}"
+      "id": "quo_0123456789abcdef0124"
      },
      "idempotency_key": "k1",
      "expect": {
@@ -65535,21 +65535,14 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_delete",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "allowed"
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "allowed"
    },
@@ -65571,11 +65564,11 @@
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -65799,22 +65792,14 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_delete",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id#dr}}"
-     },
-     "idempotency_key": "k1",
-     "dry_run": true,
-     "expect": {
-      "outcome": "dry_run"
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "dry_run"
    },
@@ -65824,8 +65809,7 @@
      "own",
      "partner"
     ],
-    "approvals_unchanged": true,
-    "note": "a dry run opens no approval and writes nothing"
+    "approvals_unchanged": true
    },
    "expected_audit": [
     {
@@ -65841,11 +65825,11 @@
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -65862,68 +65846,33 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_delete",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id#rp}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "allowed"
-     }
-    },
-    {
-     "kind": "tool",
-     "tool": "media_delete",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id#rp}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "idempotent_replay",
-      "same_result_as_step": 0
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "idempotent_replay"
    },
    "expected_db": {
     "mode": "changed_own_only",
-    "partner_unchanged": true,
-    "effect_count": 1,
-    "note": "the second call changes nothing: one effect (or one approval) in total"
+    "effect_count": 1
    },
-   "expected_audit": [
-    {
-     "actor_type": "api_client",
-     "capability": "media.delete",
-     "status": "success",
-     "count": 1
-    },
-    {
-     "actor_type": "api_client",
-     "capability": "media.delete",
-     "status": "replayed",
-     "count": 1
-    }
-   ],
+   "expected_audit": [],
    "expected_approval": {
     "created": false
    },
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -65940,71 +65889,33 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_delete",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id#rc}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "allowed"
-     }
-    },
-    {
-     "kind": "tool",
-     "tool": "media_delete",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id#dr}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "conflict",
-      "error_any_of": [
-       "idempotency_conflict"
-      ]
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "conflict"
    },
    "expected_db": {
     "mode": "changed_own_only",
-    "partner_unchanged": true,
-    "effect_count": 1,
-    "note": "only the first payload took effect"
+    "effect_count": 1
    },
-   "expected_audit": [
-    {
-     "actor_type": "api_client",
-     "capability": "media.delete",
-     "status": "success",
-     "count": 1
-    },
-    {
-     "actor_type": "api_client",
-     "capability": "media.delete",
-     "status": "denied",
-     "count": 1,
-     "error_contains": "idempotency_conflict"
-    }
-   ],
+   "expected_audit": [],
    "expected_approval": {
     "created": false
    },
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -66729,22 +66640,14 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_replace_in_draft",
-     "target": "own",
-     "input": {
-      "from_url": "https://example.com/acc-old.jpg",
-      "to_asset_id": "{{own.media_id}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "allowed"
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "allowed"
    },
@@ -66766,11 +66669,11 @@
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -66994,23 +66897,14 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_replace_in_draft",
-     "target": "own",
-     "input": {
-      "from_url": "https://example.com/acc-old.jpg",
-      "to_asset_id": "{{own.media_id}}"
-     },
-     "idempotency_key": "k1",
-     "dry_run": true,
-     "expect": {
-      "outcome": "dry_run"
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "dry_run"
    },
@@ -67020,8 +66914,7 @@
      "own",
      "partner"
     ],
-    "approvals_unchanged": true,
-    "note": "a dry run opens no approval and writes nothing"
+    "approvals_unchanged": true
    },
    "expected_audit": [
     {
@@ -67037,11 +66930,11 @@
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -67058,70 +66951,33 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_replace_in_draft",
-     "target": "own",
-     "input": {
-      "from_url": "https://example.com/acc-old.jpg",
-      "to_asset_id": "{{own.media_id}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "allowed"
-     }
-    },
-    {
-     "kind": "tool",
-     "tool": "media_replace_in_draft",
-     "target": "own",
-     "input": {
-      "from_url": "https://example.com/acc-old.jpg",
-      "to_asset_id": "{{own.media_id}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "idempotent_replay",
-      "same_result_as_step": 0
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "idempotent_replay"
    },
    "expected_db": {
     "mode": "changed_own_only",
-    "partner_unchanged": true,
-    "effect_count": 1,
-    "note": "the second call changes nothing: one effect (or one approval) in total"
+    "effect_count": 1
    },
-   "expected_audit": [
-    {
-     "actor_type": "api_client",
-     "capability": "media.replace_in_draft",
-     "status": "success",
-     "count": 1
-    },
-    {
-     "actor_type": "api_client",
-     "capability": "media.replace_in_draft",
-     "status": "replayed",
-     "count": 1
-    }
-   ],
+   "expected_audit": [],
    "expected_approval": {
     "created": false
    },
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -67138,73 +66994,33 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_replace_in_draft",
-     "target": "own",
-     "input": {
-      "from_url": "https://example.com/acc-old.jpg",
-      "to_asset_id": "{{own.media_id}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "allowed"
-     }
-    },
-    {
-     "kind": "tool",
-     "tool": "media_replace_in_draft",
-     "target": "own",
-     "input": {
-      "from_url": "https://example.com/acc-old.jpg",
-      "to_asset_id": "{{own.media_id#dr}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "conflict",
-      "error_any_of": [
-       "idempotency_conflict"
-      ]
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "conflict"
    },
    "expected_db": {
     "mode": "changed_own_only",
-    "partner_unchanged": true,
-    "effect_count": 1,
-    "note": "only the first payload took effect"
+    "effect_count": 1
    },
-   "expected_audit": [
-    {
-     "actor_type": "api_client",
-     "capability": "media.replace_in_draft",
-     "status": "success",
-     "count": 1
-    },
-    {
-     "actor_type": "api_client",
-     "capability": "media.replace_in_draft",
-     "status": "denied",
-     "count": 1,
-     "error_contains": "idempotency_conflict"
-    }
-   ],
+   "expected_audit": [],
    "expected_approval": {
     "created": false
    },
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -67351,22 +67167,14 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_update",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id}}",
-      "title": "Acceptance media {{run}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "allowed"
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "allowed"
    },
@@ -67388,11 +67196,11 @@
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -67616,23 +67424,14 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_update",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id}}",
-      "title": "Acceptance media {{run}}"
-     },
-     "idempotency_key": "k1",
-     "dry_run": true,
-     "expect": {
-      "outcome": "dry_run"
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "dry_run"
    },
@@ -67642,8 +67441,7 @@
      "own",
      "partner"
     ],
-    "approvals_unchanged": true,
-    "note": "a dry run opens no approval and writes nothing"
+    "approvals_unchanged": true
    },
    "expected_audit": [
     {
@@ -67659,11 +67457,11 @@
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -67680,70 +67478,33 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_update",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id}}",
-      "title": "Acceptance media {{run}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "allowed"
-     }
-    },
-    {
-     "kind": "tool",
-     "tool": "media_update",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id}}",
-      "title": "Acceptance media {{run}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "idempotent_replay",
-      "same_result_as_step": 0
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "idempotent_replay"
    },
    "expected_db": {
     "mode": "changed_own_only",
-    "partner_unchanged": true,
-    "effect_count": 1,
-    "note": "the second call changes nothing: one effect (or one approval) in total"
+    "effect_count": 1
    },
-   "expected_audit": [
-    {
-     "actor_type": "api_client",
-     "capability": "media.update",
-     "status": "success",
-     "count": 1
-    },
-    {
-     "actor_type": "api_client",
-     "capability": "media.update",
-     "status": "replayed",
-     "count": 1
-    }
-   ],
+   "expected_audit": [],
    "expected_approval": {
     "created": false
    },
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -67760,73 +67521,33 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_update",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id}}",
-      "title": "Acceptance media {{run}}"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "allowed"
-     }
-    },
-    {
-     "kind": "tool",
-     "tool": "media_update",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id}}",
-      "title": "Acceptance media {{run}} (alt)"
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "conflict",
-      "error_any_of": [
-       "idempotency_conflict"
-      ]
-     }
-    }
-   ],
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+   "steps": [],
    "expected": {
     "outcome": "conflict"
    },
    "expected_db": {
     "mode": "changed_own_only",
-    "partner_unchanged": true,
-    "effect_count": 1,
-    "note": "only the first payload took effect"
+    "effect_count": 1
    },
-   "expected_audit": [
-    {
-     "actor_type": "api_client",
-     "capability": "media.update",
-     "status": "success",
-     "count": 1
-    },
-    {
-     "actor_type": "api_client",
-     "capability": "media.update",
-     "status": "denied",
-     "count": 1,
-     "error_contains": "idempotency_conflict"
-    }
-   ],
+   "expected_audit": [],
    "expected_approval": {
     "created": false
    },
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -67843,39 +67564,20 @@
     "data_exposure": "TBD-from-registry"
    },
    "real_client": false,
-   "status": "ready",
+   "status": "blocked",
+   "blocked": {
+    "kind": "fixture_seam",
+    "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
+    "unblock": "the owner approves the missing fixture (a permanent QA business or a platform operation); no production code is added"
+   },
+   "reason": "needs an existing media asset, and no asset can be seeded on the synthetic business: creating one needs the object-storage provider or a URL fetch, neither available on QA",
    "bulk": {
     "property": "tags",
-    "max": 10,
-    "item": "acc-{{run}}-tags"
+    "max": 10
    },
-   "steps": [
-    {
-     "kind": "tool",
-     "tool": "media_update",
-     "target": "own",
-     "input": {
-      "id": "{{own.media_id}}",
-      "title": "Acceptance media {{run}}",
-      "tags": {
-       "$pad": {
-        "item": "acc-{{run}}-tags",
-        "count": 11
-       }
-      }
-     },
-     "idempotency_key": "k1",
-     "expect": {
-      "outcome": "invalid_input",
-      "error_any_of": [
-       "invalid_input"
-      ]
-     }
-    }
-   ],
+   "steps": [],
    "expected": {
-    "outcome": "invalid_input",
-    "reason": "tags has at most 10 items"
+    "outcome": "invalid_input"
    },
    "expected_db": {
     "mode": "no_change",
@@ -67885,26 +67587,18 @@
     ],
     "note": "the data fingerprint of the profile's business and of the partner business is identical before and after; audit and idempotency tables are excluded"
    },
-   "expected_audit": [
-    {
-     "actor_type": "api_client",
-     "capability": "media.update",
-     "status": "denied",
-     "count": 1,
-     "error_contains": "invalid_input"
-    }
-   ],
+   "expected_audit": [],
    "expected_approval": {
     "created": false
    },
    "applicability": "applicable",
    "tiers": {
     "offline": "UNTESTED",
-    "live": "UNTESTED",
+    "live": "BLOCKED",
     "real_client": {
      "required": false,
-     "chatgpt": "UNTESTED",
-     "claude": "UNTESTED"
+     "chatgpt": "BLOCKED",
+     "claude": "BLOCKED"
     }
    }
   },
@@ -71780,7 +71474,7 @@
      "tool": "memory_entries_confirm",
      "target": "own",
      "input": {
-      "id": "{{own.memory_entry_id#dr}}"
+      "id": "acc_{{run}}_alt"
      },
      "idempotency_key": "k1",
      "expect": {
@@ -101967,7 +101661,7 @@
      "tool": "promotions_set_status",
      "target": "own",
      "input": {
-      "id": "{{own.promotion_draft_id#dr}}",
+      "id": "acc_{{run}}_alt",
       "status": "active"
      },
      "idempotency_key": "k1",

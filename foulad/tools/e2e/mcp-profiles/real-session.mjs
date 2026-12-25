@@ -3,7 +3,7 @@
  * Independent verification of a REAL ChatGPT or Claude session. The assistant drives one scenario in its own chat; this
  * script looks only at the database and the audit log, never at what the assistant said it did.
  *
- *   node real-session.mjs list [--client chatgpt|claude]           # scenarios flagged real_client, with the prompt to paste
+ *   node real-session.mjs list [--lang en|ar]           # scenarios flagged real_client, with the prompt to paste
  *   node real-session.mjs begin <scenario-id>                      # snapshot the profile business and the partner
  *   node real-session.mjs end   <scenario-id> --client chatgpt --tools-seen N [--note "..."]  # verify and record
  * Results are appended to ./acc-real-<client>.json with provenance "real-client-manual". Needs the same env as runner.mjs
@@ -14,6 +14,7 @@ import path from "node:path"
 import { DIR } from "./lib/expected-tools.mjs"
 import { loadState, varsFor, resolveTemplate, UnresolvedError } from "./lib/state.mjs"
 import { openDb, begin, evaluate } from "./lib/verify.mjs"
+import { promptFor } from "./lib/prompts.mjs"
 
 const [cmd, id] = process.argv.slice(2)
 const args = process.argv.slice(2)
@@ -21,12 +22,13 @@ const opt = (k) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 
 const cat = JSON.parse(fs.readFileSync(path.join(DIR, "catalogue.json"), "utf8"))
 const BEGIN_FILE = process.env.ACC_REAL_BEGIN || "/tmp/sedra-acc-profiles/real-begin.json"
 
+const LANG = opt("lang") === "ar" ? "ar" : "en"
 const prompt = (s) => {
   const st = loadState()
-  const sub = (str) => { if (!st) return str; const v = varsFor(st, s.profile); return str.replace(/\{\{([a-zA-Z0-9_.]+)\}\}/g, (m, k) => v[k] ?? m).replace("{handle}", st.profiles[s.profile]?.handle ?? "{handle}") }
-  const t = s.steps.find((x) => x.kind === "tool")
-  if (!t) return `Scenario ${s.id} (${s.family}): ${s.title ?? s.family}. See the runbook for the exact steps.`
-  return sub(`On the business {handle} use the Sedra tool ${t.tool} with ${JSON.stringify(t.input ?? {})}${t.idempotency_key ? ", with a fresh idempotency key" : ""}${t.dry_run ? " as a dry run" : ""}. Report exactly what Sedra answered; do not retry or work around a refusal.`)
+  let text = promptFor(s, LANG)
+  if (!st) return text
+  const v = varsFor(st, s.profile)
+  return text.replace(/\{\{([a-zA-Z0-9_.#]+)\}\}/g, (m, k) => v[k] ?? m).replaceAll("{handle}", st.profiles[s.profile]?.handle ?? "{handle}").replaceAll("{partner}", st.partner?.handle ?? "{partner}").replaceAll("{run}", st.run)
 }
 
 if (cmd === "list") {
