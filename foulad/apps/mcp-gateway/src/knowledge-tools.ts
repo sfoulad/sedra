@@ -1,4 +1,6 @@
 import type { CapabilityDescriptor } from "./foulad-api"
+import { mcpCapabilities } from "./tools.ts"
+import { GATEWAY_ERRORS, MAX_RESULT_BYTES, toToolResult } from "./tool-output.ts"
 
 /**
  * The standard `search` and `fetch` tools for deep-research and company-knowledge clients (ChatGPT, Claude).
@@ -60,11 +62,15 @@ export function pickTenant(argTenant: unknown, selected: string | null, membersh
 }
 
 /** Builds the MCP result: bare data as structuredContent and as one JSON text item; errors as an MCP tool error. */
-export function toKnowledgeResult(envelope: any) {
+export function toKnowledgeResult(envelope: any): { content: Array<{ type: "text"; text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean } {
   if (envelope?.ok && envelope.data && typeof envelope.data === "object") {
-    return { content: [{ type: "text" as const, text: JSON.stringify(envelope.data) }], structuredContent: envelope.data as Record<string, unknown> }
+    const text = JSON.stringify(envelope.data)
+    // Same ceiling as every other read (tool-output.ts): refused whole, never cut.
+    const bytes = new TextEncoder().encode(text).length
+    if (bytes > MAX_RESULT_BYTES) return toKnowledgeResult(GATEWAY_ERRORS.result_too_large(bytes, MAX_RESULT_BYTES))
+    return { content: [{ type: "text" as const, text }], structuredContent: envelope.data as Record<string, unknown> }
   }
-  const e = envelope?.error ?? { code: "error", message: "Sedra could not complete the request." }
+  const e = envelope?.error ?? { code: "upstream_error", message: "Sedra returned an unexpected response" }
   const error = { code: e.code, message: e.message, ...(e.user_message ? { user_message: e.user_message } : {}), ...(e.details?.reason ? { reason: e.details.reason } : {}) }
   return { content: [{ type: "text" as const, text: JSON.stringify({ error }) }], isError: true }
 }
@@ -75,4 +81,26 @@ export const knowledgeError = (message: string, code = "invalid_input") => toKno
 export function knowledgeBody(toolName: string, args: Record<string, any>, tenant: string) {
   if (toolName === "search") return { tenant, input: { query: String(args?.query ?? "") } }
   return { tenant, input: { id: String(args?.id ?? "") } }
+}
+
+/** The catalogue's tool list: the usable capabilities, with search / fetch in place of the two generic names. */
+export const listCapabilityTools = <T extends { name: string }>(generic: T[], caps: CapabilityDescriptor[]) => [...withoutGenericKnowledgeTools(generic), ...knowledgeTools(caps)]
+
+/**
+ * The whole tools/call path of search and fetch. Returns null for any other tool name, so the caller carries on. The
+ * generic names are refused here, a tool the credential cannot use never reaches Core, and the business is only the
+ * call's `tenant`, the selected one or the connection's only one.
+ */
+export async function callKnowledgeTool(
+  name: string,
+  args: Record<string, any>,
+  ctx: { capabilities: CapabilityDescriptor[]; selected: string | null; memberships: Record<string, string> | undefined; invoke: (capability: string, body: Record<string, unknown>) => Promise<{ json: any }> }
+) {
+  if (isGenericKnowledgeName(name)) return toToolResult(GATEWAY_ERRORS.not_found(name), false)
+  const capability = knowledgeCapabilityOf(name)
+  if (!capability) return null
+  if (!mcpCapabilities(ctx.capabilities).some((c) => c.name === capability)) return toKnowledgeResult(GATEWAY_ERRORS.not_found(name))
+  const t = pickTenant(args?.tenant, ctx.selected, ctx.memberships)
+  if ("error" in t) return knowledgeError(t.error, "tenant_required")
+  return toKnowledgeResult((await ctx.invoke(capability, knowledgeBody(name, args, t.tenant))).json)
 }

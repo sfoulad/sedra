@@ -1,7 +1,7 @@
 /** search / fetch tools: OpenAI deep-research contract shape, tenant choice, no leakage of other tools. Offline, pure. */
 import test from "node:test"
 import assert from "node:assert/strict"
-import { knowledgeTools, withoutGenericKnowledgeTools, knowledgeCapabilityOf, pickTenant, toKnowledgeResult, knowledgeBody, isGenericKnowledgeName } from "../src/knowledge-tools.ts"
+import { knowledgeTools, withoutGenericKnowledgeTools, knowledgeCapabilityOf, pickTenant, toKnowledgeResult, knowledgeBody, isGenericKnowledgeName, listCapabilityTools, callKnowledgeTool } from "../src/knowledge-tools.ts"
 import { toMcpTool } from "../src/tools.ts"
 
 const cap = (name, extra = {}) => ({ name, title: name, description: "d", action: "read", scope: "platform:read", min_role: "viewer", tenant_scoped: true, requires_approval: false, requires_idempotency_key: false, supports_dry_run: false, returns_untrusted_content: true, input_schema: { type: "object", properties: {} }, usable: true, ...extra })
@@ -74,4 +74,48 @@ test("errors are MCP tool errors carrying the Sedra code, never a success shape"
 test("the invoke body carries only query or id and the chosen business", () => {
   assert.deepEqual(knowledgeBody("search", { query: "q", tenant: "other", extra: 1 }, "ten_1"), { tenant: "ten_1", input: { query: "q" } })
   assert.deepEqual(knowledgeBody("fetch", { id: "product:p1" }, "ten_1"), { tenant: "ten_1", input: { id: "product:p1" } })
+})
+
+const ctx = (over = {}) => {
+  const calls = []
+  return { calls, capabilities: caps, selected: null, memberships: { ten_1: "owner" }, invoke: async (capability, body) => (calls.push([capability, body]), { json: { ok: true, status: "success", data: { results: [] } } }), ...over }
+}
+
+test("tools/list: search and fetch replace the generic names; an unusable capability appears under neither", () => {
+  const list = (c) => listCapabilityTools(c.filter((x) => x.usable).map(toMcpTool), c)
+  const names = list(caps).map((t) => t.name)
+  assert.ok(names.includes("search") && names.includes("fetch") && names.includes("orders_list"))
+  assert.ok(!names.some((n) => n.startsWith("knowledge_")))
+  const none = list([cap("knowledge.search", { usable: false }), cap("orders.list")]).map((t) => t.name)
+  assert.deepEqual(none, ["orders_list"])
+})
+
+test("tools/call: an unusable tool and the generic names are refused without reaching Core; other tools fall through", async () => {
+  const c = ctx({ capabilities: [cap("knowledge.search", { usable: false }), cap("knowledge.fetch")] })
+  const r = await callKnowledgeTool("search", { query: "q" }, c)
+  assert.equal(r.isError, true)
+  assert.equal(JSON.parse(r.content[0].text).error.code, "not_found")
+  for (const name of ["knowledge_search", "knowledge_fetch"]) assert.match((await callKnowledgeTool(name, {}, c)).content[0].text, /not_found/)
+  assert.equal(await callKnowledgeTool("orders_list", {}, c), null)
+  assert.deepEqual(c.calls, [])
+})
+
+test("tools/call: the business is the argument, else the selected one, else the only one; several and none chosen never reaches Core", async () => {
+  const c = ctx({ selected: "shop-b", memberships: { ten_1: "owner", ten_2: "owner" } })
+  await callKnowledgeTool("search", { query: "q" }, c)
+  await callKnowledgeTool("fetch", { id: "product:p1", tenant: "shop-a" }, c)
+  assert.deepEqual(c.calls, [["knowledge.search", { tenant: "shop-b", input: { query: "q" } }], ["knowledge.fetch", { tenant: "shop-a", input: { id: "product:p1" } }]])
+  const none = ctx({ memberships: { ten_1: "owner", ten_2: "owner" } })
+  const r = await callKnowledgeTool("search", { query: "q" }, none)
+  assert.equal(JSON.parse(r.content[0].text).error.code, "tenant_required")
+  assert.deepEqual(none.calls, [])
+})
+
+test("results over the read ceiling are refused whole; no envelope from Core is an upstream_error", async () => {
+  const big = await callKnowledgeTool("fetch", { id: "product:p1" }, ctx({ invoke: async () => ({ json: { ok: true, data: { text: "x".repeat(300 * 1024) } } }) }))
+  assert.equal(big.isError, true)
+  assert.equal(JSON.parse(big.content[0].text).error.code, "result_too_large")
+  assert.equal(big.structuredContent, undefined)
+  const empty = await callKnowledgeTool("search", { query: "q" }, ctx({ invoke: async () => ({ json: null }) }))
+  assert.equal(JSON.parse(empty.content[0].text).error.code, "upstream_error")
 })

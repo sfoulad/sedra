@@ -13,7 +13,7 @@ import { WORKSPACE_RESOURCE, hasWorkspace, serverInstructions } from "./workspac
 import { OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider"
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
 import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toolSetSignature, toToolResult } from "./tools"
-import { isGenericKnowledgeName, knowledgeBody, knowledgeCapabilityOf, knowledgeError, knowledgeTools, pickTenant, toKnowledgeResult, withoutGenericKnowledgeTools } from "./knowledge-tools"
+import { callKnowledgeTool, listCapabilityTools } from "./knowledge-tools"
 import { GATEWAY_ERRORS, OUTPUT_SCHEMA } from "./tool-output"
 import { validTenantArg } from "./tool-args"
 
@@ -219,7 +219,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const cat = await this.catalog(await this.auth(extra), true)
       await this.ctx.storage.put(LISTED_TOOLS_KEY, toolSetSignature(cat.capabilities))
       // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
-      const tools = [...GATEWAY_TOOLS, ...withoutGenericKnowledgeTools(mcpCapabilities(cat.capabilities).map(toMcpTool)), ...knowledgeTools(cat.capabilities)] as any[]
+      const tools = [...GATEWAY_TOOLS, ...listCapabilityTools(mcpCapabilities(cat.capabilities).map(toMcpTool), cat.capabilities)] as any[]
       // MCP Apps: only for a client that declared the extension (or WIDGETS=always); otherwise the list is unchanged.
       return { tools: (await this.widgetsOn()) ? tools.map((t) => withWidgetMeta(t, WIDGET_ASSETS)) : tools } as any
     })
@@ -245,14 +245,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
 
       const cat = await this.catalog(a)
       // Deep-research tools `search` and `fetch` (knowledge-tools.ts): bare JSON result, business chosen like select_business does.
-      const knowledgeCap = knowledgeCapabilityOf(name)
-      if (knowledgeCap) {
-        if (!mcpCapabilities(cat.capabilities).some((c) => c.name === knowledgeCap)) return toKnowledgeResult(GATEWAY_ERRORS.not_found(name))
-        const t = pickTenant(args.tenant, this.state.tenant, cat.actor.memberships)
-        if ("error" in t) return knowledgeError(t.error, "tenant_required")
-        return toKnowledgeResult((await a.api.invoke(knowledgeCap, knowledgeBody(name, args, t.tenant))).json)
-      }
-      if (isGenericKnowledgeName(name)) return toToolResult(GATEWAY_ERRORS.not_found(name), false)
+      const knowledge = await callKnowledgeTool(name, args, { capabilities: cat.capabilities, selected: this.state.tenant, memberships: cat.actor.memberships, invoke: (c, body) => a.api.invoke(c, body) })
+      if (knowledge) return knowledge as any
       // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
       // Platform-only capabilities do not exist over MCP. Human-only ones are refused below without reaching Core (defence in
       // depth). A listed-but-unusable tool still goes to Core, which answers with the exact reason.
