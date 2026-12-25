@@ -53,6 +53,40 @@ medusaIntegrationTestRunner({
         }
         expect((await api.get(`/sedra/app/businesses/rep-shop/finance/reports/vat`, { validateStatus: () => true })).status).toBe(401)
       })
+
+      it("added reports: empty state without a ledger, typed filters (digit strings become numbers), foreign filters are 422, viewers are refused", async () => {
+        const c = getContainer()
+        const shop = await provisionTenant(c, { handle: "rep-shop2", name: "Report Shop Two", currency_code: "bhd" } as any)
+        const tenants: any = c.resolve(TENANT_MODULE)
+        const user = async (email: string) => ((await createUsersWorkflow(c).run({ input: { users: [{ email }] } as any })).result as any)[0].id as string
+        const mgr = await user("rep2-manager@example.test"), viewer = await user("rep2-viewer@example.test")
+        await tenants.createTenantMembers([
+          { tenant_id: shop.tenant.id, actor_type: "user", actor_id: mgr, role: "manager" },
+          { tenant_id: shop.tenant.id, actor_type: "user", actor_id: viewer, role: "viewer" },
+        ])
+        const H = (t: string) => ({ headers: { authorization: `Bearer ${t}` }, validateStatus: () => true })
+        const mt = (await issueSession(c, mgr, "email")).access_token, vt = (await issueSession(c, viewer, "email")).access_token
+        const base = "/sedra/app/businesses/rep-shop2/finance/reports"
+        const reads: Array<[string, string]> = [
+          ["suppliers", "?q=gulf&limit=20"], ["customers", "?limit=5"], ["expenses", "?from=2026-11-01&to=2026-11-30&category=rent&limit=50"], ["monthly_expenses", "?months=6"],
+          ["purchase_orders", "?status=open"], ["warehouses", ""], ["chart_of_accounts", ""], ["inventory_valuation", "?period=today"], ["bank_match_suggestions", "?window_days=5"], ["ageing_by_terms", "?side=payables"],
+        ]
+        for (const [report, qs] of reads) {
+          const r = await api.get(`${base}/${report}${qs}`, H(mt))
+          expect(r.status).toBe(200)
+          expect(r.data).toMatchObject({ available: false, reason: "erp_not_active", report, data: null })
+          expect((await api.get(`${base}/${report}${qs}`, H(vt))).status).toBe(403)
+        }
+        for (const url of [`${base}/vat?limit=5`, `${base}/suppliers?limit=201`, `${base}/expenses?from=2026-11-01&to=2026-11-30&months=3`, `${base}/expense_duplicates`]) {
+          const r = await api.get(url, H(mt))
+          expect(r.status).toBe(422)
+          expect(r.data.error.details.reason).toBe("erp_report_invalid")
+        }
+        // A value outside the shared bounds is refused by the capability schema itself (400); the per-report bounds above are 422.
+        expect((await api.get(`${base}/monthly_expenses?months=0`, H(mt))).status).toBe(400)
+        // readiness and inventory_reconciliation are not offered.
+        for (const report of ["readiness", "inventory_reconciliation"]) expect((await api.get(`${base}/${report}`, H(mt))).status).toBe(400)
+      })
     })
   },
 })
