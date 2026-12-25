@@ -1,0 +1,76 @@
+import { CUSTOMER_LOOKUP, assertAssistantLookup, isPerson } from "./ai-disclosure"
+
+/**
+ * Field-level data minimisation for ledger report results, applied by the pipeline to every actor that is
+ * not a person signed in to Sedra (AI assistants, integrations, Sedra AI, workflow specialists). No scope, role or
+ * connection permission lifts it, and it does not depend on what an assistant is told. People's views are unchanged.
+ *
+ * Default is to withhold: a `name` is kept only inside objects the business owns (accounts, items, team members, ...), so a
+ * new field or report does not expose a person or party name by being added. Ids, amounts, dates and statuses stay.
+ * Product rule and wording: ai-disclosure.ts.
+ */
+
+type Rule = {
+  /** Free-text keys that are also withheld for this capability (text that can name a person or party). */
+  text?: RegExp
+  /** `name` keys are business-owned everywhere in this result (for example an asset register). */
+  keepNames?: (data: any) => boolean
+}
+
+/** Registration numbers, contact values, addresses and bank numbers of a customer or supplier. */
+const IDENTITY_KEY = /(^|_)(vat_number|tax_id|tax_registration_number|commercial_registration|email|phone|mobile|address|iban|account_number)$|^contact_/
+/** Keys that name a party when their value is text (an object under them is walked, so its ids stay). */
+const PARTY_KEY = /^(customer|supplier|party|payer|recipient)$|^(customer|supplier|party|payer|recipient)_name(_ar|_en)?$/
+/** `name` style keys: withheld unless the parent object is business-owned. */
+const NAME_KEY = /^(name|name_en|name_ar|first_name|last_name|full_name|display_name|username)$/
+const BUSINESS_OWNED = new Set([
+  "account", "accounts", "expense_account", "funding_account", "expense_accounts", "funding_accounts", "category", "categories", "jurisdictions", "warehouses",
+  "items", "item", "lines", "taxes", "business", "tenant", "created_by", "updated_by", "recorded_by", "actor", "assignee",
+])
+
+const present = (x: unknown) => x !== null && x !== undefined && !(typeof x === "string" && x.trim() === "")
+
+function walk(v: any, rule: Rule, keepName: boolean): any {
+  if (Array.isArray(v)) return v.map((x) => walk(x, rule, keepName))
+  if (!v || typeof v !== "object" || v instanceof Date) return v
+  const out: Record<string, any> = {}
+  for (const [k, x] of Object.entries(v)) {
+    const scalar = x === null || typeof x !== "object"
+    // An edit history shows the old and new value as {from, to}: both are the field's value.
+    const change = !scalar && !Array.isArray(x) && ("from" in (x as any) || "to" in (x as any))
+    const hit = IDENTITY_KEY.test(k) || PARTY_KEY.test(k) || (NAME_KEY.test(k) && !keepName) || !!rule.text?.test(k)
+    if (k.startsWith("has_") && typeof x === "boolean") out[k] = x
+    else if (hit && (scalar || change || IDENTITY_KEY.test(k))) {
+      out[k] = null
+      if (present(x) && !(`has_${k}` in v)) out[`has_${k}`] = true
+    } else out[k] = walk(x, rule, keepName || BUSINESS_OWNED.has(k))
+  }
+  return out
+}
+
+/** Reports whose free text is the ledger's or the business's own reference, not text about a party. */
+const REPORT_REFERENCE_IS_OURS = new Set(["vat", "vat_return", "closed_periods"])
+const REPORT_TEXT = /^(description|remarks?|user_remark|memo|narration|reference|reference_number|payment_ref|content)$/
+
+const PARTY: Rule = {}
+const RULES: Record<string, Rule | ((data: any) => Rule)> = {
+  "finance.erp_report": (data) => ({
+    ...(REPORT_REFERENCE_IS_OURS.has(data?.report) ? {} : { text: REPORT_TEXT }),
+    keepNames: (d) => d?.report === "fixed_assets",
+  }),
+  "finance.installments.outstanding": PARTY,
+}
+
+/** The result an assistant may see. Unchanged for people and for capabilities without a rule. */
+export function minimiseForAssistant(capability: string, actor: any, data: unknown): any {
+  if (isPerson(actor)) return data
+  const r = RULES[capability]
+  if (!r || data === null || data === undefined) return data
+  const rule = typeof r === "function" ? r(data) : r
+  return walk(data, rule, !!rule.keepNames?.(data))
+}
+
+/** A text search over names or registration numbers would confirm them one guess at a time: assistants use ids. */
+export function assertAssistantSearchInput(capability: string, actor: any, input: any): void {
+  if (capability === "finance.erp_report") assertAssistantLookup(actor, input?.q, CUSTOMER_LOOKUP)
+}
