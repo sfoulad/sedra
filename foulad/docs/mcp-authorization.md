@@ -72,12 +72,14 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      page before anything reaches Core, so production never stores plaintext Sedra tokens. Connect codes still work.
 4. **Consent** shows:
    - who is asking. The first line is something that can be checked; a self-declared name is never the heading:
-     - **Verified domain: claude.ai — Client ID Metadata Document**, only for a pinned `client_id` URL
-       (`VERIFIED_CIMD_CLIENTS` in the gateway's `security.ts` and Core's `ai-authorization.ts`, kept in sync). Today
-       that is only Claude Code's published document, `https://claude.ai/oauth/claude-code-client-metadata`. Whole
-       hosts are not trusted: another path on the same host (an open redirect, user content) could serve a
-       document that is not the platform's. Add an entry only from the platform's own published documentation.
-       Claude on the web and ChatGPT register dynamically today, so they show as unverified.
+     - **Verified**, only for a pinned `client_id` URL (`VERIFIED_CIMD_CLIENTS` in the gateway's `security.ts` and Core's
+       `ai-authorization.ts`, kept in sync) used with a pinned redirect URI: Claude (`claude.ai`), Claude Code
+       (`claude.ai`, loopback) and ChatGPT (`https://chatgpt.com/oauth/client.json` returning to
+       `https://chatgpt.com/connector_platform_oauth_redirect`). ChatGPT's published document is also re-fetched and
+       compared at authorization time. Whole hosts are not trusted, and a name, logo or hostname never verifies. Full
+       model, what "verified" does and does not assert: [mcp-client-verification.md](mcp-client-verification.md).
+       ChatGPT's per-app forms (`https://chatgpt.com/oauth/<callback id>/client.json`) and dynamically registered
+       clients show as unverified.
      - **Unverified app published at <host>**: any other CIMD client, including other paths on a platform's host.
      - **Unverified app: name provided by the app itself**: a dynamically registered client, whatever its redirect host.
      - The name the app gave (control and bidi characters removed), and "Returns to: <redirect host>" as information.
@@ -186,7 +188,7 @@ prices, deletions and cancellations become approvals). Active business policies 
 | `GET /sedra/app/auth/providers` | public | Additive: `email.available`; `phone { available, production, config, start, verify }` (Core endpoint paths; no Firebase web configuration, ADR 0018) |
 | `GET /sedra/app/auth/phone/config` | public | Merchant phone status, reCAPTCHA Enterprise site key and `app_check.web` (public values the phone page needs for App Check) |
 | `GET /sedra/app/ai/permissions` | public | Access levels, every permission (en/ar) and what stays human-only |
-| `GET /sedra/app/ai/authorization-options?client_name&client_id&redirect_uri` | signed-in person | `client { name, identity (verified_domain \| unverified), verified_domain, verified_platform, metadata_host, redirect_host, client_id }`; `businesses[] { tenant_id, name, role, can_authorize, reason (owner_only, business_suspended, phone_verification_required), existing_connections[] }` (same `client_id` and redirect host only); `access_levels[]`; `human_only[]`; `expiry_days` |
+| `GET /sedra/app/ai/authorization-options?client_name&client_id&redirect_uri` | signed-in person | `client { name, identity (verified_domain \| unverified), verified_domain, verified_platform, metadata_host, redirect_host, client_id }`; `businesses[] { tenant_id, name, role, can_authorize, reason (owner_only, business_suspended, phone_verification_required), existing_connections[] }` (same `client_id` and redirect host only); `access_levels[] { key, label, role, default, scopes[] { scope, en, ar, group, covers[] }, areas[], tools }`; `human_only[]`; `expiry_days` |
 | `POST /sedra/app/ai/authorizations` | owner, people only | `{ tenant, access: read_only \| assistant, scopes?, intersect_scopes?, expires_in_days?, client { name, client_id, redirect_uri }, replace_connection_id?, connection_mode?: replace \| add, idempotency_key?, activate_on_exchange? }` returns the credential **once** plus `connection { id, name, access, scopes, role, expires_at, status: pending \| active, group_key, tenant }`. `scopes` omitted means the whole access level, except with `intersect_scopes` (consent pages), where it is required; missing there, or an empty list for any caller, is `no_scopes`. `connection_mode: replace`: the person's own active connections of the same assistant (`group_key`) in this business are disconnected when the new one is active; `add`, or no `connection_mode`, keeps them (`replace_connection_id` names one explicitly). `activate_on_exchange`: created pending (see Allow above). `idempotency_key` (16 to 128 of `A-Za-z0-9_-`): the same key returns the same connection. Reasons: `scope_not_allowed`, `no_scopes`, `business_suspended`, `tenant_forbidden`, `already_authorized`. |
 | `POST /sedra/agent/connect/activate` | MCP gateway token endpoint (`Authorization: Bearer` the pending credential) | `200 { id, status: "active" }` (also for an already active connection). `401` unknown credential; `409` `revoked` or `pending_expired`; `429` over 10 a minute per credential or 600 per caller IP. A pending credential authenticates nowhere else (`401`, reason `connection_pending`). |
 | `POST /sedra/agent/connect/release` | MCP gateway only (`x-sedra-release-ts`, `x-sedra-release-sig` = HMAC-SHA256(`MCP_GATEWAY_SHARED_SECRET`, `release:<id>.<unix seconds>`), at most 60 s old) | `{ id }`: disconnects an OAuth or connect-code AI connection whose grant the gateway lost. `200 { id, status: "revoked" }` (idempotent), `401` bad signature, `404` other credentials. |
@@ -395,8 +397,26 @@ Server-rendered by the gateway (`src/pages.ts`, strings in `src/i18n.ts`), Midad
   (`scopesForAccess`) and Core intersects again (`intersect_scopes`, viewer role). When nothing is left (for example
   only greyed-out writes were ticked), the page asks again ("Choose at least one permission") without calling Core;
   the gateway always sends an explicit, non-empty list.
-- **Permissions** are grouped (Catalog, Inventory, Orders, Customers, Promotions, Reports, Website, Operations,
-  Bookings) in `<details>`, described in plain language; the scope ids are in a collapsed "Technical details".
+- **Permissions** are grouped (Catalog, Inventory, Orders, Customers, Promotions, Reports, Website, Bookings,
+  Business memory and AI workforce, Operations) in `<details>`, described in plain language; the scope ids are in a
+  collapsed "Technical details".
+- **What the assistant can do** (additive Core fields `access_levels[].areas`, `access_levels[].tools` and
+  `access_levels[].scopes[].covers`, from `lib/foulad/ai-consent-coverage.ts`): per area (orders, payments, finance,
+  bank accounts, expenses, quotations, purchasing, customers, helpdesk, products, stock, promotions, campaigns, website,
+  bookings, marketplace, reports, business memory, AI workforce, plan and billing, business) how many things the
+  assistant can **view**, **change** itself, or only **propose for your approval**. The counts are computed from the
+  capability registry with the same rules as the MCP tool list (`merchant-only.ts` usableBy), so the page cannot claim
+  more or less than the tools the granted scopes and role allow: every offered tool counts once, under the one scope that
+  grants it (`__tests__/ai-consent-coverage.unit.spec.ts`). Each permission lists what it opens up, for the selected access
+  level. A scope named `:read` that also grants changes (`customers:read`: business customers and customer type;
+  `storefront:read`: preview links) says so in its own text, and the spec fails for any new one. An older Core without
+  these fields shows the previous page.
+- **Why Manager at most**: an AI connection works at Viewer (Read only) or Manager (Assistant) level, never Owner, even
+  when the owner connects it (`lib/foulad/ai-connections.ts` `ACCESS`, applied by `authorizeAssistant` in
+  `ai-authorization.ts` through `issueApiClient`). Owner-only capabilities (team and permissions, connections, payment
+  gateway settings, domains, subscription changes, reversing bank matches) therefore stay with people, and the sensitive
+  payments scope (`payments:sensitive`) is never granted (`presetScopes`). The page explains the effect under Access. The cap is unchanged by this work, and no written rationale for it was found in the code history, ADR 0015 or the policy documents; the page copy only describes what the cap does (owner decision: confirm or reword).
+- **Listed but refused**: `customers_notes_update` stays in the tool list only because it is in the published baseline (removing a published tool is a breaking change); it needs the people permission `customers.manage`, so every assistant call is refused with 403 `missing_permission`. The consent page does not count it as something the assistant can do. Hiding it needs an owner decision and a baseline change (`LISTED_THOUGH_REFUSED` in `merchant-only.ts`).
 - **Error pages** say what happened (session expired, request blocked because it did not come from this page,
   Sedra unavailable, not configured, invalid request, credential not accepted) and show a random reference
   (`XXXX-XXXX-XXXX-XXXX`). The gateway logs it with a fixed reason code as
