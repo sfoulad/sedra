@@ -3,7 +3,7 @@ import { stockAttention } from "../catalog-extras"
 import { z } from "zod"
 import { ThemeTokens } from "../theme"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { Sum, currencyKey } from "../currency-totals"
+import { Sum, currencyKey, allPages } from "../currency-totals"
 import { compareRow, summariseSales } from "../currency-reports"
 import { createCampaignsWorkflow, createPromotionsWorkflow, deleteCampaignsWorkflow, updateCampaignsWorkflow, updatePromotionsStatusWorkflow, updatePromotionsWorkflow } from "@medusajs/medusa/core-flows"
 import { assertDeletable, assertWindow, iso, parseInstant, scheduleState, widensDiscount, windowOf } from "../promotion-schedule"
@@ -242,7 +242,8 @@ defineCapability({
 /* ---------------- Reports ---------------- */
 
 async function salesSummary(ctx: any, from: Date, to: Date) {
-  const { rows } = await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lte: to.toISOString() } }, 1000, 0, ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "payment_collections.refunded_amount"])
+  // Every order of the period: a currency sold only in older orders must still be seen (currency-reports.ts).
+  const rows = await allPages<any>(async (skip, take) => (await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lte: to.toISOString() } }, take, skip, ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "payment_collections.refunded_amount"])).rows)
   return summariseSales(rows, from, to)
 }
 

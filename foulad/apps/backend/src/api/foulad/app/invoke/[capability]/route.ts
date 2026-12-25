@@ -35,7 +35,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         try { defaultCurrency = (await resolveTenant(req.scope, b.tenant))?.default_currency_code ?? null } catch { defaultCurrency = null }
       }
       const legacy = legacyAppReport(capability, r.data, defaultCurrency)
-      if (legacy.updateRequired === true) throw new FouladError("unprocessable", "This report needs a newer version of the app", { reason: "app_update_required", legacy_currency_view: true })
+      if (legacy.updateRequired === true) throw new FouladError("forbidden", "This report needs a newer version of the app", { reason: "app_update_required", legacy_currency_view: true })
       // Marked only where the layer changed the answer (a vendor's sales_30d removed), so its use can be counted.
       const was: any = r.data, now: any = legacy.data
       const changed = Array.isArray(was) ? was.length !== now.length || was.some((v: any, i: number) => v !== now[i]) : was !== now

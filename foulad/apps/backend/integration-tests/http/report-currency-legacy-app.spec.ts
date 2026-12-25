@@ -35,8 +35,8 @@ medusaIntegrationTestRunner({
 
         for (const prefix of ["/sedra", "/foulad"]) {
           const legacy = await post(prefix, mixed.tenant.handle)
-          expect(legacy.status).toBe(422)
-          expect(legacy.data.error).toMatchObject({ code: "unprocessable", details: { reason: "app_update_required" } })
+          expect(legacy.status).toBe(403)
+          expect(legacy.data.error).toMatchObject({ code: "forbidden", details: { reason: "app_update_required" } })
           expect(JSON.stringify(legacy.data)).not.toMatch(/30\.300|5000|100\.05/)
 
           const grouped = await post(prefix, mixed.tenant.handle, { "x-sedra-currency-reports": "grouped" })

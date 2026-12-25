@@ -46,11 +46,11 @@ describe("legacy layer never turns a successful read into a server error", () =>
     expect(r.body.data).toBe(mockState.data)
     expect(mockState.resolveTenant).not.toHaveBeenCalled()
   })
-  it("a mixed-currency comparison is still the deliberate 422 for a legacy client, not a 500", async () => {
+  it("a mixed-currency comparison is still the deliberate 403 for a legacy client, not a 500", async () => {
     mockState.data = { businesses: [compareRow({ handle: "a", name: "A", default_currency_code: "bhd" }, mixedSummary())] }
     const r = await call(appPost, "reports.compare_businesses", {}, { tenant: 7 })
-    expect(r.status).toBe(422)
-    expect(r.body.error).toMatchObject({ code: "unprocessable", details: { reason: "app_update_required", legacy_currency_view: true } })
+    expect(r.status).toBe(403)
+    expect(r.body.error).toMatchObject({ code: "forbidden", details: { reason: "app_update_required", legacy_currency_view: true } })
   })
   it("a tenant lookup that throws leaves the vendor list answered, with sales removed rather than guessed", async () => {
     mockState.data = [vendorSalesByCurrency([share("bhd", "10.100")])]
@@ -76,7 +76,7 @@ describe("the opt-in header", () => {
     const headers: any = value === undefined ? {} : { "x-sedra-currency-reports": value }
     const r = await call(appPost, "reports.sales_summary", headers)
     if (grouped) { expect(r.status).toBe(200); expect(r.body.data).toBe(mockState.data); expect(r.body.meta.legacy_currency_view).toBeUndefined() }
-    else { expect(r.status).toBe(422); expect(r.body.error.details.reason).toBe("app_update_required") }
+    else { expect(r.status).toBe(403); expect(r.body.error.details.reason).toBe("app_update_required") }
   })
   it("/sedra/app and /foulad/app are one handler and answer identically", async () => {
     expect(sedraAppPost).toBe(appPost)
@@ -84,7 +84,7 @@ describe("the opt-in header", () => {
     const a = await call(sedraAppPost, "reports.sales_summary", {})
     const b = await call(appPost, "reports.sales_summary", {})
     expect(a).toEqual(b)
-    expect(a.status).toBe(422)
+    expect(a.status).toBe(403)
   })
   it("single-currency answers are untouched and unmarked, with or without the header", async () => {
     mockState.data = bhdSummary()
@@ -97,7 +97,7 @@ describe("the opt-in header", () => {
   })
   it("payouts with one mixed vendor are refused for a legacy client and served grouped to the opted-in one", async () => {
     mockState.data = { vendors: payoutLines([share("bhd", "10.100"), { ...share("usd", "1000.00"), status: "open" }]).lines }
-    expect((await call(appPost, "marketplace.payouts.summary", {})).status).toBe(422)
+    expect((await call(appPost, "marketplace.payouts.summary", {})).status).toBe(403)
     expect((await call(appPost, "marketplace.payouts.summary", { "x-sedra-currency-reports": "grouped" })).status).toBe(200)
   })
   it("a capability outside the four is never touched", async () => {

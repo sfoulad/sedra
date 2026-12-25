@@ -19,8 +19,8 @@ async function call(headers: Record<string, string>) {
 describe("app invoke: currency reports", () => {
   it("answers update-required to a build without the header", async () => {
     const r = await call({ "x-sedra-client": "ios", "x-sedra-app-build": "114" })
-    expect(r.status).toBe(422)
-    expect(r.body).toMatchObject({ ok: false, error: { code: "unprocessable", details: { reason: "app_update_required" }, user_message: { en: expect.stringContaining("Update Sedra"), ar: expect.any(String) } } })
+    expect(r.status).toBe(403)
+    expect(r.body).toMatchObject({ ok: false, error: { code: "forbidden", details: { reason: "app_update_required" }, user_message: { en: expect.stringContaining("Update Sedra"), ar: expect.any(String) } } })
     expect(JSON.stringify(r.body)).not.toContain("1.000")
   })
   it("passes the grouped shape to a build that opts in", async () => {

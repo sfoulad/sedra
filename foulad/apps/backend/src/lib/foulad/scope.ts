@@ -1,3 +1,4 @@
+import { allPages } from "./currency-totals"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import TenantProductLink from "../../links/tenant-product"
 import TenantSalesChannelLink from "../../links/tenant-sales-channel"
@@ -139,7 +140,8 @@ export async function assertScopedProduct(ctx: { container: Container; tenantId:
 /** order_id -> vendor share, for the caller's vendor. Null when the caller is not vendor-scoped. */
 export async function vendorOrderShares(ctx: { container: Container; tenantId: string | null; vendorId?: string | null }) {
   if (!ctx.vendorId) return null
-  const rows = await ctx.container.resolve(MARKETPLACE_MODULE).listVendorOrders({ tenant_id: ctx.tenantId, vendor_id: ctx.vendorId }, { take: 5000 })
+  const mk = ctx.container.resolve(MARKETPLACE_MODULE)
+  const rows = await allPages<any>((skip, take) => mk.listVendorOrders({ tenant_id: ctx.tenantId, vendor_id: ctx.vendorId }, { skip, take, order: { created_at: "DESC", id: "DESC" } }))
   return new Map<string, any>(rows.map((r: any) => [r.order_id, r]))
 }
 
