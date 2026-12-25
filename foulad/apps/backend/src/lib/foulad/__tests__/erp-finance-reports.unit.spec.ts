@@ -7,7 +7,7 @@ jest.mock("../erp/business", () => ({ erpBusinessOf: (...a: any[]) => bizOf(...a
 jest.mock("../business-modules", () => ({ entitlementsOf: (...a: any[]) => ents(...a) }))
 
 import { FouladError } from "../errors"
-import { decimalize, resolveReportDates, runFinanceReport } from "../erp/finance-reports"
+import { decimalize, reportDecimals, resolveReportDates, runFinanceReport } from "../erp/finance-reports"
 
 const config = { url: "http://gw.test", keyId: "k", secret: "test-secret-not-real", timeoutMs: 1000 }
 const NOW = new Date("2026-12-05T10:00:00Z")
@@ -49,7 +49,43 @@ describe("decimalize", () => {
   })
 })
 
+describe("decimalize by report currency (F10)", () => {
+  it("BHD and a report that names no currency keep exactly 3 decimals, as the ERP contract says", () => {
+    expect(reportDecimals("BHD")).toBe(3)
+    expect(reportDecimals("bhd")).toBe(3)
+    expect(reportDecimals(null)).toBe(3)
+    expect(reportDecimals("")).toBe(3)
+    expect(decimalize({ a: 12.5 }, undefined, reportDecimals("BHD"))).toEqual({ a: "12.500" })
+  })
+  it("another currency uses its own minor units: USD and SAR 2, JPY 0, KWD 3", () => {
+    expect(reportDecimals("USD")).toBe(2)
+    expect(reportDecimals("sar")).toBe(2)
+    expect(reportDecimals("JPY")).toBe(0)
+    expect(reportDecimals("KWD")).toBe(3)
+    expect(decimalize({ a: 12.5, b: [{ c: 0 }] }, undefined, reportDecimals("USD"))).toEqual({ a: "12.50", b: [{ c: "0.00" }] })
+    expect(decimalize({ a: 1001, b: 0 }, undefined, reportDecimals("JPY"))).toEqual({ a: "1001", b: "0" })
+  })
+  it("rounds exactly, half away from zero, not through a binary float", () => {
+    expect(decimalize(1.0005)).toBe("1.001")
+    expect(1.0005.toFixed(3)).toBe("1.000")
+    expect(decimalize(-1.0005)).toBe("-1.001")
+    expect(decimalize(1.005, undefined, 2)).toBe("1.01")
+    expect(decimalize(Infinity)).toBeNull()
+  })
+  it("counts stay numbers wherever the currency's decimals are", () => {
+    expect(decimalize({ documents: 4, total: 1.5 }, new Set(["documents"]), 2)).toEqual({ documents: 4, total: "1.50" })
+  })
+})
+
 describe("runFinanceReport", () => {
+  it("formats a non-BHD report with its own decimals and a BHD report with 3", async () => {
+    active()
+    const usd: any = await run({ report: "vat", period: "last_month" }, reply(200, { message: { ok: true, report: "vat", currency: "USD", from_date: "2026-11-01", to_date: "2026-11-30", output: [], input: [], total_output: 10.005, total_input: 2.5, net_payable: 7.5 } }))
+    expect(usd.currency).toBe("USD")
+    expect(usd.data).toMatchObject({ total_output: "10.01", total_input: "2.50", net_payable: "7.50" })
+    const bhd: any = await run({ report: "vat", period: "last_month" }, reply(200, { message: { ok: true, report: "vat", currency: "BHD", from_date: "2026-11-01", to_date: "2026-11-30", output: [], input: [], total_output: 10.005, total_input: 2.5, net_payable: 7.5 } }))
+    expect(bhd.data).toMatchObject({ total_output: "10.005", total_input: "2.500" })
+  })
   it("returns ERP's VAT numbers as decimal strings with the currency and sends a signed read to the business's own id", async () => {
     active()
     const seen: any[] = []

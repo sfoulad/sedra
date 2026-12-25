@@ -1,4 +1,5 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import "../../../../../lib/foulad/capabilities"
 import { appActor } from "../../../../../lib/foulad/app-auth"
 import { withRequestContext } from "../../../../../lib/foulad/authz"
@@ -35,6 +36,10 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         try { defaultCurrency = (await resolveTenant(req.scope, b.tenant))?.default_currency_code ?? null } catch { defaultCurrency = null }
       }
       const legacy = legacyAppReport(capability, r.data, defaultCurrency)
+      // The audited read already succeeded; leave a trace of the refusal too (capability and tenant reference only, never an amount) so retirement of this layer can be counted.
+      if (legacy.updateRequired === true) {
+        try { (req.scope.resolve(ContainerRegistrationKeys.LOGGER) as any).info(JSON.stringify({ event: "legacy_currency_view_refused", capability, tenant: typeof b.tenant === "string" ? b.tenant : null })) } catch { /* logging must never change the answer */ }
+      }
       if (legacy.updateRequired === true) throw new FouladError("forbidden", "This report needs a newer version of the app", { reason: "app_update_required", legacy_currency_view: true })
       // Marked only where the layer changed the answer (a vendor's sales_30d removed), so its use can be counted.
       const was: any = r.data, now: any = legacy.data

@@ -14,7 +14,8 @@ import { generateInviteCode } from "../invites"
 import { maskEmail } from "../redact"
 import { vendorProductIds } from "../scope"
 import { listTenantOrders } from "./orders"
-import { allPages } from "../currency-totals"
+import { boundedPages } from "../currency-totals"
+import { boundedPeriodOrders } from "../report-reads"
 import { tenantInventory } from "./inventory"
 import { salesByChannel, decideParticipation, PARTICIPATION_APPROVAL_CAPABILITY } from "../participation"
 import { assertWithinLimit, staffUsage } from "../business-modules"
@@ -52,7 +53,7 @@ defineCapability({
     const mk = ctx.container.resolve(MARKETPLACE_MODULE)
     const vendors = await mk.listVendors({ tenant_id: ctx.tenantId!, ...(input.status ? { status: input.status } : {}) }, { take: 500, order: { name: "ASC" } })
     const since = new Date(Date.now() - 30 * 864e5)
-    const orders = await allPages<any>((skip, take) => mk.listVendorOrders({ tenant_id: ctx.tenantId!, created_at: { $gte: since } }, { skip, take, order: { created_at: "DESC", id: "DESC" } }))
+    const { rows: orders, truncated: ordersTruncated } = await boundedPages<any>((skip, take) => mk.listVendorOrders({ tenant_id: ctx.tenantId!, created_at: { $gte: since } }, { skip, take, order: { created_at: "DESC", id: "DESC" } }))
     return Promise.all(vendors.map(async (v: any) => {
       const mine = orders.filter((o: any) => o.vendor_id === v.id && o.status !== "canceled")
       return {
@@ -60,6 +61,8 @@ defineCapability({
         products: (await vendorProductIds(ctx.container, v.id)).length,
         ...vendorSalesByCurrency(mine),
         orders_30d: mine.length,
+        // Additive, only when the bounded read stopped at its row cap: the figures cover the newest orders only.
+        ...(ordersTruncated ? { sales_truncated: true } : {}),
       }
     }))
   },
@@ -184,13 +187,14 @@ defineCapability({
   handler: async (ctx, input) => {
     const { from, to } = range(input)
     const mk = ctx.container.resolve(MARKETPLACE_MODULE)
-    const rows = await allPages<any>((skip, take) => mk.listVendorOrders({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), created_at: { $gte: from, $lte: to } }, { skip, take, order: { created_at: "DESC", id: "DESC" } }))
+    const { rows, truncated } = await boundedPages<any>((skip, take) => mk.listVendorOrders({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), created_at: { $gte: from, $lte: to } }, { skip, take, order: { created_at: "DESC", id: "DESC" } }))
     const { lines, totals_by_currency } = payoutLines(rows as any[])
     const vendors = lines.length ? await mk.listVendors({ id: lines.map((l) => l.vendor_id) }) : []
     return {
       period: { from, to },
       vendors: lines.map((b) => ({ ...b, name: vendors.find((v: any) => v.id === b.vendor_id)?.name })),
       totals_by_currency,
+      truncated,
       note: "Payouts are not transferred automatically; settle them from your payment provider.",
     }
   },
@@ -376,9 +380,9 @@ defineCapability({
     const BH = 3 * 3600e3 // UTC+3, no DST
     const dayStart = (offsetDays: number) => { const n = new Date(Date.now() + BH); n.setUTCHours(0, 0, 0, 0); return new Date(n.getTime() - BH - offsetDays * 864e5) }
     const sum = async (from: Date, to: Date) => {
-      const rows = await allPages<any>(async (skip, take) => (await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lt: to.toISOString() } }, take, skip, ["id", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price"])).rows)
-      const ok = rows.filter((o: any) => o.status !== "canceled")
-      return briefingWindow(ok)
+      const read = await boundedPeriodOrders(ctx, { from, to, exclusiveTo: true, fields: ["id", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price"] })
+      const ok = read.rows.filter((o: any) => o.status !== "canceled")
+      return { ...briefingWindow(ok), truncated: read.truncated }
     }
     const [today, yesterday, todayLw, yesterdayLw] = await Promise.all([
       sum(dayStart(0), new Date()), sum(dayStart(1), dayStart(0)),
@@ -401,6 +405,7 @@ defineCapability({
       to_fulfill: { count: toFulfill.length, oldest: toFulfill.slice(-3).map((o: any) => ({ id: o.id, display_id: o.display_id, created_at: o.created_at })) },
       low_stock: inv.slice(0, 10).map((r: any) => ({ product: r.product, variant: r.variant, sku: r.sku, available: r.available_quantity })),
       pending_approvals: pending,
+      truncated: [today, yesterday, todayLw, yesterdayLw].some((w: any) => w.truncated === true),
     }
   },
 })

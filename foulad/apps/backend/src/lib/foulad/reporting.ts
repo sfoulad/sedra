@@ -8,6 +8,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { reversalsByOrder } from "./offline-payments"
 import { FouladError } from "./errors"
 import { fmtMoney } from "./booking/engine"
+import { normalizeCurrency as cc_ } from "./currency-totals"
 import { priceOf } from "./billing"
 import { isSedraMarketplace } from "./architecture"
 import { resolveTenant } from "./pipeline"
@@ -448,8 +449,8 @@ function orderSaleRows(c: C, f: Filters): Promise<SaleRow[]> {
         const { total, paid0, ref0, gross, discounts, shipping, tax } = money.get(o.id) ?? moneyOf({})
         const provider = (o.providers[0] ?? o.session_providers[0]) as string | undefined
         const sandbox = [...o.providers, ...o.session_providers].some(isSandboxProvider) || isTestBusiness({ handle: t.handle, settings: t.settings })
-        const rev = reversals.get(o.id) ?? 0
-        const paid = rev ? MathBN.sub(paid0, rev) : paid0, refunded = rev ? MathBN.sub(ref0, rev) : ref0
+        const rev = reversals.get(o.id) ?? "0"
+        const paid = MathBN.sub(paid0, rev), refunded = MathBN.sub(ref0, rev)
         rows.push({
           kind: "order", id: o.id, reference: `#${o.display_id}`, created_at: new Date(o.created_at), tenant_id: o.tenant_id, handle: t.handle, business: t.name,
           channel: devices.has(o.sales_channel_id) ? "vending" : t.mode === "marketplace" ? "marketplace" : "website",
@@ -508,14 +509,15 @@ async function aggregate(rows: SaleRow[]) {
   const by = new Map<string, Agg>()
   for (const r of rows) {
     await tick()
-    const a = by.get(r.currency_code) ?? { currency_code: r.currency_code, orders: 0, reservations: 0, canceled: 0, gross: 0, discounts: 0, refunds: 0, net: 0, shipping: 0, tax: 0, total: 0, paid: 0, outstanding: 0 }
-    if (r.canceled) { a.canceled++; by.set(r.currency_code, a); continue }
+    const ck = cc_(r.currency_code)
+    const a = by.get(ck) ?? { currency_code: ck, orders: 0, reservations: 0, canceled: 0, gross: 0, discounts: 0, refunds: 0, net: 0, shipping: 0, tax: 0, total: 0, paid: 0, outstanding: 0 }
+    if (r.canceled) { a.canceled++; by.set(ck, a); continue }
     r.kind === "order" ? a.orders++ : a.reservations++
     a.gross = add(a.gross, r.gross); a.discounts = add(a.discounts, r.discounts); a.refunds = add(a.refunds, r.refunds)
     a.shipping = add(a.shipping, r.shipping); a.tax = add(a.tax, r.tax); a.total = add(a.total, r.total); a.paid = add(a.paid, r.paid)
     const due = sub(r.total, r.paid)
     if (gt(due, 0)) a.outstanding = add(a.outstanding, due)
-    by.set(r.currency_code, a)
+    by.set(ck, a)
   }
   return [...by.values()].map((a) => {
     const m = (v: any) => fmtMoney(v, a.currency_code)
@@ -649,7 +651,8 @@ async function shareAgg(rows: any[]) {
   const by = new Map<string, any>()
   for (const r of rows) {
     await tick()
-    const a = by.get(r.currency_code) ?? { currency_code: r.currency_code, shares: 0, reversed_shares: 0, base: 0, sedra: 0, operator: 0, reversed: 0, vendor_gross: 0, vendor_net: 0, pending: 0, payable: 0, settled: 0, rates: new Set<number>() }
+    const ck = cc_(r.currency_code)
+    const a = by.get(ck) ?? { currency_code: ck, shares: 0, reversed_shares: 0, base: 0, sedra: 0, operator: 0, reversed: 0, vendor_gross: 0, vendor_net: 0, pending: 0, payable: 0, settled: 0, rates: new Set<number>() }
     if (r.settlement === "reversed") { a.reversed_shares++; a.reversed = add(a.reversed, r.commission) }
     else {
       a.shares++; a.base = add(a.base, r.subtotal); a.vendor_gross = add(a.vendor_gross, r.subtotal); a.vendor_net = add(a.vendor_net, r.payout)
@@ -657,7 +660,7 @@ async function shareAgg(rows: any[]) {
       a[r.settlement] = add(a[r.settlement], r.payout)
     }
     if (r.commission_rate !== null && r.commission_rate !== undefined) a.rates.add(Number(r.commission_rate))
-    by.set(r.currency_code, a)
+    by.set(ck, a)
   }
   return [...by.values()].map((a) => {
     const m = (v: any) => fmtMoney(v, a.currency_code)
@@ -756,7 +759,7 @@ async function buildSubscriptionsReport(c: C, f: Filters) {
   for (const a of accounts.filter((x: any) => ["active", "past_due"].includes(x.status))) {
     const p = planOf(a.plan_code)
     const monthly = a.cycle === "yearly" ? (priceOf(p, "yearly", a.currency_code) ? MathBN.div(priceOf(p, "yearly", a.currency_code)!, 12) : null) : priceOf(p, "monthly", a.currency_code)
-    if (monthly) mrr.set(a.currency_code, add(mrr.get(a.currency_code), monthly))
+    if (monthly) mrr.set(cc_(a.currency_code), add(mrr.get(cc_(a.currency_code)), monthly))
   }
   // Only the invoices of the selected accounts are read (filtered in the database, not after loading every invoice).
   const accountIds = new Set<string>(accounts.map((a: any) => a.tenant_id))
@@ -766,8 +769,8 @@ async function buildSubscriptionsReport(c: C, f: Filters) {
   const invFilter = (i: any) => !f.invoice_status || i.status === f.invoice_status
   const money = (rows: any[], pick: (i: any) => any = (i) => i.total) => {
     const m = new Map<string, any>()
-    for (const i of rows) m.set(i.currency_code, add(m.get(i.currency_code), pick(i)))
-    return [...m.entries()].map(([cur, v]) => ({ currency_code: cur, count: rows.filter((r) => r.currency_code === cur).length, amount: fmtMoney(v, cur) }))
+    for (const i of rows) m.set(cc_(i.currency_code), add(m.get(cc_(i.currency_code)), pick(i)))
+    return [...m.entries()].map(([cur, v]) => ({ currency_code: cur, count: rows.filter((r) => cc_(r.currency_code) === cur).length, amount: fmtMoney(v, cur) }))
   }
   const recognized = new Map<string, any>()
   for (const i of invoices.filter((x: any) => x.status === "paid")) {
@@ -776,15 +779,16 @@ async function buildSubscriptionsReport(c: C, f: Filters) {
     const s = new Date(line.service_start), e = new Date(line.service_end)
     const os = Math.max(+s, +f.from), oe = Math.min(+e, +f.to)
     if (oe <= os) continue
-    recognized.set(i.currency_code, add(recognized.get(i.currency_code), MathBN.div(MathBN.mult(i.total, oe - os), +e - +s)))
+    recognized.set(cc_(i.currency_code), add(recognized.get(cc_(i.currency_code)), MathBN.div(MathBN.mult(i.total, oe - os), +e - +s)))
   }
   const { rows: ledger } = await pg(c).raw(
     `select currency_code, kind, sum(amount::numeric)::text as amount from foulad_billing_ledger where deleted_at is null and mode = ? and occurred_at >= ? and occurred_at < ? ${f.tenantId ? "and tenant_id = ?" : ""} group by 1, 2`,
     [mode, f.from.toISOString(), f.to.toISOString(), ...(f.tenantId ? [f.tenantId] : [])])
   const collected = new Map<string, any>()
   // Ledger amounts are signed (refunds are stored negative, an overpayment receipt positive and reversed by its refund), so cash collected is their sum.
-  for (const l of ledger) collected.set(l.currency_code, add(collected.get(l.currency_code), l.amount))
-  const overpaid = new Map<string, any>(ledger.filter((l: any) => l.kind === "overpayment").map((l: any) => [l.currency_code, l.amount]))
+  for (const l of ledger) collected.set(cc_(l.currency_code), add(collected.get(cc_(l.currency_code)), l.amount))
+  const overpaid = new Map<string, any>()
+  for (const l of ledger.filter((x: any) => x.kind === "overpayment")) overpaid.set(cc_(l.currency_code), add(overpaid.get(cc_(l.currency_code)), l.amount))
   const activeAtStart = accounts.filter((a: any) => a.activated_at && new Date(a.activated_at) < f.from && (!a.cancelled_at || new Date(a.cancelled_at) >= f.from)).length
   const cancelledIn = accounts.filter((a: any) => inPeriod(a.cancelled_at)).length
   const soon = new Date(Date.now() + 30 * 864e5)
@@ -813,7 +817,7 @@ async function buildSubscriptionsReport(c: C, f: Filters) {
       collected: [...collected.entries()].map(([cur, v]) => ({ currency_code: cur, amount: fmtMoney(v, cur) })),
       recognized: [...recognized.entries()].map(([cur, v]) => ({ currency_code: cur, amount: fmtMoney(v, cur) })),
       // An overpayment (a duplicate or void-invoice charge) is received and returned in full: its receipt cancels its refund here, so a returned overpayment is not a revenue refund.
-      refunds_and_credits: ledger.filter((l: any) => ["refund", "credit"].includes(l.kind)).map((l: any) => ({ currency_code: l.currency_code, kind: l.kind, amount: fmtMoney(l.kind === "refund" ? add(l.amount, overpaid.get(l.currency_code)) : l.amount, l.currency_code) })),
+      refunds_and_credits: ledger.filter((l: any) => ["refund", "credit"].includes(l.kind)).map((l: any) => ({ currency_code: cc_(l.currency_code), kind: l.kind, amount: fmtMoney(l.kind === "refund" ? add(l.amount, overpaid.get(cc_(l.currency_code))) : l.amount, cc_(l.currency_code)) })),
     },
     definitions: SUBSCRIPTION_DEFINITIONS,
   }

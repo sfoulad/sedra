@@ -110,6 +110,24 @@ medusaIntegrationTestRunner({
         expect(lv).toMatchObject({ mixed_currency: true, sales_30d: null })
         expect(lv.sales_30d_by_currency).toHaveLength(2)
       })
+
+      it("reports.sales_summary reads a bounded number of orders per currency and says so (truncated is real)", async () => {
+        const full = await run("reports.sales_summary", {})
+        expect(full.data.truncated).toBe(false)
+        expect(full.data.currencies.every((c: any) => c.truncated === undefined)).toBe(true)
+        // With a cap of 2 orders per currency the 3 BHD orders are cut to the newest 2; USD and SAR (1 order each) are whole.
+        process.env.SEDRA_REPORT_ROW_CAP = "2"
+        try {
+          const cut = await run("reports.sales_summary", {})
+          expect(cut.ok).toBe(true)
+          const by = (c: string) => cut.data.currencies.find((x: any) => x.currency_code === c)
+          expect(cut.data).toMatchObject({ truncated: true, mixed_currency: true })
+          expect(by("bhd")).toMatchObject({ orders: 2, truncated: true })
+          expect(by("usd")).toMatchObject({ orders: 1, revenue: "100.05" })
+          expect(by("usd").truncated).toBeUndefined()
+          expect(by("sar").truncated).toBeUndefined()
+        } finally { delete process.env.SEDRA_REPORT_ROW_CAP }
+      })
     })
   },
 })

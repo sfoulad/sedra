@@ -166,6 +166,6 @@ describe("helpers", () => {
     expect(averageMoney("10", 0, "bhd")).toBeNull()
   })
   it("groups case-insensitively in a stable order", () => {
-    expect(groupByCurrency([{ c: "USD" }, { c: "bhd" }, { c: "usd" }], (r) => r.c).map((g) => [g.currency_code, g.rows.length])).toEqual([["bhd", 1], ["USD", 2]])
+    expect(groupByCurrency([{ c: "USD" }, { c: "bhd" }, { c: "usd" }], (r) => r.c).map((g) => [g.currency_code, g.rows.length])).toEqual([["bhd", 1], ["usd", 2]])
   })
 })

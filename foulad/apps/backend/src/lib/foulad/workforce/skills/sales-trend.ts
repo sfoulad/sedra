@@ -2,7 +2,7 @@ import { defineSkill } from "../engine"
 import { adviceNotice, adviceRecommendation, fact, type Advice } from "../advice"
 import { dayMs, isoWeek } from "../sales-kit"
 import { fill } from "../text"
-import { currencyKey } from "../../currency-totals"
+import { sameCurrency } from "../../currency-totals"
 
 /**
  * Sara (sales): weekly growth or decline, rolling 7 days against the 7 before. Complements Khalid's single-day anomaly
@@ -38,7 +38,7 @@ export default defineSkill({
     if (a?.mixed_currency === true || b?.mixed_currency === true) return { breaches: [], decision: { judged: false, reason: "mixed_currency" } }
     // Two periods that each sold in ONE currency, but not the same one (default currency changed, a currency retired): their
     // revenues are different units and are never compared. A period with no orders has no currency and does not block.
-    if (a?.currency_code && b?.currency_code && currencyKey(a.currency_code) !== currencyKey(b.currency_code)) return { breaches: [], decision: { judged: false, reason: "mixed_currency" } }
+    if (a?.currency_code && b?.currency_code && !sameCurrency(a.currency_code, b.currency_code)) return { breaches: [], decision: { judged: false, reason: "mixed_currency" } }
     const cur = Number(a.revenue ?? a.total_revenue ?? 0), prev = Number(b.revenue ?? b.total_revenue ?? 0)
     const curN = Number(a.orders ?? a.order_count ?? 0), prevN = Number(b.orders ?? b.order_count ?? 0)
     if (prevN < Number(ctx.params.min_orders) || prev <= 0) return { breaches: [], decision: { judged: false, reason: "not_enough_history", earlier_orders: prevN } }

@@ -3,7 +3,8 @@ import { stockAttention } from "../catalog-extras"
 import { z } from "zod"
 import { ThemeTokens } from "../theme"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { Sum, currencyKey, allPages } from "../currency-totals"
+import { Sum, currencyKey, isKnownCurrency } from "../currency-totals"
+import { boundedPeriodOrders } from "../report-reads"
 import { compareRow, summariseSales } from "../currency-reports"
 import { createCampaignsWorkflow, createPromotionsWorkflow, deleteCampaignsWorkflow, updateCampaignsWorkflow, updatePromotionsStatusWorkflow, updatePromotionsWorkflow } from "@medusajs/medusa/core-flows"
 import { assertDeletable, assertWindow, iso, parseInstant, scheduleState, widensDiscount, windowOf } from "../promotion-schedule"
@@ -243,9 +244,10 @@ defineCapability({
 /* ---------------- Reports ---------------- */
 
 async function salesSummary(ctx: any, from: Date, to: Date) {
-  // Every order of the period: a currency sold only in older orders must still be seen (currency-reports.ts).
-  const rows = await allPages<any>(async (skip, take) => (await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lte: to.toISOString() } }, take, skip, ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "payment_collections.refunded_amount"])).rows)
-  return summariseSales(rows, from, to)
+  // Every currency of the period is detected with one bounded query, then the newest orders of each are summed
+  // (report-reads.ts): a currency sold only in older orders is still seen, and `truncated` is a real value.
+  const read = await boundedPeriodOrders(ctx, { from, to, fields: ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "payment_collections.refunded_amount"] })
+  return summariseSales(read.rows, from, to, read)
 }
 
 const period = z.object({
@@ -320,7 +322,7 @@ defineCapability({
       const s = await salesSummary({ ...ctx, tenantId: t.id, vendorId: vendorScopeIn(ctx.actor, t.id) }, from, to)
       out.push(compareRow(t, s))
     }
-    const comparable = out.every((b) => !b.mixed_currency) && new Set(out.map((b) => currencyKey(b.currency_code))).size <= 1
+    const comparable = out.every((b) => !b.mixed_currency) && out.every((b) => isKnownCurrency(b.currency_code)) && new Set(out.map((b) => currencyKey(b.currency_code))).size <= 1
     const totalsBy = new Map<string, { currency_code: string; businesses: number; orders: number; revenue: Sum }>()
     for (const b of out) for (const c of b.currencies) {
       const k = currencyKey(c.currency_code)

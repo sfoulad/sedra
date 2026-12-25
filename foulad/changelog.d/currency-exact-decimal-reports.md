@@ -1,0 +1,7 @@
+reports: exact decimal money, bounded currency detection, real `truncated` (R3 follow-up to #460)
+
+- Core: average order value, percent changes and offline reversal sums are exact decimals (no float rounding: 2.01 over 2 orders is 1.01, a 0.5 percent rise is 1 and a 0.5 percent fall is -1 in the briefing). `discount-impact` proposes prices in the currency's own decimals. ERP report amounts use the report currency's decimals (BHD stays 3).
+- Currency codes are normalised in one place; null, empty or malformed codes form an explicit `unknown_currency` group that is never merged into a real currency. Non-numeric amounts are excluded from sums and counted in `invalid_amounts` instead of becoming 0.
+- Sales summary, briefing, payouts and vendor list no longer read every order of a period: one bounded currency-detection query plus the newest 1000 orders per currency (`SEDRA_REPORT_ROW_CAP`). `truncated` is now a real value. Additive fields: `truncated` (briefing, payouts), `sales_truncated` (vendor), `invalid_amounts`.
+- Older app builds: a mixed-currency daily briefing returns `today` and `yesterday` as null. A refusal (`app_update_required`) now leaves a log line.
+- Deferred (owner decision, published figures would change): 1000-order truncation semantics for the legacy total, UTC vs Asia/Bahrain day buckets, sandbox and test orders in reports, report definitions, platform analytics ranking. Contract: docs/contracts/report-currency-grouping.md.

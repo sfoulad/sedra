@@ -99,11 +99,13 @@ business, as an older build now sees them:
 | `reports.compare_businesses` (any business mixed) | same refusal | not called by build 114 |
 | `marketplace.vendors.list` | `sales_30d` is `null` unless all of the vendor's sales are in the business's default currency (the label the app uses); `sales_30d_by_currency` and `mixed_currency` stay; `meta.legacy_currency_view` true when any vendor was changed | the vendor's sales line is omitted |
 | `GET /sedra/app/admin/overview` (any business mixed) | 200 without `sales`, with `legacy_currency_view: true` | platform sales totals, charts and the per-business figures are not shown |
-| `reports.daily_briefing` | not part of the layer: the shapes above (money `null` when mixed, `orders` is the all-currency count) | figure omitted or "-" |
+| `reports.daily_briefing` (mixed) | 200 with `today: null` and `yesterday: null` (the whole money block; `mixed_currency`, `to_fulfill`, `low_stock`, `pending_approvals` stay), marked `meta.legacy_currency_view: true`. Single-currency: unchanged. Builds that read `today.revenue ?? 0` next to the order count would otherwise show a false zero | the figure is omitted |
+
+A refusal also writes one structured log line (`{"event":"legacy_currency_view_refused","capability","tenant"}`, never an amount), so retirement can be counted from logs as well as from the marker.
 
 The status is 403 because those builds keep the last loaded figure after a failed reload for every status except 403 and
-404 (`Loadable.dropsStaleValue`). Currency detection reads every order of the period, not only the newest page
-(`truncated` is now always `false`). `by_business` rows are ordered by currency, then gross: amounts of different
+404 (`Loadable.dropsStaleValue`). Currency detection sees every currency of the period (one bounded distinct-currency query), not only the newest page
+(`truncated` is a real value, see "Bounded reads" below). `by_business` rows are ordered by currency, then gross: amounts of different
 currencies are never ranked against each other.
 
 There is no longer any one-currency figure for a mixed-currency business, so there is no "primary currency" and no
@@ -137,3 +139,34 @@ strategic insights, financial health watch, discount impact, daily briefing) ski
 insights) each sold in one currency but not the same one. Expense skills consider business-currency expenses only; those left
 out appear as `excluded_currencies` (`[{ currency_code, count }]`, only when non-empty) in the decision, and in the cash forecast
 result. When a business has no currency on record only uncoded expenses are counted and every coded one is listed.
+
+## Bounded reads and `truncated` (R3 follow-up)
+
+`reports.sales_summary`, `reports.compare_businesses` (per business), `reports.daily_briefing`, the admin overview, `marketplace.payouts.summary`
+and `marketplace.vendors.list` no longer read every order of an arbitrary period.
+
+- Currencies are detected with ONE indexed query (`select distinct currency_code` over the business's sales channels and the period, vendor seats
+  restricted to their shares; at most 20 currencies). A currency sold only in an old order is still seen, so `mixed_currency` and `currencies[]` are right.
+- The sums read the newest `SEDRA_REPORT_ROW_CAP` orders (default 1000) of EACH currency. `truncated` is `true` as soon as one currency had more
+  (that currency's entry then also carries `truncated: true`); `false` means every order of the period is in the figures. For a period of at most 1000
+  orders per currency nothing changes. `reports.daily_briefing` gains an additive `truncated`; `marketplace.payouts.summary` gains `truncated`; a vendor of
+  `marketplace.vendors.list` gains `sales_truncated: true` only when its read hit the cap (20,000 shares).
+- A vendor's order shares are read in capped, de-duplicated pages (a share returned twice because new orders arrived during the read is counted once).
+- Apple: show a partial-figures notice when `truncated` is true.
+
+## Exact decimals and currency codes (R3 follow-up)
+
+- Average order value (business overview, app dashboard, sales summary), percent changes (briefing, overview comparison) and offline reversal sums are exact
+  decimals. Average: total / count rounded half away from zero to the currency's decimals (BHD 3, USD/SAR 2, JPY 0); 2.01 / 2 orders is `1.01`.
+  Percent change: `((current - previous) / |previous|) * 100`, rounded half away from zero (briefing: whole percent, overview comparison: one decimal),
+  `null` when the previous figure is 0. A small fall is therefore never shown as 0 by banker's or toward-positive rounding.
+- `discount-impact` proposes catalog prices rounded UP to the currency's own minor units (BHD 3, USD/SAR 2, JPY 0).
+- ERP report amounts (`finance.erp_report`): 3 decimals for a BHD report (as the ERP contract says; the ledger is BHD only), the currency's own decimals for any
+  other report currency. Counts keep their existing handling.
+- Currency codes are normalised in one place (`normalizeCurrency`): trimmed and lower case (the form orders are stored and reports print). Null, empty
+  or malformed codes form an explicit `unknown_currency` group; it is never merged into a real currency and never compared equal to one (a business with
+  one such order is `mixed_currency`; an older build gets the update-required refusal). Reports keyed on raw codes before (`finance.sales_report`
+  aggregate, marketplace commissions, subscription revenue) now use the same key.
+- A present amount that is not a finite decimal number (text, NaN, Infinity) is excluded from the sum and counted: `invalid_amounts` appears (only when > 0) on
+  the per-currency entries of the sales summary, payouts and briefing, and at the top level of the sales summary. It is never counted as 0. An absent
+  amount (null, empty) is still a real zero.

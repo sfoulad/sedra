@@ -14,10 +14,11 @@ import { domainSummary } from "../domain-status"
 import { availabilityView } from "../website-availability"
 import { WEBSITE_MODULE } from "../../../modules/website"
 import { websiteUrl } from "../website-address"
-import { decimalsOf, isExternalRefund } from "../offline-payments"
+import { isExternalRefund } from "../offline-payments"
 import { pendingExternalRefunds } from "../external-refunds"
 import { withExpenses } from "../expenses"
-import { Sum, fixedMoney } from "../currency-totals"
+import { Sum, fixedMoney, pctChange, sameCurrency } from "../currency-totals"
+import { compareByCurrency, withAov } from "../currency-reports"
 
 /**
  * Business intelligence and finance for merchants and their AI assistants. Every number comes from the same
@@ -61,21 +62,6 @@ export function periodRange(p: z.infer<typeof Period> | undefined, tz: string, f
   }
 }
 
-const pct = (a: number, b: number) => (b === 0 ? null : Math.round(((a - b) / Math.abs(b)) * 1000) / 10)
-function compareByCurrency(cur: any[], prev: any[]) {
-  return cur.map((c) => {
-    const p = prev.find((x) => x.currency_code === c.currency_code)
-    const n = (o: any, k: string) => (o ? Number(o[k]) : 0)
-    return {
-      currency_code: c.currency_code,
-      total_sales_change_pct: p ? pct(n(c, "total_sales"), n(p, "total_sales")) : null,
-      net_sales_change_pct: p ? pct(n(c, "net_sales"), n(p, "net_sales")) : null,
-      orders_change_pct: p ? pct(c.orders_count, p.orders_count) : null,
-      previous: p ?? null,
-    }
-  })
-}
-const withAov = (rows: any[]) => rows.map((r) => ({ ...r, average_order_value: r.orders_count + r.reservations_count ? (Number(r.total_sales) / (r.orders_count + r.reservations_count)).toFixed(decimalsOf(r.currency_code)) : null }))
 
 /**
  * Best sellers from real orders (reports.product_performance). `environment` is "production" for every report; the
