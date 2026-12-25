@@ -31,7 +31,7 @@ export function clientSupportsPhoneOtp(headers: Headers): boolean {
 /** Sent as `grouped` by app builds that read per-currency report figures and accept null legacy money fields. */
 export const APP_CURRENCY_REPORTS_HEADER = "x-sedra-currency-reports"
 
-/** No header (every build up to 114): the app API fills the legacy money fields from one currency (currency-reports.ts). */
+/** No header (every build up to 114): the temporary legacy handling in currency-reports.ts applies. */
 export function clientReadsCurrencyReports(headers: Headers): boolean {
   return one(headers[APP_CURRENCY_REPORTS_HEADER]).trim().toLowerCase() === "grouped"
 }

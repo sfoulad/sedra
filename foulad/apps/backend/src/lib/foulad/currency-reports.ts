@@ -150,74 +150,31 @@ export function briefingFigures(w: { today: ReturnType<typeof briefingWindow>; y
 
 
 
-/* ---------------------------------------------------------------- older app builds */
-
-/** The currency an older app build is shown: the business's default when it traded in it, else the one with most orders. */
-function primaryCurrency<C extends { currency_code: string; orders: number }>(currencies: C[], defaultCurrency: unknown): C | undefined {
-  return currencies.find((c) => currencyKey(c.currency_code) === currencyKey(defaultCurrency))
-    ?? [...currencies].sort((a, b) => b.orders - a.orders || currencyKey(a.currency_code).localeCompare(currencyKey(b.currency_code)))[0]
-}
-
-const onlyNote = (code: string | null) =>
-  `Older app view: money is shown for ${code ? code.toUpperCase() : "one currency per line"} only, not for the other currencies sold. Update the Sedra app to see every currency. Nothing is converted or added across currencies.`
-
-/** Money fields of older app builds, filled from ONE currency (never a sum across currencies). */
-function money(c: any, keys: string[]) {
-  return Object.fromEntries(keys.map((k) => [k, c?.[k] === undefined ? 0 : Number(c[k])]))
-}
+/* ---------------------------------------------------------------- older app builds (temporary) */
 
 /**
- * App builds that predate per-currency reports decode the legacy money fields as required numbers, so a null stops the
- * whole screen loading. For those clients only, the legacy fields carry one currency's own figures, labelled with that
- * currency. `currencies` and `mixed_currency` stay as they are, so nothing is hidden from a client that reads them.
- * A figure the old app labels with the business's default currency (vendor sales_30d) is that currency's or absent.
+ * TEMPORARY, for app builds that do not send `X-Sedra-Currency-Reports: grouped` (every build up to 114). Remove it only
+ * when every supported client version sends that header (docs/contracts/report-currency-grouping.md).
+ *
+ * Those builds decode the legacy money fields as required numbers and show each as the business's total, so for a
+ * business that sold in several currencies no number is honest: any single currency's figure would read as the total.
+ * The report is refused with a clear "update the app" answer instead. Single-currency reports pass unchanged.
  */
-export function legacyAppReport(capability: string, data: any, defaultCurrency: string | null): any {
-  if (!data) return data
-  if (capability === "reports.sales_summary" && data.mixed_currency) {
-    const one = primaryCurrency<any>(data.currencies, defaultCurrency)!
-    const byDay = new Map<string, any>(one.by_day.map((d: any) => [d.day, d]))
-    return {
-      ...data,
-      currency_code: one.currency_code,
-      ...money(one, ["revenue", "refunded", "net_revenue", "average_order_value"]),
-      by_day: data.by_day.map((d: any) => ({ ...d, revenue: Number(byDay.get(d.day)?.revenue ?? 0) })),
-      top_products: one.top_products.map((p: any) => ({ ...p, revenue: Number(p.revenue) })),
-      note: onlyNote(one.currency_code),
-    }
-  }
-  if (capability === "reports.compare_businesses" && data.businesses?.some((b: any) => b.mixed_currency)) {
-    return {
-      ...data,
-      businesses: data.businesses.map((b: any) => {
-        if (!b.mixed_currency) return b
-        const one = primaryCurrency<any>(b.currencies, b.default_currency_code)!
-        return { ...b, currency_code: one.currency_code, ...money(one, ["revenue", "average_order_value"]) }
-      }),
-      note: onlyNote(null),
-    }
-  }
-  if (capability === "marketplace.payouts.summary" && data.vendors?.some((v: any) => v.mixed_currency)) {
-    return {
-      ...data,
-      vendors: data.vendors.map((v: any) => {
-        if (!v.mixed_currency) return v
-        const one = primaryCurrency<any>(v.currencies, defaultCurrency)!
-        return { ...v, currency_code: one.currency_code, ...money(one, ["sales", "commission", "payable", "pending"]) }
-      }),
-      note: `${onlyNote(null)} ${data.note ?? ""}`.trim(),
-    }
-  }
-  if (capability === "marketplace.vendors.list" && Array.isArray(data)) {
-    return data.map((v: any) => {
-      const sold: any[] = v.sales_30d_by_currency ?? []
-      if (!sold.length) return v
-      const own = sold.find((c) => currencyKey(c.currency_code) === currencyKey(defaultCurrency))
-      return { ...v, sales_30d: own ? Number(own.sales) : null }
-    })
-  }
-  return data
-}
-
-/** The reports legacyAppReport rewrites. */
 export const LEGACY_APP_REPORTS = new Set(["reports.sales_summary", "reports.compare_businesses", "marketplace.payouts.summary", "marketplace.vendors.list"])
+
+export function legacyAppReport(capability: string, data: any, defaultCurrency: string | null): { updateRequired: true } | { updateRequired: false; data: any } {
+  const refused =
+    (capability === "reports.sales_summary" && data?.mixed_currency === true) ||
+    (capability === "reports.compare_businesses" && data?.businesses?.some((b: any) => b.mixed_currency)) ||
+    (capability === "marketplace.payouts.summary" && data?.vendors?.some((v: any) => v.mixed_currency))
+  if (refused) return { updateRequired: true }
+  // Older builds label vendor sales_30d with the business's default currency and omit the line when it is absent:
+  // keep the figure only when everything the vendor sold is in that currency.
+  if (capability === "marketplace.vendors.list" && Array.isArray(data)) {
+    return {
+      updateRequired: false,
+      data: data.map((v: any) => ((v.sales_30d_by_currency ?? []).every((c: any) => currencyKey(c.currency_code) === currencyKey(defaultCurrency)) ? v : { ...v, sales_30d: null })),
+    }
+  }
+  return { updateRequired: false, data }
+}

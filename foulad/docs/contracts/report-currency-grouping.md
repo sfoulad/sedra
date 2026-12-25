@@ -76,20 +76,30 @@ when mixed (the comparison is per currency inside `by_currency`).
 (now summed exactly), `promotions.performance` (now summed exactly), the admin finance, analytics and overview routes. See
 `docs/currency-aggregation-audit.md`.
 
-## App API rollout (older app builds)
+## App API rollout (older app builds, temporary)
 
 `POST /sedra/app/invoke/:capability` is the only surface with this behaviour. MCP, the agent API and admin always get the
-shapes above.
+shapes above. A build that reads per-currency figures sends `X-Sedra-Currency-Reports: grouped` and gets them too.
 
-- A build that reads per-currency figures sends `X-Sedra-Currency-Reports: grouped` and gets the shapes above (legacy
-  money `null` when mixed; `by_day[].revenue` `null`; `top_products` `[]`).
-- Without the header (every iOS/macOS build up to 114), a mixed business's legacy money fields are filled from **one**
-  currency, labelled with it: the business's default currency if it sold in it, else the currency with most orders.
-  Counts (`orders`, per-day orders) stay totals. `vendors.list` `sales_30d` is the business default currency's sales or
-  `null`, because older builds label it with that currency. `currencies[]` and `mixed_currency` are unchanged.
-- **Limit:** older builds show only that one currency and do not necessarily show the `note`. Retire the fallback once
-  builds that send the header are the minimum in use.
-- `reports.daily_briefing` needs no fallback: its money fields are already optional in the app.
+Without the header (every iOS/macOS build up to 114), a single-currency business is unchanged. For several currencies no
+single figure is served, because those builds would show it as the business total:
+
+| Capability | Without the header | What build 114 shows |
+|---|---|---|
+| `reports.sales_summary` (mixed) | 422 `unprocessable`, `details.reason` `app_update_required`, en/ar `user_message` | business screen: "Sales, 30 days" and "Orders" read "—" |
+| `marketplace.payouts.summary` (any vendor mixed) | same refusal | the "Owed to vendors" section is not shown |
+| `reports.compare_businesses` (any business mixed) | same refusal | not called by build 114 |
+| `marketplace.vendors.list` | `sales_30d` is `null` unless all of the vendor's sales are in the business's default currency (the label the app uses) | the vendor's sales line is omitted |
+| `reports.daily_briefing` | unchanged shapes above (money `null` when mixed) | figure omitted or "—" |
+
+Build 114 does not print the refusal text on the two screens above (it shows a dash or omits the section).
+
+**Removal.** This handling is temporary. Remove it only when every client version Sedra still supports sends
+`X-Sedra-Currency-Reports: grouped` (that is, older builds are no longer supported).
+
+**Not covered by the header.** `GET /sedra/app/admin/overview` already returns one row per business and currency; build
+114's business list shows the first of a business's rows, with its currency code. The per-currency totals and charts
+there are correct. To be fixed in the app.
 
 ## Consumers inside Core
 
