@@ -16,3 +16,9 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .device{margin:0 auto;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;direction:ltr}
 .device iframe{border:0;transform-origin:top left;display:block}
 .checks ul{margin:0;padding-inline-start:18px}.checks .ok{margin:0}
+.cmp-side{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}.cmp-side figure{margin:0;flex:1 1 260px;min-width:0}
+.cmp-slider{position:relative;direction:ltr}.cmp-slider figure{margin:0}.cmp-slider figure[data-side=after]{position:absolute;inset:0 0 auto 0}
+.cmp-slider figcaption{display:none}.cmp-slider input[type=range]{width:100%;position:relative;padding:0}
+.cmp-changes{list-style:none;padding:0;margin:0}.cmp-changes li{border-top:1px solid var(--line);padding:8px 0}.cmp-changes p{margin:0 0 6px}
+.cmp-changes textarea{width:100%;margin:6px 0}
+.cmp-dot{display:inline-block;width:12px;height:12px;border:1px solid var(--line);border-radius:3px;margin-inline-end:4px;vertical-align:middle}

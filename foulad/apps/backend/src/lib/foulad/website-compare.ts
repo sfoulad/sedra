@@ -91,9 +91,11 @@ const VERB: Record<SiteChange["kind"], Localized> = { added: { en: "added", ar: 
 
 function valueSummary(name: Localized, before: unknown, after: unknown): Localized {
   const a = short(before), b = short(after), kind = kindOf(before, after)
-  if (kind === "changed" && a !== null && b !== null) return { en: `${name.en} changed from ${a} to ${b}.`, ar: `تغيّر ${name.ar} من ${a} إلى ${b}.` }
+  // Values such as colour codes keep their left-to-right order inside an Arabic sentence.
+  const ltr = (v: string) => `\u2066${v}\u2069`
+  if (kind === "changed" && a !== null && b !== null) return { en: `${name.en} changed from ${a} to ${b}.`, ar: `تغيّر ${name.ar} من ${ltr(a)} إلى ${ltr(b)}.` }
   const tail = kind === "added" && b !== null ? b : null
-  return { en: `${name.en} ${VERB[kind].en}${tail ? `: ${tail}` : ""}.`, ar: `${VERB[kind].ar}: ${name.ar}${tail ? ` (${tail})` : ""}.` }
+  return { en: `${name.en} ${VERB[kind].en}${tail ? `: ${tail}` : ""}.`, ar: `${VERB[kind].ar}: ${name.ar}${tail ? ` (${ltr(tail)})` : ""}.` }
 }
 
 const sectionKey = (s: any, i: number): string => s.id ?? `${s.type}#${i}`
