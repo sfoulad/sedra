@@ -29,7 +29,21 @@ medusaIntegrationTestRunner({
       const H = (token: string) => ({ headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
       const P = (t: string) => `/sedra/app/businesses/${t}/website`
       const app = (path: string, body: any, who = "owner", t = "editco") => api.post(`${P(t)}/${path}`, body, H(ctx[`tok_${who}`]))
-      const agent = (cap: string, input: any, extra: any = {}, t = "editco") => api.post(`/sedra/agent/invoke/${cap}`, { tenant: t, input, idempotency_key: crypto.randomUUID(), ...extra }, ctx.AI)
+      const agent = (cap: string, input: any, extra: any = {}, t = "editco", who: any = ctx.AI) => api.post(`/sedra/agent/invoke/${cap}`, { tenant: t, input, idempotency_key: crypto.randomUUID(), ...extra }, who)
+      // The pipeline rate-limits writes per actor (30/min, process-local): a new assistant identity (api client) gives a fresh budget.
+      let seq = 0
+      const freshManager = async () => {
+        const c = getContainer(); const id = await user(`mgr${++seq}-${crypto.randomUUID().slice(0, 6)}@editco.test`)
+        await (c.resolve(TENANT_MODULE) as any).createTenantMembers({ tenant_id: ctx.t.id, actor_type: "user", actor_id: id, role: "manager" })
+        return (await issueSession(c, id, "email")).access_token as string
+      }
+      const freshAgent = async () => {
+        const c = getContainer(); const tenants: any = c.resolve(TENANT_MODULE)
+        const s = generateSecret("fos_ai")
+        const client = await tenants.createApiClients({ name: "AI-fresh", key_prefix: s.prefix, key_hash: s.hash, scopes: { scopes: ["storefront:read", "storefront:write"] } })
+        await tenants.createTenantMembers({ tenant_id: ctx.t.id, actor_type: "api_client", actor_id: client.id, role: "manager" })
+        return { headers: { authorization: `Bearer ${s.token}` }, validateStatus: () => true }
+      }
       const draft = async () => (await getSite(getContainer(), ctx.t.id)).draft as any
       const rev = async () => draftRevision(await draft())
       const secs = async () => (await draft()).home.sections as any[]
@@ -455,8 +469,8 @@ medusaIntegrationTestRunner({
           ["design", "website.design.apply", { if_revision: r0, colors: { text: "#888888" } }],
         ]
         for (const [route, cap, input] of payloads) {
-          const a = await app(route, input, "manager")
-          const b = await agent(cap, input)
+          const a = await api.post(`${P("editco")}/${route}`, input, H(await freshManager()))
+          const b = await agent(cap, input, {}, "editco", await freshAgent())
           expect({ cap, status: a.status }).toEqual({ cap, status: b.status })
           expect(a.status).toBe(400)
           expect(a.data.error.details.issues).toEqual(b.data.error.details.issues)
@@ -464,7 +478,7 @@ medusaIntegrationTestRunner({
         // and a valid dry run is identical through the generic app invoke route and the agent route
         const input = { if_revision: r0, operations: [{ op: "section.visibility", id, hidden: true }] }
         const x = await api.post("/sedra/app/invoke/website.edit", { tenant: "editco", input, dry_run: true }, H(ctx.tok_owner))
-        const y = await agent("website.edit", input, { dry_run: true })
+        const y = await agent("website.edit", input, { dry_run: true }, "editco", await freshAgent())
         expect(x.data.data.preview).toEqual(y.data.data.preview)
         expect(await rev()).toBe(r0)
       })
