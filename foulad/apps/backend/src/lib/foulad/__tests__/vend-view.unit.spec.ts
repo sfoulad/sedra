@@ -2,7 +2,7 @@ import { vendOrderReason, vendView, vendViews } from "../vend-view"
 
 const vend = (over: any) => ({ id: "vend_1", device_id: "dev_1", tenant_id: "ten_1", cart_id: "cart_1", order_id: null, status: "created", amount: "1.5", currency_code: "bhd", failure_reason: null, created_at: "2026-12-01", ...over })
 const containerOf = (links: any[], orders: any[]) => ({
-  resolve: () => ({ graph: async ({ entity, filters }: any) => ({ data: entity === "order_cart" ? links.filter((l) => [].concat(filters.cart_id).includes(l.cart_id)) : orders.filter((o) => [].concat(filters.id).includes(o.id)) }) }),
+  resolve: () => ({ graph: async ({ entity, filters }: any) => ({ data: entity === "order_cart" ? links.filter((l) => ([] as any[]).concat(filters.cart_id).includes(l.cart_id)) : orders.filter((o) => ([] as any[]).concat(filters.id).includes(o.id)) }) }),
 })
 
 describe("devices.vends.list order reference", () => {
