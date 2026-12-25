@@ -229,6 +229,8 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   const merged = SiteConfig.safeParse({ ...site.draft, ...patch })
   if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", { ...(z.treeifyError(merged.error) as any), issues: issuesOf(merged.error) })
   withIds(merged.data)
+  // Every website write (app route, capabilities, templates, assignment) ends here: media must be the business's own.
+  await (require("./media-assignment") as typeof import("./media-assignment")).assertWebsiteMedia(c, tenantId, merged.data, [site.draft, site.published])
   const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
   const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) })
   return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }

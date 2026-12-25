@@ -4,6 +4,11 @@ import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
 import { getPlatformMedia, searchPlatformMedia } from "../platform-media"
 import { assetView, createUploadToken, deleteUnusedAsset, fetchExternalImage, ingestImage, MAX_INPUT_BYTES, mediaUsage, replaceInDraft, unusedAssets } from "../media-library"
+import { AssignInput, assignToDraft } from "../media-assignment"
+import { CropRect, PURPOSES, assertNoReservedTags, cropToString, isCandidate, withSelected } from "../media-staging"
+import { optionalAlt, requireAlt } from "../image-validation"
+import { changedBy } from "./website"
+import { audit } from "../admin-audit"
 
 /**
  * Media library tools. Images are uploaded or imported once, optimised (WebP sizes for every screen) and reused by
@@ -11,17 +16,18 @@ import { assetView, createUploadToken, deleteUnusedAsset, fetchExternalImage, in
  */
 const PUBLIC_API = () => (process.env.SEDRA_PUBLIC_API_URL || "https://api.sedra.one").replace(/\/$/, "")
 const Alt = z.object({ en: z.string().max(200).optional(), ar: z.string().max(200).optional() }).strict()
+const keepReserved = (old: any, next: string[]) => [...next, ...((old ?? []) as string[]).filter((t) => String(t).startsWith("sedra:"))]
 const svc = (ctx: any) => ctx.container.resolve(WEBSITE_MODULE)
 
 defineCapability({
   name: "media.upload_url.create",
   title: "Get a short-lived image upload link",
-  description: `Returns a single-use HTTPS link (valid 15 minutes) to upload one image file for this business with PUT (raw bytes, Content-Type image/png, image/jpeg, image/webp or image/avif, at most ${MAX_INPUT_BYTES / 1024 / 1024} MB). Use it when your assistant can send files (for example a generated hero image). The response of the upload is the stored asset with its URL.`,
+  description: `Returns a single-use HTTPS link (valid 15 minutes) to upload one image file for this business with PUT (raw bytes, Content-Type image/png, image/jpeg, image/webp or image/avif, at most ${MAX_INPUT_BYTES / 1024 / 1024} MB; SVG, GIF and other types are refused). Use it for artwork your assistant generated (hero, banner, campaign, category, seasonal, background, illustration): never send file bytes in tool arguments. Optional purpose and crop hint are recorded. An image uploaded by an assistant is a CANDIDATE: it stays in the library and is never placed on the website until a person selects it (media.assign_to_draft).`,
   action: "write", scope: "storefront:write", minRole: "operator", tenantScoped: true,
-  input: z.object({}).strict(),
-  handler: async (ctx) => {
-    const t = createUploadToken(ctx.tenantId!, ctx.actor)
-    return { upload_url: `${PUBLIC_API()}/sedra/media/upload/${t.token}`, method: "PUT", headers: { "content-type": "image/png | image/jpeg | image/webp | image/avif" }, max_bytes: MAX_INPUT_BYTES, expires_at: t.expires_at, single_use: true }
+  input: z.object({ purpose: z.enum(PURPOSES).optional(), crop: CropRect.optional().describe("Suggested crop as fractions of the image (a hint; the merchant decides on selection)") }).strict(),
+  handler: async (ctx, i) => {
+    const t = createUploadToken(ctx.tenantId!, ctx.actor, undefined, { purpose: i.purpose ?? null, crop: i.crop ? cropToString(i.crop) : null })
+    return { upload_url: `${PUBLIC_API()}/sedra/media/upload/${t.token}`, method: "PUT", headers: { "content-type": "image/png | image/jpeg | image/webp | image/avif" }, max_bytes: MAX_INPUT_BYTES, expires_at: t.expires_at, single_use: true, result_state: ctx.actor.type === "api_client" ? "candidate" : "library", next_step: "After the upload, the merchant selects the image (media.assign_to_draft) with alt text in English and Arabic." }
   },
 })
 
@@ -33,8 +39,9 @@ defineCapability({
   input: z.object({ url: z.string().url().max(2000), alt: Alt.optional(), title: z.string().max(120).optional(), tags: z.array(z.string().max(40)).max(10).optional(), ai_generated: z.boolean().optional() }).strict(),
   preview: async (_ctx, i) => ({ will_import: i.url }),
   handler: async (ctx, i) => {
+    const alt = optionalAlt(i.alt)
     const f = await fetchExternalImage(i.url)
-    return ingestImage(ctx.container, ctx.actor, ctx.tenantId!, f.body, { source: i.ai_generated ? "ai" : "import", source_url: f.final_url, alt: i.alt ?? null, title: i.title ?? null, tags: i.tags })
+    return ingestImage(ctx.container, ctx.actor, ctx.tenantId!, f.body, { source: i.ai_generated ? "ai" : "import", source_url: f.final_url, alt: Object.keys(alt).length ? alt : null, title: i.title ?? null, tags: i.tags, declaredType: f.content_type })
   },
 })
 
@@ -43,11 +50,11 @@ defineCapability({
   title: "Search the media library",
   description: "Lists this business's images (newest first) with URL, size, responsive variants and alt text. Filter by text (title, alt, tag), source (upload, import, ai) or only images missing alt text.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
-  input: z.object({ q: z.string().max(80).optional(), source: z.enum(["upload", "import", "ai"]).optional(), missing_alt: z.boolean().optional(), limit: z.number().int().min(1).max(100).default(30), offset: z.number().int().min(0).default(0) }).strict(),
+  input: z.object({ q: z.string().max(80).optional(), source: z.enum(["upload", "import", "ai", "assistant_upload"]).optional(), candidates_only: z.boolean().optional(), missing_alt: z.boolean().optional(), limit: z.number().int().min(1).max(100).default(30), offset: z.number().int().min(0).default(0) }).strict(),
   handler: async (ctx, i) => {
     const rows = await svc(ctx).listMediaAssets({ tenant_id: ctx.tenantId, ...(i.source ? { source: i.source } : {}) }, { take: 2000, order: { created_at: "DESC" } })
     const q = i.q?.toLowerCase()
-    const hit = rows.filter((a: any) => (!q || JSON.stringify([a.title, a.alt, a.tags]).toLowerCase().includes(q)) && (!i.missing_alt || !(a.alt?.en || a.alt?.ar)))
+    const hit = rows.filter((a: any) => (!q || JSON.stringify([a.title, a.alt, a.tags]).toLowerCase().includes(q)) && (!i.missing_alt || !(a.alt?.en && a.alt?.ar)) && (!i.candidates_only || isCandidate(a)))
     return { count: hit.length, assets: hit.slice(i.offset, i.offset + i.limit).map(assetView) }
   },
 })
@@ -74,7 +81,9 @@ defineCapability({
   handler: async (ctx, i) => {
     const [a] = await svc(ctx).listMediaAssets({ id: i.id, tenant_id: ctx.tenantId }, { take: 1 })
     if (!a) throw new FouladError("not_found", "Image not found")
-    const u = await svc(ctx).updateMediaAssets({ id: a.id, ...(i.alt ? { alt: { ...(a.alt ?? {}), ...i.alt } } : {}), ...(i.title !== undefined ? { title: i.title } : {}), ...(i.tags ? { tags: i.tags } : {}) })
+    assertNoReservedTags(i.tags)
+    const alt = i.alt ? optionalAlt(i.alt) : null
+    const u = await svc(ctx).updateMediaAssets({ id: a.id, ...(alt ? { alt: { ...(a.alt ?? {}), ...alt } } : {}), ...(i.title !== undefined ? { title: i.title } : {}), ...(i.tags ? { tags: keepReserved(a.tags, i.tags) } : {}) })
     return assetView(u)
   },
 })
@@ -113,15 +122,37 @@ defineCapability({
 })
 
 defineCapability({
+  name: "media.assign_to_draft",
+  title: "Place a library image on the website draft",
+  description: "The explicit selection step for artwork: puts one library image (for example a candidate your assistant uploaded) at one image place of the website DRAFT. Needs alt text in English and Arabic (plain text, at most 200 characters each) and an optional crop rectangle (fractions; the stored image is never changed, the crop travels as a transform parameter on the responsive image URL). path is a Website Studio path such as /home/sections/@sec_ab12/image_url (hero, image_banner, split, gallery url, seo/image_url, branding/logo_dark). From an assistant this only creates an approval request: the merchant's approval in the Sedra app is the recorded selection. Nothing is published. Supports dry_run.",
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  apiClientApproval: { reason: "placing an assistant's artwork on the website needs the merchant's explicit selection", when: () => true },
+  input: AssignInput,
+  preview: async (ctx, i) => {
+    const alt = requireAlt(i.alt)
+    const [a] = await svc(ctx).listMediaAssets({ id: i.asset_id, tenant_id: ctx.tenantId }, { take: 1 })
+    if (!a) throw new FouladError("not_found", "Image not found in this business's library")
+    return { will_place: a.id, at: i.path, alt, crop: i.crop ?? null, publishes: false }
+  },
+  handler: async (ctx, i) => assignToDraft(ctx.container, { actor: ctx.actor, tenantId: ctx.tenantId!, changedBy: changedBy(ctx), approvalId: ctx.approvedExecution?.approvalId ?? null }, i),
+})
+
+defineCapability({
   name: "media.replace_in_draft",
   title: "Replace an image in the website draft",
-  description: "Replaces every use of one image URL in the website DRAFT with another image from the library (the live website changes only after publishing).",
+  description: "Replaces every use of one image URL in the website DRAFT with another image from the library (the live website changes only after publishing). The new image needs alt text in English and Arabic (already on the image, or send alt). From an assistant this only creates an approval request: the merchant's approval is the selection.",
   action: "write", scope: "storefront:write", minRole: "operator", tenantScoped: true,
-  input: z.object({ from_url: z.string().url().max(2000), to_asset_id: z.string().min(3).max(64) }).strict(),
+  apiClientApproval: { reason: "replacing website artwork needs the merchant's explicit selection", when: () => true },
+  input: z.object({ from_url: z.string().url().max(2000), to_asset_id: z.string().min(3).max(64), alt: z.object({ en: z.string().max(200), ar: z.string().max(200) }).strict().optional() }).strict(),
   handler: async (ctx, i) => {
     const [a] = await svc(ctx).listMediaAssets({ id: i.to_asset_id, tenant_id: ctx.tenantId }, { take: 1 })
     if (!a) throw new FouladError("not_found", "Image not found in this business's library")
-    return { ...(await replaceInDraft(ctx.container, ctx.tenantId!, i.from_url, a.url)), to_url: a.url }
+    const alt = requireAlt({ en: i.alt?.en ?? a.alt?.en, ar: i.alt?.ar ?? a.alt?.ar })
+    // Recorded selection: the image is marked selected and its alt text saved before the draft changes.
+    await svc(ctx).updateMediaAssets({ id: a.id, tags: withSelected(a.tags), alt: { ...(a.alt ?? {}), ...alt } })
+    const r = await replaceInDraft(ctx.container, ctx.tenantId!, i.from_url, a.url)
+    await audit(ctx.container, ctx.actor, ctx.tenantId!, "media.replace_in_draft.selection", "write", { asset_id: a.id, from_url: i.from_url }, { selected_by: `${ctx.actor.type}:${ctx.actor.id}`, approval_id: ctx.approvedExecution?.approvalId ?? null, alt_en: alt.en, alt_ar: alt.ar, replaced: r.replaced })
+    return { ...r, to_url: a.url }
   },
 })
 

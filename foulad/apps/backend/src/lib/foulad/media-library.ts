@@ -1,6 +1,4 @@
 import crypto from "crypto"
-import dns from "dns/promises"
-import net from "net"
 import type SharpModule from "sharp"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { WEBSITE_MODULE } from "../../modules/website"
@@ -11,6 +9,10 @@ import { entitlementsOf } from "./business-modules"
 import { defaultMediaAllowanceMb } from "./entitlement-catalog"
 import { TenantScope } from "./scope"
 import { writeSiteJson } from "./website"
+import { assertImage, MAX_IMAGE_BYTES, type ImageKind } from "./image-validation"
+import { fetchPublicHttps } from "./ssrf-guard"
+import { cleanTags, stagingView, reservedTags, cropToString, withSelected, RESERVED, type Crop } from "./media-staging"
+import { readStoredImage, storeImage } from "./media-store"
 
 /**
  * Media library for storefront images (logos, banners, product photos, AI-generated art).
@@ -24,7 +26,7 @@ import { writeSiteJson } from "./website"
  */
 type C = any
 export const VARIANT_WIDTHS = [480, 960, 1600] as const
-export const MAX_INPUT_BYTES = 15 * 1024 * 1024
+export const MAX_INPUT_BYTES = MAX_IMAGE_BYTES
 const MAX_SIDE = 2400
 const svc = (c: C) => c.resolve(WEBSITE_MODULE)
 
@@ -46,8 +48,16 @@ export function assetView(a: any) {
   return {
     id: a.id, url: a.url, content_type: a.content_type, width: a.width, height: a.height, bytes: a.bytes, total_bytes: a.total_bytes,
     variants: a.variants ?? [], srcset: (a.variants ?? []).map((v: any) => `${v.url} ${v.width}w`).join(", ") || null,
-    alt: a.alt ?? null, title: a.title ?? null, tags: a.tags ?? [], source: a.source, source_url: a.source_url ?? null, created_at: a.created_at,
+    alt: a.alt ?? null, title: a.title ?? null, tags: (a.tags ?? []).filter((t: string) => !String(t).startsWith("sedra:")), source: a.source, source_url: a.source_url ?? null, created_at: a.created_at,
+    staging: stagingView(a),
+    responsive: responsiveImage(a),
   }
+}
+
+/** Widths served for every library image; the storefront builds <base>-w<width>.webp from <base>-o.<ext> (image-sizes.ts). */
+export function responsiveImage(a: any, sizes = "(max-width: 760px) 100vw, 1120px") {
+  const v = (a?.variants ?? []) as Array<{ width: number; url: string }>
+  return { widths: v.map((x) => x.width), srcset: v.map((x) => `${x.url} ${x.width}w`).join(", ") || null, sizes, width: a?.width ?? null, height: a?.height ?? null }
 }
 
 /**
@@ -65,35 +75,48 @@ function loadSharp(): typeof SharpModule {
   return sharpModule
 }
 
-export async function optimise(buf: Buffer) {
+export async function optimise(buf: Buffer, kind?: ImageKind) {
   const sharp = loadSharp()
-  let img = sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 })
-  let meta
-  try { meta = await img.metadata() } catch { throw new FouladError("invalid_input", "This file is not a supported image", { reason: "unsupported_type" }) }
-  if (!["png", "jpeg", "webp", "avif", "gif", "tiff"].includes(String(meta.format))) throw new FouladError("invalid_input", "Use a PNG, JPEG, WebP or AVIF image (convert HEIC to JPEG first)", { reason: "unsupported_type" })
-  img = sharp(buf, { limitInputPixels: 50_000_000 }).rotate()
-  const resized = img.clone().resize({ width: MAX_SIDE, height: MAX_SIDE, fit: "inside", withoutEnlargement: true })
-  const alpha = !!meta.hasAlpha
-  const original = alpha
-    ? { body: await resized.clone().png({ compressionLevel: 9, palette: true }).toBuffer(), ext: "png", type: "image/png" }
-    : { body: await resized.clone().jpeg({ quality: 84, mozjpeg: true }).toBuffer(), ext: "jpg", type: "image/jpeg" }
-  const om = await sharp(original.body).metadata()
-  const variants: { width: number; body: Buffer }[] = []
-  for (const w of VARIANT_WIDTHS) variants.push({ width: w, body: await img.clone().resize({ width: w, withoutEnlargement: true }).webp({ quality: 78 }).toBuffer() })
-  return { original, width: om.width ?? null, height: om.height ?? null, variants }
+  try {
+    let meta
+    try { meta = await sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 }).metadata() } catch { throw new FouladError("invalid_input", "This file is not a supported image", { reason: "unsupported_type" }) }
+    const expected = kind === "avif" ? "heif" : kind
+    if (expected && meta.format !== expected) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
+    const img = sharp(buf, { limitInputPixels: 50_000_000 }).rotate()
+    const resized = img.clone().resize({ width: MAX_SIDE, height: MAX_SIDE, fit: "inside", withoutEnlargement: true })
+    const alpha = !!meta.hasAlpha
+    // No withMetadata(): EXIF (GPS, camera, owner), XMP and ICC profiles are not copied to any stored file.
+    const original = alpha
+      ? { body: await resized.clone().png({ compressionLevel: 9, palette: true }).toBuffer(), ext: "png", type: "image/png" }
+      : { body: await resized.clone().jpeg({ quality: 84, mozjpeg: true }).toBuffer(), ext: "jpg", type: "image/jpeg" }
+    const om = await sharp(original.body).metadata()
+    const variants: { width: number; body: Buffer }[] = []
+    for (const w of VARIANT_WIDTHS) variants.push({ width: w, body: await img.clone().resize({ width: w, withoutEnlargement: true }).webp({ quality: 78 }).toBuffer() })
+    return { original, width: om.width ?? null, height: om.height ?? null, variants }
+  } catch (e) {
+    if (e instanceof FouladError) throw e
+    throw new FouladError("invalid_input", "The image is damaged or incomplete", { reason: "corrupt_image" })
+  }
 }
 
 /** Stores an image in the business's library (deduplicated, optimised, within the allowance). */
-export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffer, o: { source?: "upload" | "import" | "ai"; source_url?: string | null; alt?: { en?: string; ar?: string } | null; title?: string | null; tags?: string[] } = {}) {
-  if (!buf.length) throw new FouladError("invalid_input", "Empty file")
-  if (buf.length > MAX_INPUT_BYTES) throw new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large", max_bytes: MAX_INPUT_BYTES })
+export type IngestOptions = {
+  source?: "upload" | "import" | "ai" | "assistant_upload"; source_url?: string | null; alt?: { en?: string; ar?: string } | null; title?: string | null; tags?: string[]
+  /** The client's claim about the type (Content-Type header); it must agree with the bytes. */
+  declaredType?: string | null
+  /** Candidate artwork details recorded with the image (stored as reserved tags, never user-editable). */
+  staging?: { purpose?: string | null; crop?: string | null } | null
+}
+export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffer, o: IngestOptions = {}) {
+  // One validation for every entry point: magic bytes, declared type, size, dimensions, SVG and active content.
+  const checked = assertImage(buf, o.declaredType)
   const sha = crypto.createHash("sha256").update(buf).digest("hex")
   const [existing] = await svc(c).listMediaAssets({ tenant_id: tenantId, sha256: sha }, { take: 1 })
   if (existing) {
     if (o.alt && !existing.alt) await svc(c).updateMediaAssets({ id: existing.id, alt: o.alt })
     return { asset: assetView({ ...existing, alt: existing.alt ?? o.alt ?? null }), deduplicated: true }
   }
-  const p = await optimise(buf)
+  const p = await optimise(buf, checked.kind)
   const total = p.original.body.length + p.variants.reduce((s, v) => s + v.body.length, 0)
   const allowance = await allowanceBytes(c, tenantId)
   if (allowance !== null) {
@@ -107,51 +130,27 @@ export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffe
   for (const v of p.variants) variants.push({ width: v.width, format: "webp", bytes: v.body.length, url: await storeObject(c, `${base}-w${v.width}.webp`, v.body, "image/webp") })
   const row = await svc(c).createMediaAssets({
     tenant_id: tenantId, sha256: sha, url, content_type: p.original.type, width: p.width, height: p.height, bytes: p.original.body.length, total_bytes: total,
-    variants, alt: o.alt ?? null, title: o.title ?? null, tags: o.tags ?? [], source: o.source ?? "upload", source_url: o.source_url ?? null, uploaded_by: actor ? `${actor.type}:${actor.id}` : null,
+    variants, alt: o.alt ?? null, title: o.title ?? null, tags: [...cleanTags(o.tags), ...reservedTags(o.source ?? "upload", o.staging)], source: o.source ?? "upload", source_url: o.source_url ?? null, uploaded_by: actor ? `${actor.type}:${actor.id}` : null,
   })
   return { asset: assetView(row), deduplicated: false, optimised: { input_bytes: buf.length, stored_bytes: total } }
 }
 
 /* ---------------------------------------------------------------- import from an https URL (SSRF-safe) */
 
-function privateIp(ip: string) {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number)
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224
-  }
-  const x = ip.toLowerCase()
-  return x === "::1" || x === "::" || x.startsWith("fc") || x.startsWith("fd") || x.startsWith("fe80") || x.startsWith("::ffff:") && privateIp(x.slice(7))
-}
-
-export async function fetchExternalImage(rawUrl: string) {
-  let url = new URL(rawUrl)
-  for (let hop = 0; hop < 4; hop++) {
-    if (url.protocol !== "https:") throw new FouladError("invalid_input", "Only https links can be imported", { reason: "https_only" })
-    if (url.username || url.password || (url.port && url.port !== "443")) throw new FouladError("invalid_input", "This link cannot be imported", { reason: "url_not_allowed" })
-    const addrs: { address: string }[] = await dns.lookup(url.hostname, { all: true }).catch(() => [])
-    if (!addrs.length || addrs.some((a) => privateIp(a.address))) throw new FouladError("invalid_input", "This link cannot be imported", { reason: "url_not_allowed" })
-    const r = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "user-agent": "SedraMediaImport/1.0", accept: "image/*" } })
-    if (r.status >= 300 && r.status < 400 && r.headers.get("location")) { url = new URL(r.headers.get("location")!, url); continue }
-    if (!r.ok || !r.body) throw new FouladError("conflict", `The image could not be downloaded (HTTP ${r.status})`, { reason: "download_failed" })
-    if (Number(r.headers.get("content-length") ?? 0) > MAX_INPUT_BYTES) throw new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large" })
-    const chunks: Buffer[] = []
-    let n = 0
-    for await (const ch of r.body as any) {
-      n += ch.length
-      if (n > MAX_INPUT_BYTES) throw new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large" })
-      chunks.push(Buffer.from(ch))
-    }
-    return { body: Buffer.concat(chunks), final_url: url.toString() }
-  }
-  throw new FouladError("invalid_input", "Too many redirects", { reason: "too_many_redirects" })
+/**
+ * Downloads a public https image (ssrf-guard.ts: public addresses only, resolved once and pinned, every redirect hop
+ * re-checked, 15 MB and 20 s limits). The response's Content-Type is returned so ingestImage can compare it with the bytes.
+ */
+export async function fetchExternalImage(rawUrl: string, deps: Partial<Pick<import("./ssrf-guard").GuardOptions, "lookup" | "request">> = {}) {
+  return fetchPublicHttps(rawUrl, { maxBytes: MAX_INPUT_BYTES, ...deps })
 }
 
 /* ---------------------------------------------------------------- short-lived upload URLs */
 
 const signKey = () => crypto.createHmac("sha256", process.env.APP_JWT_SECRET || process.env.JWT_SECRET || "dev-only-jwt_secret").update("sedra-media-upload").digest()
 const used = new Map<string, number>()
-export function createUploadToken(tenantId: string, actor: any, ttlMs = 15 * 60_000) {
-  const payload = Buffer.from(JSON.stringify({ t: tenantId, a: `${actor.type}:${actor.id}`, e: Date.now() + ttlMs, n: crypto.randomBytes(9).toString("base64url") })).toString("base64url")
+export function createUploadToken(tenantId: string, actor: any, ttlMs = 15 * 60_000, staging?: { purpose?: string | null; crop?: string | null } | null) {
+  const payload = Buffer.from(JSON.stringify({ t: tenantId, a: `${actor.type}:${actor.id}`, e: Date.now() + ttlMs, n: crypto.randomBytes(9).toString("base64url"), ...(staging && (staging.purpose || staging.crop) ? { s: staging } : {}) })).toString("base64url")
   const sig = crypto.createHmac("sha256", signKey()).update(payload).digest("base64url")
   return { token: `${payload}.${sig}`, expires_at: new Date(Date.now() + ttlMs).toISOString() }
 }
@@ -167,7 +166,7 @@ export function redeemUploadToken(token: string) {
   used.set(p.n, p.e)
   for (const [k, e] of used) if (e < Date.now()) used.delete(k)
   const [type, id] = String(p.a).split(":")
-  return { tenantId: p.t as string, actor: { type, id } }
+  return { tenantId: p.t as string, actor: { type, id }, staging: (p.s ?? null) as { purpose?: string | null; crop?: string | null } | null }
 }
 
 /* ---------------------------------------------------------------- references and cleanup */
@@ -218,4 +217,43 @@ export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, to
   if (!count) return { replaced: 0 }
   await writeSiteJson(c, site.id, { draft: JSON.parse(s.split(fromUrl).join(toUrl)) })
   return { replaced: count }
+}
+
+/* ---------------------------------------------------------------- non-destructive crop */
+
+/**
+ * A crop is a copy: the stored original is read back, the rectangle (fractions of its width and height) is cut out with
+ * sharp, and the result goes through the same optimiser as an upload (<hash>-o.<ext> plus WebP 480/960/1600 sizes) as a
+ * library row of its own, so every responsive-image consumer serves it unchanged. Same crop of the same image = same row.
+ * The original row and files are never modified.
+ */
+export async function deriveCrop(c: C, tenantId: string, actor: any, parent: any, crop: Crop) {
+  const sha = crypto.createHash("sha256").update(`${parent.sha256}:crop:${cropToString(crop)}`).digest("hex")
+  const [existing] = await svc(c).listMediaAssets({ tenant_id: tenantId, sha256: sha }, { take: 1 })
+  if (existing) return existing
+  const src = await readStoredImage(parent.url)
+  const checked = assertImage(src)
+  const W = checked.width, H = checked.height
+  const left = Math.min(W - 1, Math.round(crop.x * W)), top = Math.min(H - 1, Math.round(crop.y * H))
+  const width = Math.max(1, Math.min(W - left, Math.round(crop.w * W))), height = Math.max(1, Math.min(H - top, Math.round(crop.h * H)))
+  if (width < 16 || height < 16) throw new FouladError("invalid_input", "The crop is too small", { reason: "crop_too_small", min_px: 16 })
+  const sharp = loadSharp()
+  let cut: Buffer
+  try { cut = await sharp(src, { limitInputPixels: 50_000_000 }).rotate().extract({ left, top, width, height }).png().toBuffer() } catch { throw new FouladError("invalid_input", "The image could not be cropped", { reason: "corrupt_image" }) }
+  const p = await optimise(cut, "png")
+  const total = p.original.body.length + p.variants.reduce((s, v) => s + v.body.length, 0)
+  const allowance = await allowanceBytes(c, tenantId)
+  if (allowance !== null) {
+    const used = (await mediaUsage(c, tenantId)).used_bytes
+    if (used + total > allowance) throw new FouladError("conflict", "The media storage allowance is full. Remove unused images (media.unused) or upgrade the plan.", { reason: "storage_full", used_bytes: used, allowance_bytes: allowance, needed_bytes: total })
+  }
+  const t = await c.resolve(TENANT_MODULE).retrieveTenant(tenantId)
+  const base = `media/${String(t.handle).toLowerCase()}/uploads/${sha.slice(0, 40)}`
+  const url = await storeImage(c, `${base}-o.${p.original.ext}`, p.original.body, p.original.type)
+  const variants: { width: number; format: string; bytes: number; url: string }[] = []
+  for (const v of p.variants) variants.push({ width: v.width, format: "webp", bytes: v.body.length, url: await storeImage(c, `${base}-w${v.width}.webp`, v.body, "image/webp") })
+  return svc(c).createMediaAssets({
+    tenant_id: tenantId, sha256: sha, url, content_type: p.original.type, width: p.width, height: p.height, bytes: p.original.body.length, total_bytes: total, variants,
+    alt: parent.alt ?? null, title: parent.title ?? null, tags: withSelected([`${RESERVED}derived=${parent.id}`, `${RESERVED}crop=${cropToString(crop)}`]), source: "derived", source_url: null, uploaded_by: actor ? `${actor.type}:${actor.id}` : null,
+  })
 }

@@ -9,10 +9,10 @@
   "prohibited": "Intentionally prohibited"
  },
  "totals": {
-  "capabilities": 344,
+  "capabilities": 345,
   "assistant": {
    "read_only": 145,
-   "direct": 86,
+   "direct": 87,
    "approval": 57,
    "disabled": 5,
    "missing": 0,
@@ -24,7 +24,7 @@
    "approval": 0,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 234
+   "prohibited": 235
   }
  },
  "domains": [
@@ -221,7 +221,7 @@
   {
    "domain": "media",
    "read_only": 6,
-   "direct": 5,
+   "direct": 6,
    "approval": 0,
    "disabled": 0,
    "missing": 0,
@@ -3030,6 +3030,22 @@
    }
   },
   {
+   "capability": "media.assign_to_draft",
+   "tool": "media_assign_to_draft",
+   "scope": "storefront:write",
+   "min_role": "manager",
+   "assistant": {
+    "class": "direct",
+    "rule": "write executes directly (audited, idempotent, dry_run)",
+    "note": "part needs approval: placing an assistant's artwork on the website needs the merchant's explicit selection"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "scope storefront:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope storefront:write"
+   }
+  },
+  {
    "capability": "media.delete",
    "tool": "media_delete",
    "scope": "storefront:write",
@@ -3108,7 +3124,8 @@
    "min_role": "operator",
    "assistant": {
     "class": "direct",
-    "rule": "write executes directly (audited, idempotent, dry_run)"
+    "rule": "write executes directly (audited, idempotent, dry_run)",
+    "note": "part needs approval: replacing website artwork needs the merchant's explicit selection"
    },
    "read_only": {
     "class": "prohibited",

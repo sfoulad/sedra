@@ -90,8 +90,9 @@ export default {
     if (fallback) headers.set("x-sedra-size-fallback", "original")
     headers.set("access-control-allow-origin", "*")
     headers.set("x-content-type-options", "nosniff")
-    // SVGs are served with a locked-down CSP so embedded scripts can never run.
-    if (key.endsWith(".svg")) headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+    // Every object is served with a locked-down CSP (no scripts, sandboxed) next to nosniff: even a file that slipped
+    // past upload validation can never run code on the media origin. Merchant uploads are never SVG (refused at upload).
+    headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
     if (!("body" in obj)) return new Response(null, { status: 304, headers })
     return new Response(req.method === "HEAD" ? null : (obj as R2ObjectBody).body, { headers })
   },
