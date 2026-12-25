@@ -161,6 +161,21 @@ test("rotation: every refresh issues a new refresh token and the chain keeps wor
   }
 })
 
+test("the acceptance sequence: exchange, refresh, refresh again: every access token stays valid until its own expiry; only replaying a superseded refresh token ends the family", async () => {
+  const s = await setup()
+  const c = await connect(s)
+  assert.ok(await valid(s, c.at))
+  const r1 = await refresh(s, c.rt)
+  const r2 = await refresh(s, r1.json.refresh_token)
+  assert.deepEqual([r1.status, r2.status], [200, 200])
+  for (const at of [c.at, r1.json.access_token, r2.json.access_token]) assert.ok(await valid(s, at), "a refresh does not end earlier access tokens")
+  const old = await refresh(s, c.rt) // two generations back, as tools/e2e/mcp-acceptance.mjs O3 used to do on its working grant
+  assert.equal(old.status, 400)
+  assert.equal(old.json.error, "invalid_grant")
+  for (const at of [c.at, r1.json.access_token, r2.json.access_token]) assert.equal(await valid(s, at), false, "reuse ends the family, including the newest access token")
+  assert.equal((await refresh(s, r2.json.refresh_token)).status, 400)
+})
+
 test("reuse detection (the MCP-SEC-01 scenario): a rotated-out token replayed later ends the whole grant family, is audited, and releases the connection", async () => {
   const s = await setup()
   const c = await connect(s)

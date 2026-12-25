@@ -166,8 +166,7 @@ await item("M6", "Token refresh, permission changes and revocation", async () =>
   // rotation, the original (two generations back) is refused.
   const r2 = await tokenCall({ grant_type: "refresh_token", refresh_token: r1.json.refresh_token, client_id: CLAUDE.id, resource: GW })
   assert(r2.status === 200 && r2.json.refresh_token !== r1.json.refresh_token, `second refresh ${JSON.stringify(r2.json)}`)
-  const old = await tokenCall({ grant_type: "refresh_token", refresh_token: ctx.conn.refresh, client_id: CLAUDE.id, resource: GW })
-  assert(old.status === 400 && old.json?.error === "invalid_grant", `superseded refresh token ${JSON.stringify(old.json)}`)
+  // Replaying a superseded token ends the whole grant family (MCP-SEC-01): checked on its own grant in M6b.
   r1.json = r2.json
   const tok = r1.json.access_token
   const s = (await init(tok)).sid
@@ -191,7 +190,20 @@ await item("M6", "Token refresh, permission changes and revocation", async () =>
   assert(ended && refreshAfter.status === 400 && refreshAfter.json?.error === "invalid_grant", `after revoke: tool call ${after.status} ${afterText.slice(0, 160)}, refresh ${refreshAfter.status}`)
   // Immediately (no waiting): MCP initialize and tools/list re-check the credential with Sedra.
   assert(ctx.afterRevokeInit === 401 && listAfter.status === 401 && !ctx.afterRevokeList, `after revoke: initialize ${ctx.afterRevokeInit}, tools/list ${listAfter.status} (${ctx.afterRevokeList} tools)`)
-  return `refresh rotates (a token two generations old is invalid_grant); read_only → assistant → read_only applies on the next call (dry runs only); revoke in the Sedra app: at once the next tool call is refused, refresh is invalid_grant, initialize is 401 and tools/list is 401`
+  return `refresh rotates; read_only → assistant → read_only applies on the next call (dry runs only); revoke in the Sedra app: at once the next tool call is refused, refresh is invalid_grant, initialize is 401 and tools/list is 401`
+})
+await item("M6b", "Refresh token reuse detection (MCP-SEC-01)", async () => {
+  const cc = await newConnectCode("read_only")
+  const c2 = await connectWithCode(cc.connect_code)
+  const r1 = await tokenCall({ grant_type: "refresh_token", refresh_token: c2.refresh, client_id: CLAUDE.id, resource: GW })
+  const r2 = await tokenCall({ grant_type: "refresh_token", refresh_token: r1.json?.refresh_token, client_id: CLAUDE.id, resource: GW })
+  assert(r1.status === 200 && r2.status === 200, `rotation ${r1.status} ${r2.status}`)
+  const old = await tokenCall({ grant_type: "refresh_token", refresh_token: c2.refresh, client_id: CLAUDE.id, resource: GW })
+  assert(old.status === 400 && old.json?.error === "invalid_grant", `superseded refresh token ${JSON.stringify(old.json)}`)
+  const live = await tokenCall({ grant_type: "refresh_token", refresh_token: r2.json.refresh_token, client_id: CLAUDE.id, resource: GW })
+  assert(live.status === 400 && live.json?.error === "invalid_grant", `newest refresh token after reuse ${live.status}`)
+  assert((await init(r2.json.access_token)).status === 401, "the family's access token is dead after reuse")
+  return "a superseded refresh token is invalid_grant and ends the whole grant family"
 })
 await item("M7", "RFC 7009 token revocation by the assistant", async () => {
   const cc = await newConnectCode("read_only")
