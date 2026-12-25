@@ -36,7 +36,7 @@ const zero = (): Part => ({ taxable: "0.000", tax: "0.000" })
 
 export function remainingCancelCorrection(
   order: any, deliverySku: string,
-  prior: { standaloneTaxLines: RefundTaxLine[][]; returns: CreditLine[][] },
+  prior: { standaloneTaxLines: RefundTaxLine[][]; returns: CreditLine[][]; /** The most that may still be credited (return-cap.ts cancelCap). */ cap?: string },
 ): CancelCorrection {
   const { lines } = basisOf(order, deliverySku)
   // One entry per sku (as returnedValue does): the invoiced net, tax and quantity; the rate of the first line.
@@ -74,7 +74,8 @@ export function remainingCancelCorrection(
   // a return of that line must not hand the surplus back to other lines: when the per-line remainders exceed total remaining, scale them down.
   const invoiced = sumMoney([...inv.values()].flatMap((i) => [i.net, i.tax]))
   const totalCredited = sumMoney([...credited.values()].flatMap((p) => [p.taxable, p.tax]))
-  const target = compareMoney(invoiced, totalCredited) > 0 ? subMoney(invoiced, totalCredited) : "0.000"
+  const left = compareMoney(invoiced, totalCredited) > 0 ? subMoney(invoiced, totalCredited) : "0.000"
+  const target = prior.cap !== undefined && compareMoney(prior.cap, left) < 0 ? prior.cap : left
   if (!out.length || compareMoney(target, 0) <= 0) return { kind: "none" }
   const sumOf = (ls: RefundTaxLine[]) => sumMoney(ls.flatMap((l) => [l.taxable_amount, l.tax_amount]))
   let result = out
