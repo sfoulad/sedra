@@ -1,0 +1,757 @@
+{
+  "note": "Hand-authored inputs for the scenarios that need a valid call (allowed, approval created, idempotency, dry run, bulk). Everything else in the catalogue is generated and needs no input (denials happen before input validation: pipeline.ts checks scope, role, tenant, permission and module first). A write capability with no entry here gets status pending_input in those families, and the coverage report says so; nothing is invented. Placeholders: {{run}} unique per fixture run (lowercase alphanumeric), {{today}} / {{in30}} ISO dates, {{own.X}} ids and values of the profile's business, {{x.X}} of the partner business (fixtures.mjs records them in the state file). outcome: allowed | approval_created. db: mode no_change | changed_own_only (the profile business's data fingerprint changes, the partner's does not) | records (explicit probes, see lib/checks.mjs) | only_approval (exactly one pending approval for this capability, nothing else changes). 'alt' is a different payload for the same idempotency key. 'bulk' names the array property and one valid item to pad it with.",
+  "capabilities": {
+    "catalog.categories.create": {
+      "outcome": "allowed",
+      "input": {
+        "name": "Acceptance {{run}}",
+        "handle": "{{run}}-cat"
+      },
+      "alt": {
+        "name": "Acceptance other {{run}}",
+        "handle": "{{run}}-cat"
+      },
+      "db": {
+        "mode": "records",
+        "checks": [
+          {
+            "check": "category_by_handle",
+            "args": {
+              "handle": "{{run}}-cat"
+            },
+            "expect": {
+              "count": 1
+            }
+          }
+        ]
+      }
+    },
+    "catalog.categories.update": {
+      "outcome": "allowed",
+      "input": {
+        "id": "{{own.category_id}}",
+        "name": "Renamed {{run}}"
+      },
+      "alt": {
+        "id": "{{own.category_id}}",
+        "name": "Renamed again {{run}}"
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "catalog.products.create": {
+      "outcome": "allowed",
+      "input": {
+        "title": "Acceptance widget {{run}}",
+        "handle": "{{run}}-widget",
+        "status": "draft",
+        "variants": [
+          {
+            "title": "Default",
+            "sku": "ACC-{{run}}-W",
+            "price": 5,
+            "initial_stock": 3
+          }
+        ]
+      },
+      "alt": {
+        "title": "Acceptance widget two {{run}}",
+        "handle": "{{run}}-widget",
+        "status": "draft",
+        "variants": [
+          {
+            "title": "Default",
+            "sku": "ACC-{{run}}-W",
+            "price": 6,
+            "initial_stock": 3
+          }
+        ]
+      },
+      "db": {
+        "mode": "records",
+        "checks": [
+          {
+            "check": "product_by_handle",
+            "args": {
+              "handle": "{{run}}-widget"
+            },
+            "expect": {
+              "count": 1,
+              "status": "draft"
+            }
+          },
+          {
+            "check": "variant_by_sku",
+            "args": {
+              "sku": "ACC-{{run}}-W"
+            },
+            "expect": {
+              "count": 1
+            }
+          }
+        ]
+      },
+      "bulk": {
+        "property": "variants",
+        "item": {
+          "title": "V",
+          "price": 1
+        }
+      }
+    },
+    "catalog.products.update": {
+      "outcome": "allowed",
+      "input": {
+        "id": "{{own.product_id}}",
+        "title": "Updated by acceptance {{run}}"
+      },
+      "alt": {
+        "id": "{{own.product_id}}",
+        "title": "Updated differently {{run}}"
+      },
+      "db": {
+        "mode": "records",
+        "checks": [
+          {
+            "check": "product_by_id",
+            "args": {
+              "id": "{{own.product_id}}"
+            },
+            "expect": {
+              "count": 1,
+              "title": "Updated by acceptance {{run}}"
+            }
+          }
+        ]
+      }
+    },
+    "catalog.products.delete": {
+      "outcome": "approval_created",
+      "input": {
+        "ids": [
+          "{{own.product_id}}"
+        ]
+      },
+      "alt": {
+        "ids": [
+          "{{own.product_id_2}}"
+        ]
+      },
+      "db": {
+        "mode": "only_approval"
+      },
+      "bulk": {
+        "property": "ids",
+        "item": "prod_acceptance_padding"
+      }
+    },
+    "catalog.variants.update": {
+      "outcome": "approval_created",
+      "input": {
+        "id": "{{own.variant_id}}",
+        "price": 99
+      },
+      "alt": {
+        "id": "{{own.variant_id}}",
+        "price": 98
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "catalog.variants.create": {
+      "outcome": "allowed",
+      "input": {
+        "product_id": "{{own.product_draft_id}}",
+        "title": "Extra {{run}}",
+        "sku": "ACC-{{run}}-V2",
+        "price": 7
+      },
+      "alt": {
+        "product_id": "{{own.product_draft_id}}",
+        "title": "Extra {{run}}",
+        "sku": "ACC-{{run}}-V2",
+        "price": 8
+      },
+      "db": {
+        "mode": "records",
+        "checks": [
+          {
+            "check": "variant_by_sku",
+            "args": {
+              "sku": "ACC-{{run}}-V2"
+            },
+            "expect": {
+              "count": 1
+            }
+          }
+        ]
+      }
+    },
+    "catalog.prices.bulk_update": {
+      "outcome": "approval_created",
+      "input": {
+        "changes": [
+          {
+            "variant_id": "{{own.variant_id}}",
+            "amount": 11
+          }
+        ]
+      },
+      "alt": {
+        "changes": [
+          {
+            "variant_id": "{{own.variant_id}}",
+            "amount": 12
+          }
+        ]
+      },
+      "db": {
+        "mode": "only_approval"
+      },
+      "bulk": {
+        "property": "changes",
+        "item": {
+          "variant_id": "{{own.variant_id}}",
+          "amount": 1
+        }
+      }
+    },
+    "inventory.levels.set": {
+      "outcome": "allowed",
+      "input": {
+        "location_id": "{{own.location_id}}",
+        "variant_id": "{{own.variant_id}}",
+        "stocked_quantity": 17,
+        "note": "acceptance {{run}}"
+      },
+      "alt": {
+        "location_id": "{{own.location_id}}",
+        "variant_id": "{{own.variant_id}}",
+        "stocked_quantity": 18,
+        "note": "acceptance {{run}}"
+      },
+      "db": {
+        "mode": "records",
+        "checks": [
+          {
+            "check": "inventory_level",
+            "args": {
+              "sku": "{{own.sku}}"
+            },
+            "expect": {
+              "stocked_quantity": 17
+            }
+          }
+        ]
+      }
+    },
+    "inventory.levels.bulk_set": {
+      "outcome": "allowed",
+      "input": {
+        "default_location_id": "{{own.location_id}}",
+        "rows": [
+          {
+            "variant_id": "{{own.variant_id}}",
+            "stocked_quantity": 21
+          }
+        ]
+      },
+      "alt": {
+        "default_location_id": "{{own.location_id}}",
+        "rows": [
+          {
+            "variant_id": "{{own.variant_id}}",
+            "stocked_quantity": 22
+          }
+        ]
+      },
+      "db": {
+        "mode": "records",
+        "checks": [
+          {
+            "check": "inventory_level",
+            "args": {
+              "sku": "{{own.sku}}"
+            },
+            "expect": {
+              "stocked_quantity": 21
+            }
+          }
+        ]
+      },
+      "bulk": {
+        "property": "rows",
+        "item": {
+          "variant_id": "{{own.variant_id}}",
+          "stocked_quantity": 1
+        }
+      }
+    },
+    "orders.create": {
+      "outcome": "allowed",
+      "input": {
+        "customer_id": "{{own.customer_id}}",
+        "items": [
+          {
+            "variant_id": "{{own.variant_id}}",
+            "quantity": 1
+          }
+        ],
+        "note": "acceptance {{run}}"
+      },
+      "alt": {
+        "customer_id": "{{own.customer_id}}",
+        "items": [
+          {
+            "variant_id": "{{own.variant_id}}",
+            "quantity": 2
+          }
+        ],
+        "note": "acceptance {{run}}"
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "orders.note.update": {
+      "outcome": "allowed",
+      "input": {
+        "order_id": "{{own.order_id}}",
+        "note": "note {{run}}"
+      },
+      "alt": {
+        "order_id": "{{own.order_id}}",
+        "note": "other note {{run}}"
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "orders.accept": {
+      "outcome": "allowed",
+      "input": {
+        "order_id": "{{own.order_id}}"
+      },
+      "alt": {
+        "order_id": "{{own.order_id_2}}"
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "orders.cancel": {
+      "outcome": "approval_created",
+      "input": {
+        "order_id": "{{own.order_id}}",
+        "reason": "acceptance {{run}}"
+      },
+      "alt": {
+        "order_id": "{{own.order_id}}",
+        "reason": "other reason {{run}}"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "customers.business.create": {
+      "outcome": "allowed",
+      "input": {
+        "business": {
+          "company_name": "Acceptance Trading {{run}}"
+        },
+        "kind": "business",
+        "contact": {
+          "first_name": "Omar",
+          "email": "omar-{{run}}@acceptance.example.com"
+        }
+      },
+      "alt": {
+        "business": {
+          "company_name": "Acceptance Trading Two {{run}}"
+        },
+        "kind": "business",
+        "contact": {
+          "first_name": "Omar",
+          "email": "omar-{{run}}@acceptance.example.com"
+        }
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "customers.contact.update": {
+      "outcome": "approval_created",
+      "input": {
+        "customer_id": "{{own.customer_id}}",
+        "email": "changed-{{run}}@acceptance.example.com"
+      },
+      "alt": {
+        "customer_id": "{{own.customer_id}}",
+        "email": "changed2-{{run}}@acceptance.example.com"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "customers.kind.set": {
+      "outcome": "allowed",
+      "input": {
+        "customer_id": "{{own.customer_id}}",
+        "kind": "business",
+        "business": {
+          "company_name": "Acceptance Kind {{run}}"
+        }
+      },
+      "alt": {
+        "customer_id": "{{own.customer_id}}",
+        "kind": "business",
+        "business": {
+          "company_name": "Acceptance Kind Two {{run}}"
+        }
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "payments.record": {
+      "outcome": "approval_created",
+      "input": {
+        "order_id": "{{own.order_id}}",
+        "amount": 1,
+        "method": "cash_in_store"
+      },
+      "alt": {
+        "order_id": "{{own.order_id}}",
+        "amount": 2,
+        "method": "cash_in_store"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "payments.confirm": {
+      "outcome": "approval_created",
+      "input": {
+        "record_id": "{{own.record_id}}"
+      },
+      "alt": {
+        "record_id": "{{own.record_id_2}}"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "payments.reverse": {
+      "outcome": "approval_created",
+      "input": {
+        "record_id": "{{own.record_id}}",
+        "reason": "acceptance {{run}}"
+      },
+      "alt": {
+        "record_id": "{{own.record_id}}",
+        "reason": "other {{run}}"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "payments.refund_record": {
+      "outcome": "approval_created",
+      "input": {
+        "order_id": "{{own.order_id}}",
+        "amount": 1,
+        "method": "cash_in_store",
+        "note": "acceptance {{run}}"
+      },
+      "alt": {
+        "order_id": "{{own.order_id}}",
+        "amount": 2,
+        "method": "cash_in_store",
+        "note": "acceptance {{run}}"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "finance.expenses.create": {
+      "outcome": "approval_created",
+      "input": {
+        "amount": "1.000",
+        "category": "office",
+        "date": "{{today}}",
+        "payment_method": "cash"
+      },
+      "alt": {
+        "amount": "2.000",
+        "category": "office",
+        "date": "{{today}}",
+        "payment_method": "cash"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "finance.vat.close_period": {
+      "outcome": "approval_created",
+      "input": {
+        "period_start": "2026-10-01",
+        "period_end": "2026-12-31",
+        "return_reference": "ACC-{{run}}"
+      },
+      "alt": {
+        "period_start": "2026-10-01",
+        "period_end": "2026-12-31",
+        "return_reference": "ACC-{{run}}-B"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "finance.purchases.pay": {
+      "outcome": "approval_created",
+      "input": {
+        "amount": "1.000",
+        "date": "{{today}}",
+        "purchase_event_id": "evt_acceptance_{{run}}"
+      },
+      "alt": {
+        "amount": "2.000",
+        "date": "{{today}}",
+        "purchase_event_id": "evt_acceptance_{{run}}"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "finance.purchases.suppliers.upsert": {
+      "outcome": "approval_created",
+      "input": {
+        "supplier_id": "sup-{{run}}",
+        "name_en": "Acceptance Supplier {{run}}"
+      },
+      "alt": {
+        "supplier_id": "sup-{{run}}",
+        "name_en": "Acceptance Supplier Two {{run}}"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "finance.quotations.lost": {
+      "outcome": "allowed",
+      "input": {
+        "id": "{{own.quotation_id}}",
+        "reason": "acceptance {{run}}"
+      },
+      "alt": {
+        "id": "{{own.quotation_id}}",
+        "reason": "other {{run}}"
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "promotions.create": {
+      "outcome": "allowed",
+      "input": {
+        "code": "ACC{{run}}",
+        "type": "percentage",
+        "value": 5
+      },
+      "alt": {
+        "code": "ACC{{run}}",
+        "type": "percentage",
+        "value": 6
+      },
+      "db": {
+        "mode": "records",
+        "checks": [
+          {
+            "check": "promotion_by_code",
+            "args": {
+              "code": "ACC{{run}}"
+            },
+            "expect": {
+              "count": 1
+            }
+          }
+        ]
+      }
+    },
+    "promotions.delete": {
+      "outcome": "approval_created",
+      "input": {
+        "id": "{{own.promotion_id}}"
+      },
+      "alt": {
+        "id": "{{own.promotion_id_2}}"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "bookings.locations.upsert": {
+      "outcome": "allowed",
+      "input": {
+        "name": "Acceptance branch {{run}}",
+        "timezone": "Asia/Bahrain"
+      },
+      "alt": {
+        "name": "Acceptance branch two {{run}}",
+        "timezone": "Asia/Bahrain"
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "bookings.staff.upsert": {
+      "outcome": "allowed",
+      "input": {
+        "display_name": "Acceptance staff {{run}}",
+        "location_ids": [
+          "{{own.booking_location_id}}"
+        ]
+      },
+      "alt": {
+        "display_name": "Acceptance staff two {{run}}",
+        "location_ids": [
+          "{{own.booking_location_id}}"
+        ]
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "bookings.hold": {
+      "outcome": "allowed",
+      "input": {
+        "service_id": "{{own.service_id}}",
+        "location_id": "{{own.booking_location_id}}",
+        "starts_at": "{{own.slot_starts_at}}",
+        "customer_id": "{{own.customer_id}}"
+      },
+      "alt": {
+        "service_id": "{{own.service_id}}",
+        "location_id": "{{own.booking_location_id}}",
+        "starts_at": "{{own.slot_starts_at_2}}",
+        "customer_id": "{{own.customer_id}}"
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "support.conversations.create": {
+      "outcome": "allowed",
+      "input": {
+        "kind": "business_sedra",
+        "subject": "Acceptance {{run}}",
+        "category": "payments",
+        "text": "Acceptance conversation {{run}}"
+      },
+      "alt": {
+        "kind": "business_sedra",
+        "subject": "Acceptance two {{run}}",
+        "category": "payments",
+        "text": "Acceptance conversation {{run}}"
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "memory.decisions.propose": {
+      "outcome": "allowed",
+      "input": {
+        "title": "Acceptance decision {{run}}",
+        "statement": "Keep acceptance data synthetic."
+      },
+      "alt": {
+        "title": "Acceptance decision {{run}}",
+        "statement": "A different statement."
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "memory.entries.write": {
+      "outcome": "allowed",
+      "input": {
+        "title": "Acceptance note {{run}}",
+        "body": "Synthetic business memory entry."
+      },
+      "alt": {
+        "title": "Acceptance note {{run}}",
+        "body": "A different body."
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "storefront.content.update": {
+      "outcome": "allowed",
+      "input": {
+        "hero_title": {
+          "en": "Acceptance {{run}}",
+          "ar": "اختبار {{run}}"
+        }
+      },
+      "alt": {
+        "hero_title": {
+          "en": "Acceptance two {{run}}",
+          "ar": "اختبار {{run}}"
+        }
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    },
+    "website.update_draft": {
+      "outcome": "allowed",
+      "input": {
+        "patch": {
+          "name": "Acceptance draft {{run}}"
+        }
+      },
+      "alt": {
+        "patch": {
+          "name": "Acceptance draft two {{run}}"
+        }
+      },
+      "db": {
+        "mode": "changed_own_only"
+      },
+      "note": "The patch shape depends on website_schema; adjust once against a live schema."
+    },
+    "website.publish": {
+      "outcome": "approval_created",
+      "input": {
+        "note": "acceptance {{run}}"
+      },
+      "alt": {
+        "note": "acceptance other {{run}}"
+      },
+      "db": {
+        "mode": "only_approval"
+      }
+    },
+    "delivery.options.create": {
+      "outcome": "allowed",
+      "input": {
+        "kind": "delivery",
+        "name": "Acceptance delivery {{run}}",
+        "amount": 1,
+        "enabled": false
+      },
+      "alt": {
+        "kind": "delivery",
+        "name": "Acceptance delivery two {{run}}",
+        "amount": 1,
+        "enabled": false
+      },
+      "db": {
+        "mode": "changed_own_only"
+      }
+    }
+  }
+}
