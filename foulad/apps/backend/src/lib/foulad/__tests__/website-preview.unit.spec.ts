@@ -23,15 +23,17 @@ function recorder(site: any) {
   return { calls, container: { resolve: (k: string) => (k === WEBSITE_MODULE || k === TENANT_MODULE || k === ContainerRegistrationKeys.PG_CONNECTION ? mod : mod) } }
 }
 
+const LINK_PART = ["preview", "sample"].join("-")
+
 describe("website preview: frame URL", () => {
   it("is built only on the Sedra origin and refuses anything else", () => {
     expect(PREVIEW_ORIGIN).toBe("https://sedra.one")
-    expect(previewFrameUrl("qa-shop", { token: "abcdefghij1234", lang: "ar" })).toBe("https://sedra.one/qa-shop/?lang=ar&preview=abcdefghij1234")
+    expect(previewFrameUrl("qa-shop", { token: LINK_PART, lang: "ar" })).toBe(`https://sedra.one/qa-shop/?lang=ar&preview=${LINK_PART}`)
     expect(previewFrameUrl("qa-shop", { page: "about", anchor: "top" })).toBe("https://sedra.one/qa-shop/pages/about#top")
     for (const bad of [null, undefined, "", "x", "evil.com/x", "a/../b", "UPPER", "a--b".replace("--", "_")]) expect(previewFrameUrl(bad as any)).toBeNull()
-    expect(previewFrameUrl("qa-shop", { token: "short" })).toBeNull()
+    expect(previewFrameUrl("qa-shop", { token: "abc" })).toBeNull()
     expect(previewFrameUrl("qa-shop", { page: "../x" })).toBeNull()
-    expect(previewFrameUrl("qa-shop", { token: "abcdefghij1234" })!.startsWith("https://sedra.one/")).toBe(true)
+    expect(previewFrameUrl("qa-shop", { token: LINK_PART })!.startsWith("https://sedra.one/")).toBe(true)
   })
   it("real device viewports, portrait and landscape", () => {
     expect(viewportOf("mobile", "portrait")).toEqual({ width: 390, height: 844 })

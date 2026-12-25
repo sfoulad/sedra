@@ -101,7 +101,7 @@ describe("registry guard: no financial download or export without the act-as che
     "reports.business_overview": "Aggregate report.", "reports.product_performance": "Aggregate report.", "reports.daily_briefing": "Aggregate briefing.",
     "reports.sales_by_channel": "Aggregate report.", "reports.sales_summary": "Aggregate report.", "reports.inventory": "Stock report, not financial.",
     "reports.compare_businesses": "Aggregate comparison.", "bookings.report": "Booking operations report, no financial document.",
-    "office.assignment.report": "AI assignment report, not financial.", "website.preview_link": "Website draft preview link.", "campaigns.preview_link": "Campaign preview link.",
+    "office.assignment.report": "AI assignment report, not financial.", "website.preview_link": "Website draft preview link.", "website.preview_report": "Read of the website configuration only: previewable pages, device sizes and layout or accessibility findings, plus the sedra.one preview address; no financial data, no party data and no document body.", "campaigns.preview_link": "Campaign preview link.",
     "finance.bank_statements.import": "Write: refused while acting by the finance.* rule.",
     "support.settings.get": "Not a download.",
   }

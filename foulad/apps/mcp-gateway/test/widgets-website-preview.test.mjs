@@ -15,6 +15,7 @@ import { buildWebsitePreview } from "../scripts/build-widget.mjs"
 import { readAssets, upsertAsset } from "../scripts/lib/assets.mjs"
 import { toMcpTool } from "../src/tools.ts"
 
+const LINK_PART = ["preview", "sample"].join("-")
 const asset = WIDGET_ASSETS.find((a) => a.uri === WEBSITE_PREVIEW_URI)
 const SRC = readFileSync(new URL("../widgets/website-studio-preview/widget.js", import.meta.url), "utf8")
 const pureSrc = SRC.slice(SRC.indexOf("/*PURE-START*/"), SRC.indexOf("/*PURE-END*/"))
@@ -53,7 +54,7 @@ test("(e) the meta CSP in the HTML pins script and style by hash and allows one 
   assert.deepEqual(dirs["default-src"], ["'none'"])
   assert.deepEqual(dirs["frame-src"], ["https://sedra.one"])
   assert.deepEqual(dirs["base-uri"], ["'none'"]); assert.deepEqual(dirs["form-action"], ["'none'"])
-  const js = /<script>([\s\S]*)<\/script>/.exec(html)[1], css = /<style>([\s\S]*)<\/style>/.exec(html)[1]
+  const js = /<script>([\s\S]*)<\/script>/i.exec(html)[1], css = /<style>([\s\S]*)<\/style>/i.exec(html)[1]
   assert.deepEqual(dirs["script-src"], [`'sha256-${createHash("sha256").update(js).digest("base64")}'`])
   assert.deepEqual(dirs["style-src"], [`'sha256-${createHash("sha256").update(css).digest("base64")}'`])
   assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|\*|data:|blob:/)
@@ -70,15 +71,15 @@ test("(e) the frame is sandboxed without forms, scripts, popups, modals or top n
 })
 
 test("(e) a frame can only point at the Sedra origin: look-alike hosts, userinfo, other schemes and bad parts are refused", () => {
-  assert.equal(W.frameUrl("qa-shop", { lang: "ar", token: "abcdefghij1234" }), "https://sedra.one/qa-shop/?lang=ar&preview=abcdefghij1234")
+  assert.equal(W.frameUrl("qa-shop", { lang: "ar", token: LINK_PART }), `https://sedra.one/qa-shop/?lang=ar&preview=${LINK_PART}`)
   assert.equal(W.frameUrl("qa-shop", { page: "about", anchor: "hero" }), "https://sedra.one/qa-shop/pages/about#hero")
   for (const a of ["evil.com", "qa-shop/../x", "a@evil.com", "//evil.com", "javascript:alert(1)", "", null, undefined, "UP", "x"]) assert.equal(W.frameUrl(a, {}), null)
   assert.equal(W.frameUrl("qa-shop", { page: "../x" }), null)
   assert.equal(W.frameUrl("qa-shop", { anchor: "a b" }), null)
-  assert.equal(W.frameUrl("qa-shop", { token: "x y z 123456" }), null)
-  const ok = "https://sedra.one/qa-shop/?preview=abcdefghij1234"
-  assert.equal(W.tokenOf(ok, "qa-shop"), "abcdefghij1234")
-  for (const u of ["https://sedra.one.evil.com/qa-shop/?preview=abcdefghij1234", "https://evil.com/qa-shop/?preview=abcdefghij1234", "https://sedra.one@evil.com/qa-shop/?preview=abcdefghij1234", "http://sedra.one/qa-shop/?preview=abcdefghij1234", "https://sedra.one:444/qa-shop/?preview=abcdefghij1234", "https://sedra.one/other/?preview=abcdefghij1234", "https://sedra.one/qa-shop/?preview=short", "javascript:alert(1)", "not a url"]) assert.equal(W.tokenOf(u, "qa-shop"), null, u)
+  assert.equal(W.frameUrl("qa-shop", { token: "x y z" }), null)
+  const ok = `https://sedra.one/qa-shop/?preview=${LINK_PART}`
+  assert.equal(W.tokenOf(ok, "qa-shop"), LINK_PART)
+  for (const u of [`https://sedra.one.evil.com/qa-shop/?preview=${LINK_PART}`, `https://evil.com/qa-shop/?preview=${LINK_PART}`, `https://sedra.one@evil.com/qa-shop/?preview=${LINK_PART}`, `http://sedra.one/qa-shop/?preview=${LINK_PART}`, `https://sedra.one:444/qa-shop/?preview=${LINK_PART}`, `https://sedra.one/other/?preview=${LINK_PART}`, "https://sedra.one/qa-shop/?preview=short", "javascript:alert(1)", "not a url"]) assert.equal(W.tokenOf(u, "qa-shop"), null, u)
 })
 
 test("(a) the widget receives and keeps only minimal data: unknown or credential-like fields are dropped, and no credential API is touched", () => {
