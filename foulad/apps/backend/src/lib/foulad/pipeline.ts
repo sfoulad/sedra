@@ -618,7 +618,7 @@ async function replayDecision(container: Container, apr: any, approver: Actor, d
 /** The outcome as the first decision returned it: the internal execution markers are dropped, except "uncertain". */
 function storedOutcome(result: any) {
   if (!result || typeof result !== "object" || result.execution === "uncertain") return result ?? null
-  const { execution: _e, started_at: _s, ...rest } = result
+  const { execution: _e, started_at: _s, executed_at: _x, ...rest } = result
   return rest
 }
 

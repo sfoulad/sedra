@@ -4,6 +4,7 @@ import { provisionTenant } from "../../src/lib/foulad/provision"
 import { generateSecret } from "../../src/lib/foulad/keys"
 import { ALL_SCOPES } from "../../src/lib/foulad/authz"
 import { issueSession } from "../../src/lib/foulad/app-auth"
+import { markTestIdentity } from "../../src/lib/foulad/production-metrics"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 
@@ -91,7 +92,7 @@ medusaIntegrationTestRunner({
       it("MCP operations.audit_log and operations.activity carry the block; is_test filters and omitting it changes nothing", async () => {
         const all = await agent("operations.audit_log", { limit: 100 })
         const linked = all.data.data.filter((x: any) => x.approval_id === ctx.pending)
-        expect(linked.length).toBeGreaterThanOrEqual(2)
+        expect(linked.length).toBeGreaterThanOrEqual(2) // the decision row and the (failed) run of the approved request
         expect(linked.every((x: any) => x.approval?.decided_by?.id === ctx.ownerId && x.approval.decided_by.label === "Business owner")).toBe(true)
         expect(all.data.data.every((x: any) => x.is_test === false)).toBe(true)
         const prod = await agent("operations.audit_log", { limit: 100, is_test: false })
@@ -102,6 +103,16 @@ medusaIntegrationTestRunner({
         const act = await agent("operations.activity", { limit: 50 })
         expect(act.status).toBe(200)
         for (const s of [EMAIL, PHONE, IP, "leak-check"]) expect(JSON.stringify(act.data)).not.toContain(s)
+      })
+
+      it("a decision by a flagged test identity is marked is_test on approvals and the audit views, and is filterable", async () => {
+        await markTestIdentity(getContainer(), ctx.ownerId)
+        const list = await api.get(`/sedra/app/approvals?status=${ctx.decision.data.status}&tenant=${ctx.tenant.id}`, H(ctx.owner))
+        expect(list.data.approvals.find((a: any) => a.id === ctx.pending)).toMatchObject({ is_test: true, decision: { is_test: true } })
+        const test = await agent("operations.audit_log", { limit: 100, is_test: true })
+        expect(test.data.data.some((x: any) => x.capability === "approvals.decide" && x.approval_id === ctx.pending && x.is_test === true)).toBe(true)
+        const prod = await agent("operations.audit_log", { limit: 100, is_test: false })
+        expect(prod.data.data.some((x: any) => x.capability === "approvals.decide")).toBe(false)
       })
 
       it("the platform audit route filters by is_test and shows the decision with a label and id only", async () => {

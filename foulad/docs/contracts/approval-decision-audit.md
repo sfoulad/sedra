@@ -13,7 +13,7 @@ When a person decides (approve, reject or request changes) and wins the single c
 | `decided_by.role` | the role held in that business at that moment (membership role), or `platform_admin` for platform staff without a seat |
 | `decided_at` | the instant of the claim |
 | `source` | `app` (the Sedra app API route `/sedra/app` and `/foulad/app`), `web` (the Core admin route `/admin/foulad`), `api` reserved |
-| `requested_by` | id and type (`ai_assistant`, `member`, `platform_staff` for act-as, `qa_test`, `system`) of the requester, from the approval row |
+| `requested_by` | id and type (`ai_assistant`, `person`, `platform_staff` for act-as, `qa_test`, `system`) of the requester, from the approval row. A person requester is typed `person`: the role they held when requesting is not recorded |
 | `decided_by_requester` | the same person requested and decided |
 | `payload_hash` / `revision` | sha256 of the approved input (as stored, canonical JSON) and the revision round when it is a revision |
 
@@ -31,7 +31,7 @@ One allow-list projection (`approval-decision-audit.ts`, `decisionBlock`) is use
 - `operations.activity`: events carry `is_test`, and `approval` when they belong to an approval.
 - Platform staff: `GET /sedra/app/admin/audit` (rows gain `approval_id`, `approval`, `is_test`; new query `is_test=true|false`), `GET /sedra/app/admin/approvals` and `GET /admin/foulad/approvals` (`decision`).
 
-The block: `recorded`, `decision` (`approve`, `reject`, `request_changes`, `expired`), `decided_by { id, label, type, role }`, `decided_at`, `executed_at`, `requested_at`, `requested_by { id, label, type }`, `decided_by_requester`, `source`, `payload_hash`, `revision`, `is_test`.
+The block (a snapshot is used only while it still matches the approval row, same person and instant; otherwise the row reads as not recorded): `recorded`, `decision` (`approve`, `reject`, `request_changes`, `expired`), `decided_by { id, label, type, role }`, `decided_at`, `executed_at`, `requested_at`, `requested_by { id, label, type }`, `decided_by_requester`, `source`, `payload_hash`, `has_payload_hash`, `revision`, `is_test`. Assistants get `payload_hash: null` with `has_payload_hash: true` (an unsalted hash of the input would let them test guesses at fields minimised elsewhere); people and platform staff get the hash.
 
 ## Minimisation
 
@@ -41,7 +41,7 @@ The block: `recorded`, `decision` (`approve`, `reject`, `request_changes`, `expi
 
 ## Historical rows
 
-An approval decided before this was recorded has no snapshot. It is shown with `recorded: false` and the explicit string `not_recorded` for `decision`, `decided_by.type`, `decided_by.role`, `source`, `payload_hash`, `decided_by_requester` and (when it completed) `executed_at`. `decided_by.id` and `decided_at` come from the existing columns, as they always did. Nothing is backfilled. An `expired` approval is shown as the system's outcome (`decided_by.type: system`, label `Expired automatically`), not a person's decision.
+An approval decided before this was recorded has no snapshot. It is shown with `recorded: false` and the explicit string `not_recorded` for `decision`, `decided_by.type`, `decided_by.role`, `source`, `payload_hash`, `decided_by_requester` and (when it completed) `executed_at`. `decided_by.id` and `decided_at` come from the existing columns, as they always did. Nothing is backfilled. An `expired` approval, and a revision withdrawn because another took its place (`superseded_revision`), are shown as the system's outcome (`decided_by.type: system`, labels `Expired automatically`, `Withdrawn automatically`), not a person's decision. A historical decision-maker is labelled `Decision-maker` (not guessed from anything).
 
 ## Who can decide
 
@@ -49,7 +49,7 @@ Only a signed-in person can decide: `decideApproval` refuses API clients (assist
 
 ## Test and QA marker
 
-`is_test` uses the rules of the platform reports (`production-metrics.ts`: `qaApprovalSql`, `qaAuditSql`: test business, `.qa` channel, flagged identity), computed when the view is built. `operations.audit_log { is_test }` and `GET /admin/audit?is_test=` keep only test rows (`true`) or only production rows (`false`); omitting them changes nothing.
+`is_test` uses the rules of the platform reports (`production-metrics.ts`: `qaApprovalSql`, `qaAuditSql`: test business, `.qa` channel, flagged identity) plus a flagged decision-maker on the approval, computed when the view is built. `operations.audit_log { is_test }` and `GET /admin/audit?is_test=` keep only test rows (`true`) or only production rows (`false`); omitting them changes nothing.
 
 ## Rapid approvals (owners, read only)
 

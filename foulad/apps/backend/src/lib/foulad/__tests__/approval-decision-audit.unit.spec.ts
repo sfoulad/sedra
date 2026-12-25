@@ -139,7 +139,7 @@ describe("what is recorded at decision time", () => {
 
   it("requester types: assistant, QA, act-as, system, native AI, person", () => {
     expect([["api_client", "x"], ["user.qa", "u"], ["user.test", "u"], ["user.act_as", "u"], ["system", "sedra_workforce:t:ali"], ["system", "sedra_ai"], ["user", "u"], ["weird", "u"]].map(([t, i]) => requesterActorType(t, i)))
-      .toEqual(["ai_assistant", "qa_test", "qa_test", "platform_staff", "system", "ai_assistant", "member", "unknown"])
+      .toEqual(["ai_assistant", "qa_test", "qa_test", "platform_staff", "system", "ai_assistant", "person", "unknown"])
   })
 })
 
@@ -163,12 +163,11 @@ describe("an AI identity can never decide, and self-approval is visible", () => 
     expect(decideRow(audits)).toHaveLength(0)
   })
 
-  it("the same person requesting and approving is recorded as decided_by_requester (the code does not refuse it; see PR findings)", async () => {
-    const { c, audits } = container()
-    const p = await propose(c, owner)
-    expect(p.status).toBe("pending_approval")
-    await decideApproval(c, owner, p.approval_id!, "approve")
-    expect(decideRow(audits)[0].result_summary.decision_audit).toMatchObject({ decided_by_requester: true, requested_by: { id: "user_owner", type: "member" } })
+  it("the snapshot records when the decision-maker is the requester (what the code does with that is a policy matter, see PR findings)", () => {
+    const apr = { id: "apr_1", tenant_id: "ten_a", requested_by_type: "user", requested_by_id: "user_owner", input: {} }
+    expect(buildSnapshot(apr, owner, "approve", new Date(), "app")).toMatchObject({ decided_by_requester: true, requested_by: { id: "user_owner", type: "person" } })
+    expect(buildSnapshot(apr, manager, "approve", new Date(), "app").decided_by_requester).toBe(false)
+    expect(buildSnapshot({ ...apr, requested_by_type: "api_client", requested_by_id: "user_owner" }, owner, "approve", new Date(), "app").decided_by_requester).toBe(false)
   })
 })
 
@@ -207,6 +206,28 @@ describe("the decision block", () => {
     const b: any = decisionBlock(row, undefined, labels, "person", false)
     expect(b).toMatchObject({ recorded: false, decision: NOT_RECORDED, source: NOT_RECORDED, payload_hash: NOT_RECORDED, executed_at: NOT_RECORDED, decided_by_requester: NOT_RECORDED, decided_by: { id: "user_owner", type: NOT_RECORDED, role: NOT_RECORDED } })
     expect(b.decided_at).toBe("2026-12-01T10:00:00.000Z")
+  })
+
+  it("a snapshot that no longer matches the approval row (a released claim decided by someone else) is not used", () => {
+    const snap = { v: 1, approval_id: "apr_1", decision: "approve", decided_by: { id: "user_owner", type: "owner", role: "owner" }, decided_at: "2026-12-20T10:00:00.000Z", source: "app", requested_by: { id: "apic_1", type: "ai_assistant" }, decided_by_requester: false, payload_hash: "h".repeat(64), revision: null } as any
+    const row = { id: "apr_1", status: "approved", decided_by: "user_mgr", decided_at: new Date("2026-12-20T10:05:00Z"), created_at: new Date("2026-12-20T09:00:00Z"), requested_by_type: "api_client", requested_by_id: "apic_1" }
+    expect(decisionBlock(row, snap, labels, "person", false)).toMatchObject({ recorded: false, decided_by: { id: "user_mgr", type: NOT_RECORDED } })
+    expect(decisionBlock({ ...row, decided_by: "user_owner", decided_at: new Date("2026-12-20T10:00:00.400Z") }, snap, labels, "person", false)).toMatchObject({ recorded: true, decided_by: { id: "user_owner", type: "owner" } })
+    // A claim released back to pending shows no decision at all, whatever snapshot exists.
+    expect(decisionBlock({ ...row, status: "pending", decided_by: null, decided_at: null }, snap, labels, "person", false)).toMatchObject({ recorded: false, decided_by: null, decision: null })
+  })
+
+  it("assistants never receive the payload hash, only that the decision is bound to one", () => {
+    const snap = { v: 1, approval_id: "apr_1", decision: "approve", decided_by: { id: "user_owner", type: "owner", role: "owner" }, decided_at: "2026-12-20T10:00:00.000Z", source: "app", requested_by: { id: "apic_1", type: "ai_assistant" }, decided_by_requester: false, payload_hash: "h".repeat(64), revision: null } as any
+    const row = { id: "apr_1", status: "executed", decided_by: "user_owner", decided_at: new Date("2026-12-20T10:00:00Z"), created_at: new Date("2026-12-20T09:00:00Z"), requested_by_type: "api_client", requested_by_id: "apic_1", result: { executed_at: "2026-12-20T10:00:01.000Z" } }
+    expect(decisionBlock(row, snap, labels, "assistant", false)).toMatchObject({ payload_hash: null, has_payload_hash: true })
+    expect(JSON.stringify(decisionBlock(row, snap, labels, "assistant", false))).not.toContain("hhhh")
+    expect(decisionBlock(row, snap, labels, "person", false).payload_hash).toBe("h".repeat(64))
+  })
+
+  it("a withdrawn superseded revision is the system's outcome", () => {
+    const row = { id: "a", status: "rejected", decided_by: null, decided_at: null, created_at: new Date(), requested_by_type: "api_client", requested_by_id: "apic_1", result: { decision: "superseded_revision" } }
+    expect(decisionBlock(row, undefined, labels, "person", false)).toMatchObject({ decision: "superseded_revision", decided_by: { type: "system", label: "Withdrawn automatically" } })
   })
 
   it("pending shows nothing decided; expired is the system's outcome, not a person's", () => {

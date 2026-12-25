@@ -27,6 +27,8 @@ export const DECISION_CAPABILITY = "approvals.decide"
 export const SNAPSHOT_VERSION = 1
 
 export type DecisionActorType = "member" | "owner" | "platform_staff" | "system" | "ai_assistant" | "qa_test"
+/** A requester's type. A signed-in person is "person": the role they held when requesting is not recorded. */
+export type RequesterType = Exclude<DecisionActorType, "member" | "owner"> | "person" | "unknown"
 export type DecisionSource = "app" | "web" | "api"
 export type DecisionAudience = "person" | "assistant" | "platform"
 export type DecisionKind = "approve" | "reject" | "request_changes"
@@ -38,7 +40,7 @@ export type DecisionSnapshot = {
   decided_by: { id: string; type: DecisionActorType; role: string }
   decided_at: string
   source: DecisionSource
-  requested_by: { id: string; type: DecisionActorType | "unknown" }
+  requested_by: { id: string; type: RequesterType }
   decided_by_requester: boolean
   payload_hash: string
   revision: number | null
@@ -59,14 +61,14 @@ export function membershipRole(approver: Actor, tenantId: string): string | null
 }
 
 /** The requester as recorded on the approval (requested_by_type is written by the pipeline; see pipeline.ts "requested_by_type"). */
-export function requesterActorType(type: unknown, id: unknown): DecisionActorType | "unknown" {
+export function requesterActorType(type: unknown, id: unknown): RequesterType {
   const t = String(type ?? "")
   const i = String(id ?? "")
   if (t === "api_client") return "ai_assistant"
   if (t === "user.qa" || t === "user.test") return "qa_test"
   if (t === "user.act_as") return "platform_staff"
   if (t === "system") return i === "sedra_ai" ? "ai_assistant" : "system"
-  if (t === "user") return "member"
+  if (t === "user") return "person"
   return "unknown"
 }
 
@@ -139,7 +141,7 @@ export async function qaApprovalIdSet(c: C, ids: string[]): Promise<Set<string>>
   if (!ids.length) return out
   try {
     const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-      `with ${QA_CTES} select r.id from foulad_approval_request r where r.id in (${ids.map(() => "?").join(", ")}) and ${qaApprovalSql("r")}`,
+      `with ${QA_CTES} select r.id from foulad_approval_request r where r.id in (${ids.map(() => "?").join(", ")}) and (${qaApprovalSql("r")} or r.decided_by in (select id from qa_user))`,
       ids
     )
     for (const r of rows ?? []) if (typeof r?.id === "string") out.add(r.id)
@@ -162,7 +164,7 @@ export async function qaAuditIdSet(c: C, ids: string[]): Promise<Set<string>> {
 }
 
 const GENERIC_LABEL: Record<string, string> = {
-  owner: "Business owner", member: "Team member", platform_staff: "Platform staff", qa_test: "Test identity", system: "Sedra", ai_assistant: "AI assistant", unknown: "Unknown",
+  owner: "Business owner", member: "Team member", person: "Team member", platform_staff: "Platform staff", qa_test: "Test identity", system: "Sedra", ai_assistant: "AI assistant", unknown: "Unknown",
 }
 const genericLabel = (type: string, role?: string) => (type === "member" && role === "manager" ? "Manager" : GENERIC_LABEL[type] ?? "Team member")
 
@@ -194,7 +196,10 @@ const iso = (v: unknown) => (v ? new Date(v as any).toISOString() : null)
  * The decision block of one approval: an allow-list projection, identical on every surface.
  * `row` is the approval row; `snap` its stored snapshot (undefined for rows decided before this was recorded).
  */
-export function decisionBlock(row: any, snap: DecisionSnapshot | undefined, labels: Labels, audience: DecisionAudience, isTest: boolean) {
+export function decisionBlock(row: any, snapIn: DecisionSnapshot | undefined, labels: Labels, audience: DecisionAudience, isTest: boolean) {
+  // A snapshot describes one claim. It is used only while it still matches the approval row (same person, same instant): a claim that was
+  // released (reject hook or requester rebuild failed) and decided again, or a row changed since, is shown as not recorded, never as a guess.
+  const snap = snapIn && row.decided_by && snapIn.decided_by.id === row.decided_by && row.decided_at && Math.abs(new Date(snapIn.decided_at).getTime() - new Date(row.decided_at).getTime()) < 1000 ? snapIn : undefined
   const label = (type: string, id: string | null, role?: string) => {
     if (audience === "assistant") return genericLabel(type, role)
     const named = type === "ai_assistant" ? labels.clients.get(id ?? "") : labels.people.get(id ?? "")
@@ -203,23 +208,26 @@ export function decisionBlock(row: any, snap: DecisionSnapshot | undefined, labe
   const reqType = requesterActorType(row.requested_by_type, row.requested_by_id)
   const requested_by = { id: row.requested_by_id ?? null, label: label(reqType, row.requested_by_id ?? null), type: reqType }
   const decided = row.status !== "pending" && row.status !== "expired" && row.decided_by !== null && row.decided_by !== undefined
+  // Outcomes only the system produces: expiry, and a revision withdrawn because another revision took its place.
+  const systemOutcome = row.status === "expired" ? { decision: "expired", label: "Expired automatically" }
+    : row.status === "rejected" && !row.decided_by && row.result?.decision === "superseded_revision" ? { decision: "superseded_revision", label: "Withdrawn automatically" }
+    : null
   let decided_by: Record<string, unknown> | null = null
   let decidedAt = iso(row.decided_at)
-  if (row.status === "expired") {
-    // Expiry is the system's own outcome (jobs/expire-approvals.ts, or an approver's late attempt): not a person's decision.
-    decided_by = { id: null, label: "Expired automatically", type: "system", role: "system" }
+  if (systemOutcome) {
+    decided_by = { id: null, label: systemOutcome.label, type: "system", role: "system" }
   } else if (decided && snap) {
     decided_by = { id: snap.decided_by.id, label: label(snap.decided_by.type, snap.decided_by.id, snap.decided_by.role), type: snap.decided_by.type, role: snap.decided_by.role }
     decidedAt = snap.decided_at
   } else if (decided) {
-    // Decided before the snapshot existed: the id and time columns are facts; type and role were not recorded.
-    decided_by = { id: row.decided_by, label: audience === "assistant" ? "Team member" : labels.people.get(row.decided_by) ?? "Team member", type: NOT_RECORDED, role: NOT_RECORDED }
+    // Decided before the snapshot existed (or not matching it): the id and time columns are facts; type and role were not recorded.
+    decided_by = { id: row.decided_by, label: audience === "assistant" ? "Decision-maker" : labels.people.get(row.decided_by) ?? "Decision-maker", type: NOT_RECORDED, role: NOT_RECORDED }
   }
   const finished = row.status === "executed" || row.status === "failed"
   const executedAt = row.result?.executed_at
   return {
     recorded: !!snap,
-    decision: snap?.decision ?? (row.status === "expired" ? "expired" : decided ? NOT_RECORDED : null),
+    decision: snap?.decision ?? (systemOutcome ? systemOutcome.decision : decided ? NOT_RECORDED : null),
     decided_by,
     decided_at: decidedAt,
     executed_at: typeof executedAt === "string" ? executedAt : finished && row.result?.execution === "completed" ? NOT_RECORDED : null,
@@ -227,7 +235,9 @@ export function decisionBlock(row: any, snap: DecisionSnapshot | undefined, labe
     requested_by,
     decided_by_requester: snap ? snap.decided_by_requester : decided ? NOT_RECORDED : null,
     source: snap?.source ?? (decided ? NOT_RECORDED : null),
-    payload_hash: snap?.payload_hash ?? (decided ? NOT_RECORDED : null),
+    // An unsalted hash of the input would let an assistant test guesses at fields minimised elsewhere: assistants learn only that the decision is bound to one.
+    payload_hash: audience === "assistant" ? null : snap?.payload_hash ?? (decided ? NOT_RECORDED : null),
+    has_payload_hash: !!snap?.payload_hash,
     revision: snap ? snap.revision : typeof row.preview?.revision === "number" ? row.preview.revision : null,
     is_test: isTest || snap?.decided_by.type === "qa_test",
   }
