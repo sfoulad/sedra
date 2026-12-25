@@ -61,6 +61,7 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "finance.purchase_orders.receive": { en: "Proposed goods receipt on a purchase order: review and record it yourself", ar: "استلام بضاعة مقترح على أمر شراء: راجعه وسجّله بنفسك" },
   "finance.purchases.advance": { en: "Proposed supplier advance: review and record it yourself", ar: "دفعة مقدمة مقترحة لمورد: راجعها وسجّلها بنفسك" },
   "finance.purchases.advance_allocate": { en: "Proposed supplier advance allocation: review and record it yourself", ar: "تخصيص دفعة مقدمة لمورد مقترح: راجعه وسجّله بنفسك" },
+  "customers.relationship.set": { en: "Proposed block, unblock or consent change for a customer: review and approve", ar: "تغيير مقترح لحظر العميل أو إلغاء حظره أو موافقته: راجعه ووافق عليه" },
   "customers.contact.update": { en: "Proposed change to a customer's name, email or phone: review and approve", ar: "تغيير مقترح لاسم العميل أو بريده أو هاتفه: راجعه ووافق عليه" },
   "finance.bank.allocate": { en: "Proposed bank statement allocation: review and approve", ar: "مطابقة مقترحة لبند في كشف الحساب: راجعها ووافق عليها" },
   "finance.bank.allocation.correct": { en: "Proposed correction of a bank statement allocation: review and approve", ar: "تصحيح مقترح لمطابقة كشف الحساب: راجعه ووافق عليه" },

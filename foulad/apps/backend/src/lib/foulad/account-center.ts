@@ -7,7 +7,7 @@ import { websiteUrl } from "./website-address"
 import { listSignInMethods, methodPhoneVerified, identitiesOf } from "./customer-auth"
 import { customerAuthV2 } from "./customer-auth-v2"
 import { OFFLINE_METHODS, OFFLINE_PROVIDER_ID, checkoutOfflineMethods } from "./offline-payments"
-import { audit } from "./admin-audit"
+import { audit, auditStrict } from "./admin-audit"
 import { addressSignature, sedraAddressOf, validateAddress } from "./address/core"
 import { customerPreparation } from "./order-preparation"
 import { OPEN_STATUSES, customerView, storedRequests } from "./customer-requests"
@@ -307,6 +307,9 @@ export async function setMarketingConsent(c: C, customerId: string, tenantId: st
   if (!(await myBusinessIds(c, customerId)).includes(tenantId)) throw new FouladError("not_found", "You have no account with this business yet")
   let [rel] = await svc.listCustomerRelationships({ tenant_id: tenantId, customer_id: customerId }, { take: 1 })
   if (!rel) rel = await svc.createCustomerRelationships({ tenant_id: tenantId, customer_id: customerId })
+  // The shopper's own grant or withdrawal is audited too, and strictly: no consent change without its record (history shows it as the customer's own).
+  await auditStrict(c, { type: "customer", id: customerId, scopes: "*", platformAdmin: false, memberships: {} } as any, tenantId, "customers.consent.update", "write",
+    { customer_id: customerId, fields: ["marketing_consent", ...(channels ? ["communication_preferences"] : [])], ...(consent ? { consent_granted: true } : { consent_withdrawn: true }) }, { relationship_id: rel.id })
   await svc.updateCustomerRelationships({ id: rel.id, marketing_consent: consent, consent_updated_at: new Date(), consent_source: "customer", ...(channels ? { communication_preferences: { ...(rel.communication_preferences ?? {}), ...channels } } : {}), updated_by: `customer:${customerId}` })
   return getPreferences(c, customerId)
 }
