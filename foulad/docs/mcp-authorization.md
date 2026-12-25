@@ -186,7 +186,7 @@ prices, deletions and cancellations become approvals). Active business policies 
 | `GET /sedra/app/auth/providers` | public | Additive: `email.available`; `phone { available, production, config, start, verify }` (Core endpoint paths; no Firebase web configuration, ADR 0018) |
 | `GET /sedra/app/auth/phone/config` | public | Merchant phone status, reCAPTCHA Enterprise site key and `app_check.web` (public values the phone page needs for App Check) |
 | `GET /sedra/app/ai/permissions` | public | Access levels, every permission (en/ar) and what stays human-only |
-| `GET /sedra/app/ai/authorization-options?client_name&client_id&redirect_uri` | signed-in person | `client { name, identity (verified_domain \| unverified), verified_domain, verified_platform, metadata_host, redirect_host, client_id }`; `businesses[] { tenant_id, name, role, can_authorize, reason (owner_only, business_suspended, phone_verification_required), existing_connections[] }` (same `client_id` and redirect host only); `access_levels[]`; `human_only[]`; `expiry_days` |
+| `GET /sedra/app/ai/authorization-options?client_name&client_id&redirect_uri` | signed-in person | `client { name, identity (verified_domain \| unverified), verified_domain, verified_platform, metadata_host, redirect_host, client_id }`; `businesses[] { tenant_id, name, role, can_authorize, reason (owner_only, business_suspended, phone_verification_required), existing_connections[] }` (same `client_id` and redirect host only); `access_levels[] { key, label, role, default, scopes[] { scope, en, ar, group, covers[] }, areas[], tools }`; `human_only[]`; `expiry_days` |
 | `POST /sedra/app/ai/authorizations` | owner, people only | `{ tenant, access: read_only \| assistant, scopes?, intersect_scopes?, expires_in_days?, client { name, client_id, redirect_uri }, replace_connection_id?, connection_mode?: replace \| add, idempotency_key?, activate_on_exchange? }` returns the credential **once** plus `connection { id, name, access, scopes, role, expires_at, status: pending \| active, group_key, tenant }`. `scopes` omitted means the whole access level, except with `intersect_scopes` (consent pages), where it is required; missing there, or an empty list for any caller, is `no_scopes`. `connection_mode: replace`: the person's own active connections of the same assistant (`group_key`) in this business are disconnected when the new one is active; `add`, or no `connection_mode`, keeps them (`replace_connection_id` names one explicitly). `activate_on_exchange`: created pending (see Allow above). `idempotency_key` (16 to 128 of `A-Za-z0-9_-`): the same key returns the same connection. Reasons: `scope_not_allowed`, `no_scopes`, `business_suspended`, `tenant_forbidden`, `already_authorized`. |
 | `POST /sedra/agent/connect/activate` | MCP gateway token endpoint (`Authorization: Bearer` the pending credential) | `200 { id, status: "active" }` (also for an already active connection). `401` unknown credential; `409` `revoked` or `pending_expired`; `429` over 10 a minute per credential or 600 per caller IP. A pending credential authenticates nowhere else (`401`, reason `connection_pending`). |
 | `POST /sedra/agent/connect/release` | MCP gateway only (`x-sedra-release-ts`, `x-sedra-release-sig` = HMAC-SHA256(`MCP_GATEWAY_SHARED_SECRET`, `release:<id>.<unix seconds>`), at most 60 s old) | `{ id }`: disconnects an OAuth or connect-code AI connection whose grant the gateway lost. `200 { id, status: "revoked" }` (idempotent), `401` bad signature, `404` other credentials. |
@@ -395,8 +395,27 @@ Server-rendered by the gateway (`src/pages.ts`, strings in `src/i18n.ts`), Midad
   (`scopesForAccess`) and Core intersects again (`intersect_scopes`, viewer role). When nothing is left (for example
   only greyed-out writes were ticked), the page asks again ("Choose at least one permission") without calling Core;
   the gateway always sends an explicit, non-empty list.
-- **Permissions** are grouped (Catalog, Inventory, Orders, Customers, Promotions, Reports, Website, Operations,
-  Bookings) in `<details>`, described in plain language; the scope ids are in a collapsed "Technical details".
+- **Permissions** are grouped (Catalog, Inventory, Orders, Customers, Promotions, Reports, Website, Bookings,
+  Business memory and AI workforce, Operations) in `<details>`, described in plain language; the scope ids are in a
+  collapsed "Technical details".
+- **What the assistant can do** (additive Core fields `access_levels[].areas`, `access_levels[].tools` and
+  `access_levels[].scopes[].covers`, from `lib/foulad/ai-consent-coverage.ts`): per area (orders, payments, finance,
+  bank accounts, expenses, quotations, purchasing, customers, helpdesk, products, stock, promotions, campaigns, website,
+  bookings, marketplace, reports, business memory, AI workforce, plan and billing, business) how many things the
+  assistant can **view**, **change** itself, or only **propose for your approval**. The counts are computed from the
+  capability registry with the same rules as the MCP tool list (`merchant-only.ts` usableBy), so the page cannot claim
+  more or less than the tools the granted scopes and role allow: every offered tool counts once, under the one scope that
+  grants it (`__tests__/ai-consent-coverage.unit.spec.ts`). Each permission lists what it opens up, for the selected access
+  level. A scope named `:read` that also grants changes (`customers:read`: customer notes, type and business customers;
+  `storefront:read`: preview links) says so in its own text, and the spec fails for any new one. An older Core without
+  these fields shows the previous page.
+- **Why Manager at most**: an AI connection works at Viewer (Read only) or Manager (Assistant) level, never Owner, even
+  when the owner connects it (`lib/foulad/ai-connections.ts` `ACCESS`, applied by `authorizeAssistant` in
+  `ai-authorization.ts` through `issueApiClient`). Owner-only capabilities (team and permissions, connections, payment
+  gateway settings, domains, subscription changes, reversing bank matches) therefore stay with people, and the sensitive
+  payments scope (`payments:sensitive`) is never granted (`presetScopes`). The page explains this under Access. The cap is
+  unchanged by this work; the written rationale above is derived from ADR 0015 and the coverage exemptions, so the owner
+  should confirm it.
 - **Error pages** say what happened (session expired, request blocked because it did not come from this page,
   Sedra unavailable, not configured, invalid request, credential not accepted) and show a random reference
   (`XXXX-XXXX-XXXX-XXXX`). The gateway logs it with a fixed reason code as

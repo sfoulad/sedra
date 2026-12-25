@@ -5,7 +5,10 @@ import "../capabilities"
 import { describeCapability } from "../registry"
 import { CAPABILITY_EXEMPT, COVERAGE_NOTES } from "../mcp-coverage"
 import { GATEWAY_META_TOOLS, reconcile, toolNameOf, whyUnavailable, type UnavailableClass } from "../mcp-reconcile"
-import { accessActor, loadCoverageSuites, renderMcpCoverage, renderMcpToolCatalog } from "../mcp-coverage-doc"
+import { accessActor, classificationRows, loadCoverageSuites, renderMcpCapabilityClasses, renderMcpCoverage, renderMcpToolCatalog } from "../mcp-coverage-doc"
+import { MCP_CLASS_LABEL, RUNTIME_GATES, classifyCapability, gateOn, type McpClass } from "../mcp-reconcile"
+import { accountingSetupWritesEnabled } from "../accounting-setup"
+import { bankAllocationEnabled } from "../erp/bank-allocation-state"
 import { machineRefused } from "../merchant-only"
 import { ACCESS, type Access } from "../ai-connections"
 import { ROLE_RANK, hasScope } from "../authz"
@@ -136,5 +139,60 @@ describe("MCP gateway and docs agree with the registry", () => {
     const doc = read(FOULAD, "docs/mcp-tool-catalog.md")
     expect(doc).toBe(out)
     for (const t of reconcile(accessActor("assistant")).tools) expect(doc).toContain(`| \`${t.tool}\` |`)
+  })
+})
+
+describe("owner classification: one class per capability", () => {
+  const rows = classificationRows()
+  const classes = Object.keys(MCP_CLASS_LABEL) as McpClass[]
+
+  it("every merchant capability has exactly one class per connection, and platform-only ones are not listed", () => {
+    const names = new Set(rows.map((r) => r.capability))
+    expect(names.size).toBe(rows.length)
+    for (const c of reconcile(accessActor("assistant")).registry) expect(names.has(c.name)).toBe(!c.platformOnly)
+    for (const r of rows) for (const k of [r.assistant, r.read_only]) { expect(classes).toContain(k.class); expect(k.rule.length).toBeGreaterThan(3) }
+  })
+
+  it("classes agree with the exposed tool list and with each capability's own flags", () => {
+    const exposed = new Set(reconcile(accessActor("assistant")).usable.map((c) => c.name))
+    const by = new Map(reconcile(accessActor("assistant")).registry.map((c) => [c.name, c]))
+    for (const r of rows) {
+      const c = by.get(r.capability)!, k = r.assistant.class
+      const live = k === "read_only" || k === "direct" || k === "approval"
+      // A capability is exposed exactly when it is usable and its runtime gate is on; a gated one is "disabled", not hidden.
+      if (k === "disabled") expect(r.assistant.gate).toBeTruthy()
+      else expect({ n: r.capability, live: live }).toEqual({ n: r.capability, live: exposed.has(r.capability) })
+      if (k === "approval") expect(c.action === "sensitive" || !!c.humanApproval).toBe(true)
+      if (k === "read_only") expect(c.action).toBe("read")
+      if (k === "direct") expect(c.action).not.toBe("read")
+      if (c.humanOnly || c.platformOnly) expect(k).toBe("prohibited")
+    }
+  })
+
+  it("money stays proposal-only for AI: payments are approval or prohibited, never direct", () => {
+    for (const r of rows.filter((x) => /^payments\.(record|confirm|refund_record|refund_record_external|refund_external_confirm|reverse|paid_session\.complete)$/.test(x.capability) || x.capability === "orders.refund")) {
+      expect(["approval", "prohibited"]).toContain(r.assistant.class)
+      expect(["prohibited", "disabled"]).toContain(r.read_only.class)
+    }
+  })
+
+  it("runtime gates match the code that enforces them", () => {
+    const on = { SEDRA_ACCOUNTING_SETUP_WRITES: "1", SEDRA_ERP_BANK_ALLOCATION: "1" }, off = {}
+    for (const [name, g] of Object.entries(RUNTIME_GATES)) {
+      expect(gateOn(name, off)).toBe(false); expect(gateOn(name, on)).toBe(true)
+      const real = g.env === "SEDRA_ACCOUNTING_SETUP_WRITES" ? accountingSetupWritesEnabled : bankAllocationEnabled
+      expect(real(off)).toBe(false); expect(real(on)).toBe(true)
+      expect(reconcile(accessActor("assistant")).registry.some((c) => c.name === name)).toBe(true)
+    }
+    const cap = reconcile(accessActor("assistant")).registry.find((c) => c.name === "accounting.setup_configure")!
+    expect(classifyCapability(accessActor("assistant"), cap, off).class).toBe("disabled")
+    expect(classifyCapability(accessActor("assistant"), cap, on).class).toBe("approval")
+  })
+
+  it("mcp-capability-classes.json equals the generator output", () => {
+    const out = renderMcpCapabilityClasses()
+    if (process.env.UPDATE_MCP_COVERAGE === "1") fs.writeFileSync(path.join(FOULAD, "docs/mcp-capability-classes.json"), out)
+    expect(fs.readFileSync(path.join(FOULAD, "docs/mcp-capability-classes.json"), "utf8")).toBe(out)
+    expect(JSON.parse(out).capabilities.length).toBe(rows.length)
   })
 })

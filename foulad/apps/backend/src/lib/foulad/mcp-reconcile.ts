@@ -86,3 +86,62 @@ export function reconcile(actor: Actor, env: NodeJS.ProcessEnv = process.env) {
 export function connectionActor(scopes: readonly Scope[], role: Role, tenantId = "ten_reconcile"): Actor {
   return { type: "api_client", id: "apik_reconcile", scopes: [...scopes], platformAdmin: false, memberships: { [tenantId]: role } }
 }
+
+/* ------------------------------------------------------------------ owner classification (2026-12-25) */
+
+/**
+ * The owner's classes for every merchant capability against MCP, for one connection. Exactly one per capability:
+ *  - read_only   usable, a read
+ *  - direct      usable, a write that executes directly (a part of it may still need approval: see `note`)
+ *  - approval    usable, but a sensitive action or money proposal: it only creates a request a person approves
+ *  - disabled    available to this connection but off right now: a release flag (registry.feature) or a runtime gate
+ *  - missing     genuine implementation gap (people-only without a documented reason)
+ *  - prohibited  intentionally not offered: platform administration, people-only, scope, role or people-permission rule
+ * "Fully supported" is a property of a domain (every capability in it is read_only, direct or approval): see domainRollup.
+ */
+export type McpClass = "read_only" | "direct" | "approval" | "disabled" | "missing" | "prohibited"
+export const MCP_CLASS_LABEL: Record<McpClass, string> = {
+  read_only: "Read-only", direct: "Direct execution permitted", approval: "Human approval required",
+  disabled: "Available but currently disabled", missing: "Missing implementation", prohibited: "Intentionally prohibited",
+}
+
+const truthy = (v: unknown) => /^(1|true|on|yes)$/i.test(String(v ?? "").trim())
+/**
+ * Runtime gates that are off by default and refuse a capability that is otherwise offered. Kept equal to the code that
+ * enforces them by the spec (accountingSetupWritesEnabled, bankAllocationEnabled).
+ */
+export const RUNTIME_GATES: Record<string, { env: string; reason: string }> = {
+  "accounting.setup_configure": { env: "SEDRA_ACCOUNTING_SETUP_WRITES", reason: "409 accounting_setup_writes_disabled" },
+  "accounting.opening_balances.capture": { env: "SEDRA_ACCOUNTING_SETUP_WRITES", reason: "409 accounting_setup_writes_disabled" },
+  "finance.bank.allocate": { env: "SEDRA_ERP_BANK_ALLOCATION", reason: "bank allocation is beta and off until enabled" },
+  "finance.bank.allocation.correct": { env: "SEDRA_ERP_BANK_ALLOCATION", reason: "bank allocation is beta and off until enabled" },
+  "finance.bank.allocation.reverse": { env: "SEDRA_ERP_BANK_ALLOCATION", reason: "bank allocation is beta and off until enabled" },
+}
+export const gateOn = (name: string, env: NodeJS.ProcessEnv = process.env) => { const g = RUNTIME_GATES[name]; return !g || truthy(env[g.env]) }
+
+export type Classification = { class: McpClass; rule: string; gate?: string; note?: string }
+
+export function classifyCapability(actor: Actor, cap: Capability<any>, env: NodeJS.ProcessEnv = process.env): Classification {
+  const v = whyUnavailable(actor, cap, env)
+  if (v) {
+    if (v.class === "feature_disabled") return { class: "disabled", rule: v.rule, gate: `release flag ${cap.feature}`, note: v.detail }
+    if (v.class === "mcp_gap") return { class: "missing", rule: v.rule, note: v.detail }
+    return { class: "prohibited", rule: v.rule, note: v.detail }
+  }
+  const g = RUNTIME_GATES[cap.name]
+  if (g && !gateOn(cap.name, env)) return { class: "disabled", rule: "runtime gate off by default", gate: g.env, note: g.reason }
+  if (cap.action === "sensitive" || cap.humanApproval) return { class: "approval", rule: cap.humanApproval ? "registry.humanApproval: AI proposes, the approving person runs it (pipeline.ts proposal)" : "registry.action=sensitive: creates an approval request (pipeline.ts)" }
+  if (cap.action === "read") return { class: "read_only", rule: "registry.action=read" }
+  return { class: "direct", rule: "write executes directly (audited, idempotent, dry_run)", ...(cap.apiClientApproval ? { note: `part needs approval: ${cap.apiClientApproval.reason}` } : {}) }
+}
+
+/** Every domain with its classes, and whether it is fully supported (nothing prohibited, disabled or missing in it). */
+export function domainRollup(rows: Array<{ domain: string; class: McpClass }>) {
+  const m = new Map<string, Record<McpClass, number>>()
+  for (const r of rows) {
+    const c = m.get(r.domain) ?? { read_only: 0, direct: 0, approval: 0, disabled: 0, missing: 0, prohibited: 0 }
+    c[r.class]++
+    m.set(r.domain, c)
+  }
+  return [...m].sort(([a], [b]) => a.localeCompare(b)).map(([domain, c]) => ({ domain, ...c, fully_supported: c.disabled + c.missing + c.prohibited === 0 }))
+}
