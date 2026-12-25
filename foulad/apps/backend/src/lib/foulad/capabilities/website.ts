@@ -255,7 +255,7 @@ defineCapability({
 defineCapability({
   name: "website.discard_draft",
   title: "Discard draft changes",
-  description: "Throws away unpublished draft changes and goes back to the published website. Supports dry_run.",
+  description: "Throws away unpublished draft changes and goes back to the published website. Supports dry_run. From an AI connection this only creates an approval request that a person decides.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({}).strict(),
   // The draft has no history: an AI client only proposes, a person approves (WS-09). People at the screen discard directly.
@@ -318,7 +318,7 @@ defineCapability({
 defineCapability({
   name: "website.schedule.cancel",
   title: "Cancel the scheduled website publish",
-  description: "Cancels the scheduled website publish before it runs. Nothing on the live website changes.",
+  description: "Cancels the scheduled website publish before it runs. Nothing on the live website changes. From an AI connection this only creates an approval request that a person decides.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({}).strict(),
   // A scheduled publish is a person's approved decision: an AI client may only propose cancelling it (WS-09).
