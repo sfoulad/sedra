@@ -31,7 +31,7 @@ medusaIntegrationTestRunner({
         const c = getContainer()
         const { result } = await createUsersWorkflow(c).run({ input: { users: [{ email: "owner@editco.test" }] } as any })
         await (c.resolve(TENANT_MODULE) as any).createTenantMembers({ tenant_id: tenantId, actor_type: "user", actor_id: result[0].id, role: "owner" })
-        const tok = (await issueSession(c, result[0].id, { device_name: "iPhone", platform: "ios" })).access_token
+        const tok = ((await issueSession(c, result[0].id, "email", "iPhone")) as any).access_token
         return { headers: { authorization: `Bearer ${tok}` }, validateStatus: () => true }
       }
       const site = () => getSite(getContainer(), ctx.t.id)

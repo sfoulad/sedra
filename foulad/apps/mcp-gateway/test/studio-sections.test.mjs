@@ -5,11 +5,10 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { existsSync } from "node:fs"
+import { buildStudio } from "../scripts/build-studio-widget.mjs"
 import { createRequire } from "node:module"
 
-const root = new URL("../", import.meta.url)
-const read = (p) => readFileSync(new URL(p, root), "utf8")
 const req = createRequire(new URL("../../storefront/package.json", import.meta.url))
 let chromium, core
 try {
@@ -17,15 +16,12 @@ try {
   core = await import("../../backend/src/lib/foulad/website-editor.ts")
 } catch { /* not installed here */ }
 
-const shell = existsSync(new URL("widget/website-studio/shell.js", root))
-const panels = () => readdirSync(new URL("widget/website-studio/panels/", root)).filter((f) => f.endsWith(".js")).sort()
-
 const start = () => ({
   branding: {}, navigation: { header: [], footer: [{ id: "nav_p", label: { en: "Privacy" }, href: "/pages/privacy" }] }, footer: { show_locations: true }, pages: [],
   home: { sections: [{ type: "hero", id: "sec_a", title: { en: "Alpha" } }, { type: "text", id: "sec_b", title: { en: "Bravo" }, body: { en: "b" } }] },
 })
 
-test("sections panel: move, drag, edit, hide, duplicate, remove, undo, redo, conflicts, legal links, Arabic", { skip: !(chromium && core && shell) }, async (t) => {
+test("sections panel: move, drag, edit, hide, duplicate, remove, undo, redo, conflicts, legal links, Arabic", { skip: !(chromium && core) }, async (t) => {
   let draft = start()
   const calls = []
   const rev = () => createHash("sha256").update(JSON.stringify(draft)).digest("hex").slice(0, 16)
@@ -47,9 +43,7 @@ test("sections panel: move, drag, edit, hide, duplicate, remove, undo, redo, con
     return { ok: true, data: { draft_revision: rev(), changed_keys: keys, previous } }
   }
 
-  const dir = "widget/website-studio/"
-  const js = [read(dir + "core.js"), read(dir + "frame.js"), ...panels().map((f) => read(dir + "panels/" + f)), read(dir + "shell.js")].join("\n;\n")
-  const view = `<!doctype html><style>${read(dir + "studio.css")}</style><div id="app"></div><script>${js.replace(/<\/script/gi, "<\\/script")}</script>`
+  const view = buildStudio().html
   const exe = process.env.CHROMIUM_PATH || (existsSync("/opt/pw-browsers/chromium") ? "/opt/pw-browsers/chromium" : undefined)
   const browser = await chromium.launch(exe ? { executablePath: exe } : {})
   t.after(() => browser.close())
@@ -115,6 +109,12 @@ test("sections panel: move, drag, edit, hide, duplicate, remove, undo, redo, con
   await panel.locator("[name=add-type]").selectOption("product_collection")
   await panel.locator("[data-do=add]").click()
   await saved(() => draft.home.sections.at(-1).type === "product_collection")
+
+  // Arabic interface, right to left, from the host's context.
+  await page.evaluate(() => document.getElementById("v").contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { locale: "ar-BH" } }, "*"))
+  await ui.locator("[data-tab=sections]", { hasText: "الأقسام" }).waitFor()
+  await panel.locator("[data-do=add]", { hasText: "إضافة قسم" }).waitFor()
+  assert.equal(await panel.getAttribute("dir"), "rtl")
 
   assert.ok(!calls.some((c) => /publish|update_draft/.test(c)), "the panel never publishes or saves a whole draft")
   assert.deepEqual(errors, [])
