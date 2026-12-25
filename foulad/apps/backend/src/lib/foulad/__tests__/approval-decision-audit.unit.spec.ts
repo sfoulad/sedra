@@ -1,0 +1,314 @@
+import { NO_PLANS } from "./plan-fakes"
+jest.mock("../scope", () => ({ TenantScope: { stockLocationIds: async () => ["sloc_1"] }, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
+jest.mock("../rate-limit", () => ({ rateLimit: () => ({ allowed: true, remaining: 100 }) }))
+import { z } from "zod"
+import { Modules } from "@medusajs/framework/utils"
+import "../capabilities"
+import { defineCapability } from "../registry"
+import { decideApproval, invoke } from "../pipeline"
+import { fakeApprovalPg } from "./fake-approval-pg"
+import type { Actor } from "../authz"
+import { TENANT_MODULE } from "../../../modules/tenant"
+import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
+import { NOT_RECORDED, buildSnapshot, decisionBlock, decisionBlocks, rapidDecisionFlags, requesterActorType } from "../approval-decision-audit"
+
+/**
+ * Approval decision audit (docs/contracts/approval-decision-audit.md): who decided, in what capacity, when, through which
+ * channel, with data minimisation on every surface. Written at decision time; historical rows say "not_recorded".
+ */
+const EMAIL = "sentinel.person@leak-check.example"
+const PHONE = "+97317000999"
+const IP = "203.0.113.77"
+const PERSON_NAME = "Olivia Sentinel"
+
+const applied = jest.fn()
+defineCapability({
+  name: "zz_audit.sensitive", title: "Test", description: "Test capability: sensitive, needs a person's approval.", action: "sensitive",
+  scope: "catalog:write", minRole: "manager", tenantScoped: true, humanApproval: true, mcpExempt: "unit test only",
+  input: z.object({ marker: z.string() }).strict(),
+  handler: async (_ctx, i) => { applied(i.marker); return { done: i.marker } },
+} as any)
+
+function container(o: { qa?: string[] } = {}) {
+  const arr = (v: any): any[] => ([] as any[]).concat(v ?? [])
+  const approvals: any[] = []
+  const audits: any[] = []
+  const gov = {
+    createAuditLogs: jest.fn(async (r: any) => { const row = { id: `aud_${audits.length + 1}`, created_at: new Date(), ...r }; audits.push(row); return row }),
+    listAuditLogs: jest.fn(async (f: any) => audits.filter((a) => (!f.id || arr(f.id).includes(a.id)) && (!f.tenant_id || a.tenant_id === f.tenant_id))),
+    listIdempotencyRecords: jest.fn(async () => []),
+    createIdempotencyRecords: jest.fn(async (r: any) => r),
+    createApprovalRequests: jest.fn(async (r: any) => { const row = { id: `apr_${approvals.length + 1}`, status: "pending", created_at: new Date(), decided_by: null, decided_at: null, result: null, ...r }; approvals.push(row); return row }),
+    listApprovalRequests: jest.fn(async (f: any) => approvals.filter((a) => (!f.id || arr(f.id).includes(a.id)) && (!f.tenant_id || arr(f.tenant_id).includes(a.tenant_id)) && (!f.status || a.status === f.status)).map((a) => ({ ...a }))),
+    updateApprovalRequests: jest.fn(async (u: any) => Object.assign(approvals.find((a) => a.id === u.id), u)),
+  }
+  const approvalPg = fakeApprovalPg(() => approvals)
+  const pg = {
+    raw: async (sql: string, args: any[] = []) => {
+      if (sql.includes("from foulad_tenant t") && !sql.includes("qa_tenant")) return { rows: [] } // no test businesses (qa-visibility TEST_TENANTS_SQL)
+      if (sql.includes("qa_tenant")) {
+        // qaApprovalIdSet / qaAuditIdSet / auditIdsByTest: the test marker is decided by the ids in o.qa.
+        const qa = new Set(o.qa ?? [])
+        if (sql.includes("from foulad_approval_request")) return { rows: args.filter((x) => qa.has(x)).map((id) => ({ id })) }
+        if (sql.includes("from foulad_audit_log") && sql.includes("select a.id from foulad_audit_log a where a.id in")) return { rows: args.filter((x) => qa.has(x)).map((id) => ({ id })) }
+        const wantTest = !/and not \(/.test(sql)
+        return { rows: audits.filter((a) => qa.has(a.id) === wantTest).map((a) => ({ id: a.id })) }
+      }
+      if (sql.includes("from foulad_audit_log") && sql.includes("result_summary->>'approval_id' in")) {
+        return { rows: audits.filter((a) => a.capability === "approvals.decide" && args.includes(a.result_summary?.approval_id)).map((a) => ({ result_summary: a.result_summary })) }
+      }
+      return approvalPg.raw(sql, args)
+    },
+  }
+  const users = [
+    // Everything a person record could leak: the views must show none of it.
+    { id: "user_owner", first_name: "Olivia", last_name: "Sentinel", email: EMAIL, metadata: { phone: PHONE, ip: IP } },
+    { id: "user_mgr", first_name: "Manny", last_name: "Manager", email: "m@leak-check.example" },
+  ]
+  const tenants = {
+    listTenants: async () => [{ id: "ten_a", handle: "shop", status: "active", settings: {} }],
+    retrieveTenant: async (id: string) => ({ id, settings: {} }),
+    listApiClients: async (f: any) => (f.id === "apic_1" || arr(f.id).includes("apic_1") ? [{ id: "apic_1", name: "Acme Bot", status: "active", scopes: { scopes: ["catalog:write"] } }] : []),
+    listTenantMembers: async (f: any) => (f.actor_id === "apic_1" ? [{ tenant_id: "ten_a", role: "manager", actor_type: "api_client", actor_id: "apic_1" }] : []),
+  }
+  const userModule = { listUsers: jest.fn(async (f: any) => users.filter((u) => arr(f.id).includes(u.id)).map(({ id, first_name, last_name }) => ({ id, first_name, last_name }))) }
+  const c = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, foulad_business: NO_PLANS, [Modules.USER]: userModule, [Modules.EVENT_BUS]: { emit: async () => undefined }, __pg_connection__: pg, logger: { error: () => undefined } } as any)[k]) }
+  return { c, approvals, audits, gov }
+}
+
+const ai: Actor = { type: "api_client", id: "apic_1", scopes: ["catalog:write"], platformAdmin: false, memberships: { ten_a: "manager" } }
+const owner: Actor = { type: "user", id: "user_owner", scopes: "*", platformAdmin: false, memberships: { ten_a: "owner" } }
+const manager: Actor = { type: "user", id: "user_mgr", scopes: "*", platformAdmin: false, memberships: { ten_a: "manager" } }
+let n = 0
+const propose = (c: any, actor: Actor = ai) => invoke(c, actor, { capability: "zz_audit.sensitive", tenant: "ten_a", input: { marker: "m1" }, idempotency_key: `aud-key-${++n}` }, { channel: actor.type === "user" ? "app" : "mcp" })
+const decideRow = (audits: any[]) => audits.filter((a) => a.capability === "approvals.decide")
+
+beforeEach(() => applied.mockClear())
+
+describe("what is recorded at decision time", () => {
+  it("approve by an owner: id, actor type, role at decision time, channel, requester, payload hash, timestamps", async () => {
+    const { c, audits, approvals } = container()
+    const p = await propose(c)
+    const d: any = await decideApproval(c, owner, p.approval_id!, "approve")
+    expect(d.status).toBe("executed")
+    const rows = decideRow(audits)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ actor_type: "user", actor_id: "user_owner", tenant_id: "ten_a", channel: "app", status: "success" })
+    expect(rows[0].result_summary).toMatchObject({
+      approval_id: p.approval_id, decision: "approve",
+      decision_audit: { v: 1, decision: "approve", decided_by: { id: "user_owner", type: "owner", role: "owner" }, source: "app", requested_by: { id: "apic_1", type: "ai_assistant" }, decided_by_requester: false, revision: null },
+    })
+    expect(rows[0].result_summary.decision_audit.payload_hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(rows[0].result_summary.decision_audit.decided_at).toBe(new Date(approvals[0].decided_at).toISOString())
+    expect(typeof approvals[0].result.executed_at).toBe("string")
+    // The executed run links back to the approval (additive key in the audit row's result summary).
+    expect(audits.some((a) => a.capability === "zz_audit.sensitive" && a.status === "success" && a.result_summary?.approval_id === p.approval_id)).toBe(true)
+  })
+
+  it("the web admin route records source web; a manager is a member with role manager", async () => {
+    const { c, audits } = container()
+    const p = await propose(c)
+    await decideApproval(c, manager, p.approval_id!, "approve", undefined, "web")
+    expect(decideRow(audits)[0]).toMatchObject({ channel: "web", result_summary: { decision_audit: { source: "web", decided_by: { id: "user_mgr", type: "member", role: "manager" } } } })
+  })
+
+  it("reject and request_changes are recorded too", async () => {
+    const { c, audits } = container()
+    const a = await propose(c)
+    await decideApproval(c, owner, a.approval_id!, "reject", "no")
+    const b = await propose(c)
+    await decideApproval(c, owner, b.approval_id!, "request_changes", "lower it")
+    expect(decideRow(audits).map((r) => r.result_summary.decision)).toEqual(["reject", "request_changes"])
+  })
+
+  it("a platform administrator without a seat is platform_staff; a QA session is qa_test with the .qa channel marker", () => {
+    const apr = { id: "apr_1", tenant_id: "ten_a", requested_by_type: "api_client", requested_by_id: "apic_1", input: { x: 1 }, preview: { revision: 2 } }
+    const staff: Actor = { type: "user", id: "user_staff", scopes: "*", platformAdmin: true, platformRole: true, memberships: {} }
+    expect(buildSnapshot(apr, staff, "approve", new Date(), "web").decided_by).toMatchObject({ type: "platform_staff", role: "platform_admin" })
+    const qa: Actor = { ...owner, qaSession: true }
+    expect(buildSnapshot(apr, qa, "approve", new Date(), "app").decided_by.type).toBe("qa_test")
+    expect(buildSnapshot(apr, owner, "approve", new Date(), "app").revision).toBe(2)
+  })
+
+  it("a QA session's decision row carries the .qa channel suffix the reports filter on", async () => {
+    const { c, audits } = container()
+    const p = await propose(c)
+    await decideApproval(c, { ...owner, qaSession: true }, p.approval_id!, "approve")
+    expect(decideRow(audits)[0].channel).toBe("app.qa")
+  })
+
+  it("requester types: assistant, QA, act-as, system, native AI, person", () => {
+    expect([["api_client", "x"], ["user.qa", "u"], ["user.test", "u"], ["user.act_as", "u"], ["system", "sedra_workforce:t:ali"], ["system", "sedra_ai"], ["user", "u"], ["weird", "u"]].map(([t, i]) => requesterActorType(t, i)))
+      .toEqual(["ai_assistant", "qa_test", "qa_test", "platform_staff", "system", "ai_assistant", "member", "unknown"])
+  })
+})
+
+describe("an AI identity can never decide, and self-approval is visible", () => {
+  it("an API client with a manager seat is refused and nothing is recorded or run", async () => {
+    const { c, audits, approvals } = container()
+    const p = await propose(c)
+    await expect(decideApproval(c, ai, p.approval_id!, "approve")).rejects.toMatchObject({ code: "forbidden" })
+    await expect(decideApproval(c, { ...ai, platformAdmin: true }, p.approval_id!, "reject")).rejects.toMatchObject({ code: "forbidden" })
+    expect(approvals[0]).toMatchObject({ status: "pending", decided_by: null })
+    expect(decideRow(audits)).toHaveLength(0)
+    expect(applied).not.toHaveBeenCalled()
+  })
+
+  it("system and device identities are refused as well", async () => {
+    const { c, audits } = container()
+    const p = await propose(c)
+    for (const type of ["system", "device"] as const) {
+      await expect(decideApproval(c, { type, id: "sedra_ai", scopes: "*", platformAdmin: false, memberships: { ten_a: "owner" } }, p.approval_id!, "approve")).rejects.toMatchObject({ code: "forbidden" })
+    }
+    expect(decideRow(audits)).toHaveLength(0)
+  })
+
+  it("the same person requesting and approving is recorded as decided_by_requester (the code does not refuse it; see PR findings)", async () => {
+    const { c, audits } = container()
+    const p = await propose(c, owner)
+    expect(p.status).toBe("pending_approval")
+    await decideApproval(c, owner, p.approval_id!, "approve")
+    expect(decideRow(audits)[0].result_summary.decision_audit).toMatchObject({ decided_by_requester: true, requested_by: { id: "user_owner", type: "member" } })
+  })
+})
+
+describe("the decision block", () => {
+  const labels = { people: new Map([["user_owner", PERSON_NAME]]), clients: new Map([["apic_1", "Acme Bot"]]) }
+
+  it("shows a label and the opaque id to people, and only the generic label to assistants", async () => {
+    const { c, approvals } = container()
+    const p = await propose(c)
+    await decideApproval(c, owner, p.approval_id!, "approve")
+    const person = (await decisionBlocks(c, approvals, "person")).get(p.approval_id!)!
+    const assistant = (await decisionBlocks(c, approvals, "assistant")).get(p.approval_id!)!
+    expect(person).toMatchObject({ recorded: true, decision: "approve", decided_by: { id: "user_owner", label: PERSON_NAME, type: "owner", role: "owner" }, source: "app", requested_by: { id: "apic_1", label: "Acme Bot", type: "ai_assistant" }, decided_by_requester: false, is_test: false })
+    expect(person.decided_at).toEqual(expect.any(String))
+    expect(person.executed_at).toEqual(expect.any(String))
+    expect(person.requested_at).toEqual(expect.any(String))
+    expect(assistant.decided_by).toMatchObject({ id: "user_owner", label: "Business owner" })
+    expect(assistant.requested_by).toMatchObject({ id: "apic_1", label: "AI assistant" })
+    expect(JSON.stringify(assistant)).not.toContain(PERSON_NAME)
+    expect(JSON.stringify(assistant)).not.toContain("Acme Bot")
+  })
+
+  it("never carries an email, phone, IP or device id, whatever the person record holds", async () => {
+    const { c, approvals } = container()
+    const p = await propose(c)
+    await decideApproval(c, owner, p.approval_id!, "approve")
+    for (const audience of ["person", "assistant", "platform"] as const) {
+      const body = JSON.stringify([...(await decisionBlocks(c, approvals, audience)).values()])
+      for (const s of [EMAIL, PHONE, IP, "leak-check"]) expect(body).not.toContain(s)
+      expect(Object.keys(JSON.parse(body)[0].decided_by).sort()).toEqual(["id", "label", "role", "type"])
+    }
+  })
+
+  it("historical rows (decided before this was recorded) say not_recorded in the new fields and keep the old columns", () => {
+    const row = { id: "apr_old", status: "executed", decided_by: "user_owner", decided_at: new Date("2026-12-01T10:00:00Z"), created_at: new Date("2026-12-01T09:59:00Z"), requested_by_type: "api_client", requested_by_id: "apic_1", result: { execution: "completed" } }
+    const b: any = decisionBlock(row, undefined, labels, "person", false)
+    expect(b).toMatchObject({ recorded: false, decision: NOT_RECORDED, source: NOT_RECORDED, payload_hash: NOT_RECORDED, executed_at: NOT_RECORDED, decided_by_requester: NOT_RECORDED, decided_by: { id: "user_owner", type: NOT_RECORDED, role: NOT_RECORDED } })
+    expect(b.decided_at).toBe("2026-12-01T10:00:00.000Z")
+  })
+
+  it("pending shows nothing decided; expired is the system's outcome, not a person's", () => {
+    const base = { created_at: new Date(), requested_by_type: "api_client", requested_by_id: "apic_1", decided_by: null, decided_at: null }
+    expect(decisionBlock({ ...base, id: "a", status: "pending" }, undefined, labels, "person", false)).toMatchObject({ decided_by: null, decision: null, source: null, executed_at: null })
+    expect(decisionBlock({ ...base, id: "b", status: "expired" }, undefined, labels, "person", false)).toMatchObject({ decision: "expired", decided_by: { type: "system", id: null, label: "Expired automatically" } })
+  })
+
+  it("marks test activity: by the approval's QA flag or a QA decision-maker", async () => {
+    const { c, approvals } = container({ qa: ["apr_1"] })
+    const p = await propose(c)
+    await decideApproval(c, owner, p.approval_id!, "approve")
+    expect((await decisionBlocks(c, approvals, "person")).get("apr_1")!.is_test).toBe(true)
+    const { c: c2, approvals: a2 } = container()
+    const p2 = await propose(c2)
+    await decideApproval(c2, { ...owner, qaSession: true }, p2.approval_id!, "approve")
+    expect((await decisionBlocks(c2, a2, "person")).get("apr_1")!.is_test).toBe(true)
+  })
+})
+
+describe("surfaces: approvals.list, operations.audit_log, operations.activity", () => {
+  const invokeAs = (c: any, actor: Actor, capability: string, input: any = {}) => invoke(c, actor, { capability, tenant: "ten_a", input }, { channel: actor.type === "user" ? "app" : "mcp" })
+  const ownerSeen: Actor = { ...owner }
+  const aiManager: Actor = { ...ai, scopes: ["catalog:write", "operations:read"] }
+
+  async function decided() {
+    const k = container()
+    const p = await propose(k.c)
+    await decideApproval(k.c, owner, p.approval_id!, "approve")
+    return { ...k, id: p.approval_id! }
+  }
+
+  it("approvals.list: the decision block for a person and the minimised block for MCP; nothing personal in either raw body", async () => {
+    const { c, id } = await decided()
+    const person: any = await invokeAs(c, ownerSeen, "approvals.list", { status: "executed" })
+    const mcp: any = await invokeAs(c, aiManager, "approvals.list", { status: "executed" })
+    expect(person.data[0].id).toBe(id)
+    expect(person.data[0].decision).toMatchObject({ recorded: true, decided_by: { id: "user_owner", label: PERSON_NAME, type: "owner", role: "owner" }, source: "app", requested_by: { type: "ai_assistant" } })
+    expect(mcp.data[0].decision).toMatchObject({ recorded: true, decided_by: { id: "user_owner", label: "Business owner", type: "owner", role: "owner" }, source: "app" })
+    expect(mcp.data[0].decision.decided_at).toEqual(expect.any(String))
+    expect(mcp.data[0].is_test).toBe(false)
+    const raw = JSON.stringify(mcp)
+    for (const s of [EMAIL, PHONE, IP, PERSON_NAME, "leak-check"]) expect(raw).not.toContain(s)
+    const rawPerson = JSON.stringify(person)
+    for (const s of [EMAIL, PHONE, IP, "leak-check"]) expect(rawPerson).not.toContain(s)
+  })
+
+  it("operations.audit_log: approval-gated rows carry the block, every row the test marker, is_test filters and omitting it changes nothing", async () => {
+    const { c, gov } = await decided()
+    const all: any = await invokeAs(c, ownerSeen, "operations.audit_log")
+    expect(all.ok).toBe(true)
+    const withApproval = all.data.filter((r: any) => r.approval)
+    expect(withApproval.length).toBeGreaterThanOrEqual(2) // the pending_approval row, the decision row and the executed run
+    expect(withApproval[0].approval.decided_by).toMatchObject({ id: "user_owner", type: "owner" })
+    expect(all.data.every((r: any) => r.is_test === false)).toBe(true)
+    // Filter: nothing is QA here; every row is production.
+    const prod: any = await invokeAs(c, ownerSeen, "operations.audit_log", { is_test: false })
+    // (the read itself is audited, so the later call also lists the earlier read)
+    expect(prod.data.map((r: any) => r.id)).toEqual(expect.arrayContaining(all.data.map((r: any) => r.id)))
+    const test: any = await invokeAs(c, ownerSeen, "operations.audit_log", { is_test: true })
+    expect(test.data).toEqual([])
+    // Omitting the filter equals the former behaviour: the same rows, in the same order, with the old keys intact.
+    for (const k of ["id", "at", "capability", "action", "status", "actor", "channel", "duration_ms", "error", "approval_id"]) expect(all.data[0]).toHaveProperty(k)
+    expect(gov.listAuditLogs).toHaveBeenCalledWith({ tenant_id: "ten_a" }, { take: 50, order: { created_at: "DESC" } })
+  })
+
+  it("operations.audit_log on MCP: the minimised label only, no personal data in the raw body", async () => {
+    const { c } = await decided()
+    const reader: Actor = { ...ai, scopes: ["catalog:write", "operations:read"] }
+    const mcp: any = await invokeAs(c, reader, "operations.audit_log")
+    expect(mcp.ok).toBe(true)
+    const withApproval = mcp.data.find((r: any) => r.approval?.decided_by?.id === "user_owner")
+    expect(withApproval.approval.decided_by).toMatchObject({ id: "user_owner", label: "Business owner", type: "owner", role: "owner" })
+    const raw = JSON.stringify(mcp)
+    for (const s of [EMAIL, PHONE, IP, PERSON_NAME, "leak-check"]) expect(raw).not.toContain(s)
+  })
+
+  it("operations.audit_log is_test=true returns only rows the report rule flags", async () => {
+    const k = container({ qa: [] })
+    const p = await propose(k.c)
+    await decideApproval(k.c, owner, p.approval_id!, "approve")
+    const qaIds = k.audits.filter((a) => a.capability === "approvals.decide").map((a) => a.id)
+    const k2 = container({ qa: qaIds })
+    k2.audits.push(...k.audits)
+    k2.approvals.push(...k.approvals)
+    const t: any = await invokeAs(k2.c, ownerSeen, "operations.audit_log", { is_test: true })
+    expect(t.data.map((r: any) => r.id)).toEqual(qaIds)
+    expect(t.data.every((r: any) => r.is_test === true)).toBe(true)
+    const prod: any = await invokeAs(k2.c, ownerSeen, "operations.audit_log", { is_test: false })
+    expect(prod.data.every((r: any) => r.is_test === false)).toBe(true)
+    expect(prod.data.some((r: any) => qaIds.includes(r.id))).toBe(false)
+  })
+})
+
+describe("rapid-decision review (read-only, computed from timestamps already fetched)", () => {
+  const t0 = new Date("2026-12-20T10:00:00Z").getTime()
+  const row = (i: number, by: string, afterMs: number, decidedOffsetMs: number) => ({ id: `r${i}`, decided_by: by, created_at: new Date(t0 + decidedOffsetMs - afterMs), decided_at: new Date(t0 + decidedOffsetMs) })
+  it("flags a decision-maker with at least 5 approvals decided within 30 seconds of creation in one hour", () => {
+    const rows = [...Array.from({ length: 5 }, (_, i) => row(i, "u1", 5_000, i * 60_000)), row(9, "u2", 5_000, 0), row(10, "u1", 600_000, 0)]
+    const f = rapidDecisionFlags(rows)
+    expect(f.get("r0")).toEqual({ rapid: true, rapid_in_hour: 5 })
+    expect(f.get("r9")).toEqual({ rapid: false, rapid_in_hour: 1 })
+    expect(f.get("r10")).toEqual({ rapid: false, rapid_in_hour: 0 })
+  })
+})

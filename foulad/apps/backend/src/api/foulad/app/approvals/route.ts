@@ -6,6 +6,7 @@ import { resolveTenant } from "../../../../lib/foulad/pipeline"
 import { limitOf, nextOffsetCursor, offsetFrom } from "../../../../lib/foulad/paging"
 import { revisionView } from "../../../../lib/foulad/approval-revisions"
 import { approvalFeed } from "../../../../lib/foulad/qa-visibility"
+import { decisionBlocks, rapidDecisionFlags } from "../../../../lib/foulad/approval-decision-audit"
 import { inboxContext } from "../../../../lib/foulad/notification-scope"
 
 /**
@@ -39,6 +40,9 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
   const found = feed.ids.length ? await (req.scope as any).resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ id: feed.ids }, { take: feed.ids.length }) : []
   const byId = new Map(found.map((r: any) => [r.id, r]))
   const rows = feed.ids.map((id) => byId.get(id)).filter(Boolean) as any[]
+  // Who decided, when, in what capacity (approval-decision-audit.ts); owners also see the read-only rapid-decision review.
+  const decisions = await decisionBlocks(req.scope, rows, "person")
+  const rapid = hasRole(a, tenantId, "owner") ? rapidDecisionFlags(rows) : null
   return {
     approvals: rows.map((r: any) => ({
       id: r.id, tenant_id: r.tenant_id, vendor_id: r.vendor_id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason,
@@ -46,6 +50,7 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
       can_decide: r.status === "pending" && hasRole(a, r.tenant_id, "manager"),
       // Additive: what to show and where to open it. payment_proposal = an AI proposal; approving records it under your name.
       ...approvalPresentation(r), ...revisionView(r), requested_by_type: r.requested_by_type, requested_by_id: r.requested_by_id,
+      decision: decisions.get(r.id), is_test: decisions.get(r.id)?.is_test ?? false, ...(rapid ? { rapid_decision: rapid.get(r.id) } : {}),
     })),
     count: feed.count,
     next_cursor: nextOffsetCursor(offset, rows.length, feed.count),

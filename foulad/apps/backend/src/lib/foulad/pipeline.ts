@@ -19,6 +19,7 @@ import { policyGate } from "./business-policy-gate"
 import { assertAssistantSearchInput, minimiseForAssistant } from "./assistant-minimise"
 import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
 import { reopenNotificationActions, resolveNotificationActions } from "./notification-meta"
+import { recordDecision, type DecisionSource } from "./approval-decision-audit"
 import { CHANGES_REQUESTED, REQUESTED_CHANGES_MAX, claimChangesRequested, claimLapsedRevisions, finishLapsed } from "./approval-revisions"
 
 export type InvokeRequest = {
@@ -103,7 +104,8 @@ export async function invoke(
       status,
       input_redacted: redactDeep(req.input ?? null),
       error: `${err.code}: ${err.message}`,
-      ...(summary ? { result_summary: redactDeep(summary) } : {}),
+      // A refused or failed run of an approved request links to the approval too (additive), so audit views show who decided.
+      ...(summary || opts.approvedExecution ? { result_summary: redactDeep({ ...(summary ?? {}), ...(opts.approvedExecution ? { approval_id: opts.approvedExecution.approvalId } : {}) }) } : {}),
       idempotency_key: req.idempotency_key ?? null,
       duration_ms: Date.now() - started,
     })
@@ -314,7 +316,8 @@ export async function invoke(
       action_class: cap.action,
       status: "success",
       input_redacted: redactDeep(input),
-      result_summary: cap.action === "read" ? { returned: summarize(data) } : redactDeep(data),
+      // A run a person approved links its audit row to the approval (additive key, objects only), so audit views show who decided.
+      result_summary: cap.action === "read" ? { returned: summarize(data) } : withApprovalLink(redactDeep(data), opts.approvedExecution?.approvalId),
       idempotency_key: req.idempotency_key ?? null,
       duration_ms: Date.now() - started,
     })
@@ -330,6 +333,10 @@ export async function invoke(
     if (!(e instanceof FouladError) && !e?.type) container.resolve("logger")?.error?.(e)
     return await fail(err, "failed")
   }
+}
+
+function withApprovalLink(summary: any, approvalId?: string) {
+  return approvalId && summary && typeof summary === "object" && !Array.isArray(summary) && !("approval_id" in summary) ? { ...summary, approval_id: approvalId } : summary
 }
 
 function summarize(data: any) {
@@ -348,7 +355,7 @@ export async function decideApproval(
   approverIn: Actor,
   approvalId: string,
   decision: "approve" | "reject" | "request_changes"
-, reason?: string) {
+, reason?: string, source: DecisionSource = "app") {
   // "Act as Business": an administrator acting in a business may propose, never decide: the business's own owners and managers decide.
   if (approverIn.actingAs) throw new FouladError("forbidden", "An act-as session cannot decide approvals", { reason: "act_as_cannot_decide" })
   const gov = container.resolve(AGENT_GOVERNANCE_MODULE)
@@ -388,6 +395,7 @@ export async function decideApproval(
       await resolved()
       return replayDecision(container, latest ?? apr, approver, decision)
     }
+    await recordDecision(container, apr, approver, decision, decided.decided_at, source)
     await resolved()
     await writeAudit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision: "request_changes", outcome: CHANGES_REQUESTED, comment_excerpt: redactDeep(changes.slice(0, 120)), comment_sha256: crypto.createHash("sha256").update(changes).digest("hex") } })
     return { id: apr.id, status: "rejected", outcome: CHANGES_REQUESTED, requested_changes: changes }
@@ -402,6 +410,9 @@ export async function decideApproval(
     await resolved()
     return replayDecision(container, latest ?? apr, approver, decision)
   }
+  // The decision is now ours (one conditional claim): snapshot who decided, in what capacity and through which channel.
+  // An approval released back to pending (no side effect) and decided again simply gets a newer snapshot; the latest wins.
+  await recordDecision(container, apr, approver, decision, decided.decided_at, source)
   if (decision === "reject") {
     const why = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : null
     const onReject = getCapability(apr.capability)?.onReject
@@ -451,7 +462,7 @@ export async function decideApproval(
         return replayOrConflict(latest ?? apr, approver.id, decision)
       }
     } else {
-      await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: { ...redactDeep(result), execution: result.ok ? "completed" : "failed" } })
+      await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: { ...redactDeep(result), execution: result.ok ? "completed" : "failed", executed_at: new Date().toISOString() } })
       return { id: apr.id, status: result.ok ? "executed" : "failed", result }
     }
   } catch (e) {

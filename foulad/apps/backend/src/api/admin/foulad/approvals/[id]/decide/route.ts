@@ -11,7 +11,7 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
     const actor = await adminActor(req)
     const decision = (req.body as any)?.decision
     if (decision !== "approve" && decision !== "reject") throw new FouladError("invalid_input", "decision must be approve or reject")
-    res.json(await decideApproval(req.scope, actor, req.params.id, decision))
+    res.json(await decideApproval(req.scope, actor, req.params.id, decision, undefined, "web"))
   } catch (e) {
     sendError(res, e)
   }
