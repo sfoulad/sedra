@@ -14,7 +14,8 @@ jest.setTimeout(240 * 1000)
 /**
  * The 6.600 / 4.400 scenario with the second 4.400 refunded outside Sedra (a person confirms it) while #389's amount-aware cancellation
  * for the same 4.400 is HELD: real Postgres, real Medusa payment and order modules, no provider contacted (confirmed, it is recorded
- * without a provider call). The external refund issues its own credit note for 4.400, so the held cancellation must stay unsent.
+ * without a provider call). The external refund builds its own credit note for 4.400, so the held cancellation must stay unsent.
+ * That external credit event is itself held, not sent, while the ERP money-only credit note is faulty (HELD_REFUND_CREDIT_FAULT).
  */
 medusaIntegrationTestRunner({
   dbName: process.env.SEDRA_IT_DB_NAME,
@@ -82,13 +83,15 @@ medusaIntegrationTestRunner({
         const refunds = stored.filter((r) => r.type === "payment.refunded" && live(r))
         const ext = refunds.find((r) => r.payload.external_refund)
         const standalone = refunds.find((r) => !r.payload.external_refund)
-        expect(ext).toMatchObject({ status: "pending" })
+        expect(ext).toMatchObject({ status: "held", last_error_reason: "erp_refund_credit_fault" })
         expect(ext.payload.invoice_ref).toBeTruthy()
         expect(standalone).toMatchObject({ status: "pending" })
         const held = stored.find((r) => r.type === "order.cancelled")
         expect(held).toMatchObject({ status: "held", payload: { credit_amount: "4.400" } })
         // CREDIT: the two refunds credit 6.600 + 4.400; the held cancellation (also 4.400) is not sent, so the invoice is credited once.
         expect(refunds.reduce((sum, r) => sum + dec(r.payload.amount), 0)).toBe(11000)
+        // Only the standalone 6.600 is sendable now; the external 4.400 waits held and the cancellation adds nothing.
+        expect(refunds.filter((r) => r.status === "pending").reduce((sum, r) => sum + dec(r.payload.amount), 0)).toBe(6600)
         // VAT: 0.600 + 0.400, the invoice's VAT.
         expect(refunds.flatMap((r) => r.payload.tax_lines).reduce((sum: number, l: any) => sum + dec(l.tax_amount), 0)).toBe(1000)
         // LEDGER: invoice 11.000 - credit notes 11.000 = 0; each refund pays its own credit note, nothing is left to settle.
