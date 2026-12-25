@@ -10,8 +10,9 @@ import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
 import { ERP_MODULE } from "../../src/modules/erp"
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { emitPaymentRefunded } from "../../src/lib/foulad/erp/emit"
-import { enqueueErpEvent } from "../../src/lib/foulad/erp/outbox"
-import { sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
+import { deliverDue, enqueueErpEvent, retryFailedErpEvents } from "../../src/lib/foulad/erp/outbox"
+import { parseReleaseAllowlist } from "../../src/lib/foulad/erp/release-allowlist"
+import { reconcileBusiness, sweepMissingFacts } from "../../src/lib/foulad/erp/sweep"
 
 jest.setTimeout(240 * 1000)
 
@@ -150,18 +151,37 @@ medusaIntegrationTestRunner({
           external_refund: { provider: "benefit", provider_refund_reference: "BNF-RF-5001", confirmation_source: "person_confirmed" },
         })
         expect(new Date(ev.payload.external_refund.confirmed_at).getTime()).toBeGreaterThan(0)
+        // Containment: the enriched refund is HELD with the event kept; delivery never claims it and no allowlist entry releases it.
+        expect(ev).toMatchObject({ status: "held", last_error_reason: "erp_refund_credit_fault" })
+        expect(ev.meta).toMatchObject({ held_reason: "erp_refund_credit_fault" })
+        expect(parseReleaseAllowlist({ SEDRA_ERP_RELEASE_HELD_ALLOWLIST: "erp_refund_credit_fault:payment.refunded" } as any).allow).toEqual({})
         // Replay (subscriber redelivery, the sweep, a second confirm): the same single row.
         expect((await emitPaymentRefunded(c(), "pay_ext_5", null, ON)).map((x: any) => x.status)).toEqual(["exists"])
         await run(t.A, "payments.refund_external_confirm", { record_id: r.data.record.id, confirmation_note: "again" }, "owner", undefined, "user", "2")
         await sweepMissingFacts(c(), { env: ON, skipMaster: true })
         expect(await outbox({ event_id: `ref_${refund.id}:refunded` })).toHaveLength(1)
+        expect((await outbox({ event_id: `ref_${refund.id}:refunded` }))[0]).toMatchObject({ status: "held", last_error_reason: "erp_refund_credit_fault" })
 
-        // Immutable payload: the stored event under an id is never changed. The same id with a DIFFERENT event is "exists" and the
+        // An order placed before the books started takes the send-now path for a refund paid after them: held there too.
+        await pg().raw(`update foulad_erp_outbox set deleted_at = now() where event_id = ?`, [`ref_${refund.id}:refunded`])
+        const booksStart = (await pg().raw(`select books_start_at from foulad_erp_business where tenant_id = ?`, [t.A.tenant.id])).rows[0].books_start_at
+        await pg().raw(`update "order" set created_at = ?::timestamptz - interval '1 day' where id = ?`, [booksStart, o.id])
+        await emitPaymentRefunded(c(), "pay_ext_5", null, ON)
+        expect((await outbox({ event_id: `ref_${refund.id}:refunded` }))[0]).toMatchObject({ status: "held", last_error_reason: "erp_refund_credit_fault" })
+
+        // An earlier unbuildable dead letter of the same refund is not healed into a pending (sendable) event.
+        const eventId = `ref_${refund.id}:refunded`
+        await pg().raw(`update foulad_erp_outbox set status = 'failed_permanent', last_error_reason = 'invalid_amount', payload = ?::jsonb where event_id = ? and deleted_at is null`, [JSON.stringify({ source_id: refund.id }), eventId])
+        expect((await emitPaymentRefunded(c(), "pay_ext_5", null, ON)).map((x: any) => x.status)).toEqual(["exists"])
+        expect((await outbox({ event_id: eventId }))[0]).toMatchObject({ status: "failed_permanent", payload: { source_id: refund.id } })
+        await pg().raw(`update foulad_erp_outbox set status = 'held', last_error_reason = 'erp_refund_credit_fault', payload = ?::jsonb where event_id = ? and deleted_at is null`, [JSON.stringify(ev.payload), eventId])
+
+        // Immutable payload: the stored event under an id is never changed. The same id with a DIFFERENT event is "refused" (held row) and the
         // stored payload stays as first written (ERP answers a permanent 422 event_id_reused for a changed payload under an applied id).
         const stored = (await outbox({ event_id: `ref_${refund.id}:refunded` }))[0]
         const changed = { ...stored.payload, amount: 3.999, tax_lines: [{ sku: "X", rate: "10.00", taxable_amount: "1.000", tax_amount: "0.100" }], external_refund: { ...stored.payload.external_refund, confirmation_source: "provider_verified" } }
         const again = await enqueueErpEvent(c(), { tenantId: t.A.tenant.id, type: "payment.refunded", eventId: stored.event_id, sourceId: refund.id, event: changed, actor: { type: "system", id: null, correlation_id: null } }, ON)
-        expect(again.status).toBe("exists")
+        expect(again.status).toBe("refused")
         const after = await outbox({ event_id: stored.event_id })
         expect(after).toHaveLength(1)
         expect(after[0].payload).toEqual(stored.payload)
@@ -169,6 +189,25 @@ medusaIntegrationTestRunner({
         expect(stored.event_id).toBe(`ref_${refund.id}:refunded`)
         expect(stored.payload.invoice_ref).toBeTruthy()
         expect((await outbox()).filter((x: any) => x.event_id.includes(refund.id))).toHaveLength(1)
+
+        // Delivery guard: a row that is (or becomes) due by any route is held, never sent.
+        const sent: string[] = []
+        const config = { url: "http://127.0.0.1:1", keyId: "k", secret: "s", timeoutMs: 1 }
+        const deliver = () => deliverDue(c(), { env: ON, config, limit: 100, now: new Date(Date.now() + 1000), send: async (_cf, _b, r) => { sent.push(String(r.event.event_id)); return { kind: "applied", document: null, duplicate: false, status: 200 } as any } })
+        const set = (sql: string) => pg().raw(`update foulad_erp_outbox set ${sql}, depends_on = '[]'::jsonb, next_attempt_at = now() - interval '1 second' where event_id = ? and deleted_at is null`, [stored.event_id])
+        const assertHeld = async () => {
+          await deliver()
+          expect(sent).not.toContain(stored.event_id)
+          expect((await outbox({ event_id: stored.event_id }))[0]).toMatchObject({ status: "held", last_error_reason: "erp_refund_credit_fault", payload: stored.payload })
+        }
+        await set(`status = 'pending', last_error_reason = null`)   // queued before the hold
+        await assertHeld()
+        await set(`status = 'failed_permanent', last_error_reason = 'http_422'`)   // accounting.retry_failed
+        expect((await retryFailedErpEvents(c(), t.A.tenant.id, [stored.event_id], { env: ON })).requeued).toBe(1)
+        await assertHeld()
+        await set(`status = 'applied', applied_at = now() - interval '10 minutes', last_error_reason = null, meta = null`)   // sweep reset: ERP reports no document
+        expect((await reconcileBusiness(c(), t.A.tenant.id, { env: ON, config, reconcile: async () => ({ kind: "ok", found: {} }) as any })).requeued).toBeGreaterThan(0)
+        await assertHeld()
       })
 
       it("refuses duplicates of a reference, a different order or amount for it, wrong currency, and over-refunds (pending counts)", async () => {

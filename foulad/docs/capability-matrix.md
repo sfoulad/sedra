@@ -207,11 +207,11 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-340 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+343 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
-| (no module gate) | 249 | 27 | 57 |
+| (no module gate) | 252 | 29 | 57 |
 | (platform administration) | 3 | 0 | 1 |
 | commerce.physical | 49 | 0 | 8 |
 | devices.vending | 3 | 0 | 0 |
@@ -220,7 +220,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 8. HTTP routes
 
-937 route files under `src/api`. Counts by prefix first; the full list follows.
+939 route files under `src/api`. Counts by prefix first; the full list follows.
 
 | Prefix | Route files |
 | --- | --- |
@@ -228,7 +228,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/admin/sedra` | 3 |
 | `/foulad/address` | 4 |
 | `/foulad/agent` | 6 |
-| `/foulad/app` | 362 |
+| `/foulad/app` | 363 |
 | `/foulad/customer` | 45 |
 | `/foulad/devices` | 8 |
 | `/foulad/health` | 1 |
@@ -238,7 +238,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/foulad/sites` | 3 |
 | `/sedra/address` | 4 |
 | `/sedra/agent` | 6 |
-| `/sedra/app` | 362 |
+| `/sedra/app` | 363 |
 | `/sedra/billing` | 1 |
 | `/sedra/catalog` | 1 |
 | `/sedra/customer` | 45 |
@@ -283,6 +283,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/admin/accounting/:tenant/resume` POST
 - `/foulad/app/admin/accounting/:tenant/suspend` POST
 - `/foulad/app/admin/accounting/pause` POST
+- `/foulad/app/admin/accounting/recovery-report` GET
 - `/foulad/app/admin/act-as` GET, POST
 - `/foulad/app/admin/act-as/:id/end` POST
 - `/foulad/app/admin/address/blocks` GET
@@ -716,6 +717,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/admin/accounting/:tenant/resume` 
 - `/sedra/app/admin/accounting/:tenant/suspend` 
 - `/sedra/app/admin/accounting/pause` 
+- `/sedra/app/admin/accounting/recovery-report` 
 - `/sedra/app/admin/act-as` 
 - `/sedra/app/admin/act-as/:id/end` 
 - `/sedra/app/admin/address/blocks` 

@@ -8,13 +8,13 @@ import {
   DELIVERY_SKU, ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, depositProviderEnabled, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
   advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built,
 } from "./events"
-import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
+import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, HELD_REFUND_CREDIT_FAULT, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT, remainingCancelCorrection, type CancelCorrection } from "./cancel-correction"
 import { externalRefundOfMedusaRefund } from "../external-refunds"
 import { addMoney, compareMoney, sumMoney, subMoney } from "../finance/money"
 import { LINE_TAX_ORDER_FIELDS_EXTRA, isTaxHoldReason, lineTaxClassEnabled } from "./line-tax-treatment"
 import { ensureOrderMaster, foreignProductsOf } from "./master"
-import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, erpEligible, erpSyncEnabled, type ErpActor, type PreLedgerMovement } from "./outbox"
+import { actorFrom, enqueueErpEvent, findByEventId, isReleasableHold, isUnbuilt, erpEligible, erpSyncEnabled, type ErpActor, type PreLedgerMovement } from "./outbox"
 import { settleDeterministic, type EnqueueSettled as EnqueueResult } from "./enqueue-settle"
 import { booksStartFor, ensureErpBusiness, placedBeforeBooks } from "./business"
 import { withOrderCreditLock } from "../order-credit-lock"
@@ -416,6 +416,11 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
       }
       // The standalone path is gated OFF (fail-closed) until ERP accepts invoice_ref + tax_lines without external_refund.
       if (!hold && built.ok && isStandalone && !standaloneRefundEnabled(env)) hold = HELD_NOT_DEPLOYED
+      // Confirmed external refunds are held while the ERP money-only credit note is faulty (HELD_REFUND_CREDIT_FAULT).
+      if (!hold && built.ok && ext) hold = HELD_REFUND_CREDIT_FAULT
+      // An earlier unbuildable dead letter is not healed into a pending event while the refund has to be held: it stays as it is, visible.
+      if (ext && hold && isUnbuilt(await findByEventId(c, refundedEventId(r.id)))) { out.push({ status: "exists", row: await findByEventId(c, refundedEventId(r.id)) }); continue }
+      const held = hold ? { heldRow: hold, heldKeepEvent: hold === HELD_NOT_DEPLOYED || hold === HELD_REFUND_CREDIT_FAULT } : {}
       // A refund held while it was standalone stays as it is once a cancellation or return credit exists (it is no longer standalone, so it is not released as one).
       if (!ext && !isStandalone && !hold) {
         const prior = await findByEventId(c, refundedEventId(r.id))
@@ -425,10 +430,10 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
       // journal against its Opening Balance Equity account (sedra-erp#51), so it is sent now, with nothing to wait for.
       // Rows recorded as reconciliation_required before that stay as they are (their count remains visible).
       if (pre && inBooks(biz, r.created_at)) {
-        out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env))
+        out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env, held))
         continue
       }
-      out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env, { dependsOn: [invoicedEventId(order.id)], notBefore: new Date(Date.now() + REFUND_SETTLE_MS), preLedger: pre, ...(hold ? { heldRow: hold, heldKeepEvent: hold === HELD_NOT_DEPLOYED } : {}) }))
+      out.push(await enqueueBuilt(c, g, built, "payment.refunded", r.id, actorFrom(r.created_by, correlationId ?? r.id), env, { dependsOn: [invoicedEventId(order.id)], notBefore: new Date(Date.now() + REFUND_SETTLE_MS), preLedger: pre, ...held }))
     }
     return out
   })

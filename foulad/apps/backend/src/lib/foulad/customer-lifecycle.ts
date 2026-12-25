@@ -61,6 +61,8 @@ export const LIFECYCLE_STATEMENTS = {
   closureDue: { writes: null, sql: `select id from customer where has_account = true and deleted_at is null and (metadata->>'sedra_erased_at') is null
         and coalesce(metadata->>'${HOLD_KEY}', 'false') <> 'true' and (metadata->>'${CLOSURE_NOTICE_KEY}')::timestamptz <= ?
         and coalesce((metadata->>'${LAST_SIGN_IN_KEY}')::timestamptz, created_at) < ? order by created_at limit ${BATCH}` },
+  erasureStarted: { writes: null, sql: `select id from customer where deleted_at is null and (metadata->>'sedra_erase_claimed_at') is not null and (metadata->>'sedra_erase_claimed_by') = 'self' and (metadata->>'sedra_erased_at') is null
+        and coalesce(metadata->>'${HOLD_KEY}', 'false') <> 'true' order by metadata->>'sedra_erase_claimed_at' limit ${BATCH}` },
   signInAuditPurge: { writes: "foulad_audit_log", sql: `delete from foulad_audit_log where id in (select id from foulad_audit_log a where a.created_at < ? and a.actor_type = 'customer' and (${SIGN_IN_AUDIT_PREFIXES.map(() => "capability like ?").join(" or ")})
         and not exists (select 1 from customer cu where cu.id = a.actor_id and cu.metadata->>'${HOLD_KEY}' = 'true') limit 5000) returning id` },
   smsCounterPurge: { writes: "foulad_sms_counter", sql: `delete from foulad_sms_counter where window_end < ? returning id` },
@@ -87,21 +89,26 @@ export async function touchLastSignIn(c: C, customerId: string, now = new Date()
   if (!cu || cu.metadata?.sedra_erased_at) return
   const last = Date.parse(cu.metadata?.[LAST_SIGN_IN_KEY] ?? "") || 0
   if (now.getTime() - last < TOUCH_EVERY_MS && !cu.metadata?.[CLOSURE_NOTICE_KEY]) return
-  const { [CLOSURE_NOTICE_KEY]: _cleared, ...rest } = cu.metadata ?? {}
+  // The claim keys are left out (writing back the stale read would restore a cancelled claim).
+  const { [CLOSURE_NOTICE_KEY]: notice, sedra_erase_claimed_at: _at, sedra_erase_claimed_by: by, ...rest } = cu.metadata ?? {}
   await customers.updateCustomers(customerId, { metadata: { ...rest, [LAST_SIGN_IN_KEY]: now.toISOString() } })
+  // Active again. Medusa MERGES metadata, so keys are removed in SQL: the pending notice, and an inactivity closure that started and failed.
+  // A request the person made themselves is not cancelled.
+  if (notice || by === "inactivity") await pg(c).raw(
+    `update customer set metadata = case when metadata->>'sedra_erase_claimed_by' = 'inactivity' then metadata - '${CLOSURE_NOTICE_KEY}' - 'sedra_erase_claimed_at' - 'sedra_erase_claimed_by' else metadata - '${CLOSURE_NOTICE_KEY}' end, updated_at = now() where id = ?`, [customerId])
 }
 
 const noticeText = (ar: boolean, days: number) => ar
   ? { subject: "سيتم إغلاق حسابك في سيدرا لعدم النشاط", text: `لم تسجّل الدخول إلى حسابك في سيدرا منذ مدة طويلة. سيُغلق حسابك بعد ${days} يومًا ما لم تسجّل الدخول قبل ذلك. تبقى سجلات طلباتك كما يقتضي القانون.` }
   : { subject: "Your Sedra account will be closed for inactivity", text: `You have not signed in to your Sedra account for a long time. It will be closed in ${days} days unless you sign in before then. Your order records are kept as the law requires.` }
 
-export type LifecycleResult = { held: boolean; noticed: number; notice_failed: number; no_channel: number; exempt_no_verified_email: number; skipped_active: number; closed: number; audit_purged: number; counters_purged: number; skipped?: string }
+export type LifecycleResult = { held: boolean; noticed: number; notice_failed: number; no_channel: number; exempt_no_verified_email: number; skipped_active: number; closed: number; erasures_finished: number; erasures_failed: number; audit_purged: number; counters_purged: number; skipped?: string }
 
 /** One daily run: notice, closure, purge. */
 export async function runCustomerLifecycle(c: C, opts: { now?: Date; env?: Record<string, string | undefined>; notify?: (to: string, m: { subject: string; text: string }) => Promise<void> } = {}): Promise<LifecycleResult> {
   const now = opts.now ?? new Date()
   const env = opts.env ?? process.env
-  const out: LifecycleResult = { held: false, noticed: 0, notice_failed: 0, no_channel: 0, exempt_no_verified_email: 0, skipped_active: 0, closed: 0, audit_purged: 0, counters_purged: 0 }
+  const out: LifecycleResult = { held: false, noticed: 0, notice_failed: 0, no_channel: 0, exempt_no_verified_email: 0, skipped_active: 0, closed: 0, erasures_finished: 0, erasures_failed: 0, audit_purged: 0, counters_purged: 0 }
   if (!customerAuthV2(env)) return { ...out, skipped: "flag_off" }
   if (holdActive(env)) return { ...out, held: true, skipped: "retention_hold" }
   const notify = opts.notify ?? (async (to, m) => { await sendEmail(c, { to, subject: m.subject, text: m.text }) })
@@ -140,9 +147,22 @@ export async function runCustomerLifecycle(c: C, opts: { now?: Date; env?: Recor
     const [now_] = await customers.listCustomers({ id: r.id }, { take: 1 })
     const last = Date.parse(now_?.metadata?.[LAST_SIGN_IN_KEY] ?? "") || (now_?.created_at ? Date.parse(now_.created_at) : 0)
     if (!now_ || now_.metadata?.sedra_erased_at || now_.metadata?.[HOLD_KEY] === true || !now_.metadata?.[CLOSURE_NOTICE_KEY] || last >= closeCutoff.getTime()) { out.skipped_active++; continue }
-    await eraseCustomer(c, r.id, "DELETE")
-    await customers.updateCustomers(r.id, { metadata: { sedra_erased_at: now.toISOString(), sedra_closed_reason: "inactive_24_months" } })
-    out.closed++
+    // One account that cannot be erased never blocks the others (or the step below, which tries it again).
+    try {
+      await eraseCustomer(c, r.id, "DELETE")
+      await customers.updateCustomers(r.id, { metadata: { sedra_erased_at: now.toISOString(), sedra_closed_reason: "inactive_24_months" } })
+      out.closed++
+    } catch (e: any) { c.resolve("logger")?.error?.(`[sedra] inactivity closure failed for ${r.id}: ${e?.name ?? "Error"}`) }
+  }
+
+  // 2b) An erasure a customer (or a merchant deletion) STARTED, never a closure (step 2 retries those while still due), and that failed midway is finished here, with or without a closure notice:
+  //     the sign-in methods may already be gone, so the person cannot retry it. This is their own request, not an inactivity closure.
+  const started = await db.run("erasureStarted", [])
+  for (const r of started.rows as any[]) {
+    try { await eraseCustomer(c, r.id, "DELETE"); out.erasures_finished++ } catch (e: any) {
+      out.erasures_failed++
+      c.resolve("logger")?.error?.(`[sedra] unfinished customer erasure failed again for ${r.id}: ${e?.name ?? "Error"}`)
+    }
   }
 
   // 3) Purge of sign-in security records older than 12 months, except those of customers on hold.

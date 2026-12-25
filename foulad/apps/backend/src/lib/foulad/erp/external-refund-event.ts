@@ -29,6 +29,12 @@ export const standaloneRefundEnabled = (env: NodeJS.ProcessEnv = process.env) =>
 export const HELD_NOT_DEPLOYED = "erp_not_deployed"
 export const HELD_INVOICE_AMENDED = "invoice_amended"
 export const HELD_INVOICE_UNVERIFIED = "invoice_unverified"
+/**
+ * Containment of a deployed ERP fault in the money-only refund credit note: a confirmed external refund (invoice_ref + tax_lines) is kept
+ * as a `held` row with the event as built and is not sent. Never releasable (release-allowlist.ts); lifting it takes a code change once
+ * the ERP fix is deployed.
+ */
+export const HELD_REFUND_CREDIT_FAULT = "erp_refund_credit_fault"
 
 export type RefundTaxLine = { sku: string; rate: string; taxable_amount: string; tax_amount: string }
 export type ExternalRefundInfo = { provider: string; provider_refund_reference: string; confirmed_at: string; confirmation_source: ConfirmationSource }
