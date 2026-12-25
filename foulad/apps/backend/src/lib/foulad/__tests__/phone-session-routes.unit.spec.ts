@@ -137,7 +137,7 @@ const STOCK_PUBLIC = new Set([
   "GET /store/product-variants", "GET /store/product-variants/:id", "GET /store/products", "GET /store/products/:id",
   "GET /store/regions", "GET /store/regions/:id", "GET /store/return-reasons", "GET /store/return-reasons/:id",
   "GET /store/search", "POST /store/search", "GET /store/shipping-options", "POST /store/shipping-options/:id/calculate", "GET /store/payment-providers",
-  "POST /store/customers" /* registration of a NEW customer */, "POST /store/returns" /* by order id, no account data */,
+  "POST /store/customers" /* registration of a NEW customer */,
   "POST /store/payment-collections", "POST /store/payment-collections/:id/payment-sessions", "POST /store/payment-collections/:id/payment-sessions/:session_id",
 ])
 const redacted = (p: string, m: string) => PHONE_REDACTED.some(([matcher, methods]) => methods.includes(m) && matches(matcher, p))

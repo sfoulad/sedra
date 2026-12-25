@@ -131,7 +131,7 @@ legitimately use them and nothing here changes what they answer. The one excepti
 
 Exposure: every `/admin*` route is behind `platformAdminGuard` (`api/middlewares.ts`: platform administrators only; the dashboard shell
 allow-list is `GET` only). `/store*` routes are public with a publishable key; of the order routes only `POST /store/returns` mutates an
-order and it is unauthenticated by Medusa's design (it refuses `receive_now` and locks every plain request, see below). Nothing blocks or redirects any of them to a Sedra capability, except `/admin/workflows-executions` (refused, see below).
+order; Medusa leaves it unauthenticated by design, and this application closes it (customer sign-in, ownership, no `receive_now`, the order lock; see below). Nothing blocks or redirects any of them to a Sedra capability, except `/admin/workflows-executions` (refused, see below).
 
 | Route / path | Moves money or commits a change | Before | Now |
 | --- | --- | --- | --- |
@@ -153,13 +153,35 @@ order and it is unauthenticated by Medusa's design (it refuses `receive_now` and
 | Order edits/returns/claims/exchanges BUILDING steps (items, shipping methods, dismiss/receive items, begin, cancel), draft orders, order update/archive/complete/transfer, fulfillments and fulfillment cancel (stock, not money), payment-collection create/delete/sessions, store transfer and checkout payment routes | no (nothing is committed or moved until the confirm routes above; checkout has no order yet) | reachable, not a credit path | unchanged, classified in `NOT_LOCKED` of the unit spec |
 | Payment webhooks (`/hooks/payment/:provider`, `getWebhookActionAndData`) | a captured notification only; a refund notification is `NOT_SUPPORTED` and recorded, it never creates a Medusa refund | reachable, unlocked | order key, then payment key, after the signature is validated (#424, see Payment webhooks below) |
 
-`POST /store/returns`: main refuses `receive_now` on the public route (403 `receive_not_allowed`, `lib/foulad/store-return-guard.ts`, #433) before
-any lookup or lock, so no public route can mark items received. A PLAIN request is not harmless though: it commits an order change (items, the
-return shipping method, the order's total that the credit cap reads), and concurrent plain requests on one order all committed. So the route is
-locked for EVERY request that reaches it (entry `/store/returns`, target `store_return`, the order is the body's `order_id`, resolved to the order's
-business exactly like the other entries; no payment key). The refusal stays first: `receive_now` never waits for the lock. A stacked change that adds
-authentication or an ownership check in front of this route keeps the lock AFTER that check (it must not remove the entry).
+`POST /store/returns` (owner decision 2026-12-23, `lib/foulad/store-return-guard.ts`): `receive_now` is refused on the public route (403
+`receive_not_allowed`, before authentication, lookup or lock; #433), so no public route can mark items received. A return REQUEST needs a signed-in
+customer who owns the order, at the business of the request's publishable key; another customer's order, another business's order and a
+missing order are the same opaque 404. Receipt is confirmed only through Medusa's admin routes (`/admin/returns/:id/receive*`), which are
+platform-administrator only and take the order lock above. The ERP credit event follows that confirmed receipt only
+(`order.return_received`; `emitOrderReturned` also skips a return that has no `received_at`). Merchant STAFF (non-platform-administrators)
+have no receipt path today: that is a gap for the owner, not built here.
+
+A PLAIN request is not harmless either: it commits an order change (items, the return shipping method, the order's total that the credit cap reads),
+and concurrent plain requests on one order all committed. So the route is locked for EVERY request that reaches it (entry `/store/returns`,
+target `store_return`, the order is the body's `order_id`, resolved to the order's business exactly like the other entries; no payment key), and in
+`api/middlewares.ts` the lock runs AFTER the ownership check (anonymous and foreign callers never take it) and before Medusa's handler.
 `ORDER_MUTATION_LOCKS` has 12 routes.
+
+Return request content (Guardian R3, `lib/foulad/store-return-guard.ts`): Medusa's stock handler trusted the caller for the return shipping price
+(`return_shipping.price` is the shipping method's amount verbatim: 22 -> 5022, or 0 to waive the fee) and the stock location (`location_id`), took the
+shipping option by id from ANY business, and inserted the shipping method before it validated the quantities (a refused request left a charged
+shipping method). Now, in this order: refuse `receive_now` -> customer sign-in -> revoked-token guard -> ownership (uniform 404) -> phone gate ->
+caller fields (400 `return_field_not_allowed`: `return_shipping.price` and a non-null `location_id`, and any field outside Medusa's documented customer
+input, are refused, never ignored; `details.field` names the field) -> the order lock -> inside the lock: the option must be a return option of THE ORDER'S
+business (400 `return_shipping_option_unavailable`, one answer for a missing option, another business's, a delivery option, a disabled option, and
+an option whose stock location is not the business's or not linked to the order's sales channel) and every requested quantity must be within
+`fulfilled - (requested + received + dismissed)` (Medusa's own rule, re-read inside the lock; 409 `return_quantity_exceeds_returnable`; an empty list is
+400 `return_items_required`) -> Medusa's handler, which computes the price from the option. How Sedra scopes an option to a business: the option's
+service zone belongs to a fulfillment set that is linked to a stock location; the business owns stock locations through `TenantScope.stockLocationIds`, and
+Medusa scopes a storefront's options through the stock locations linked to its sales channel; both must hold (the same chain `delivery-option-guard.ts` uses).
+A marketplace vendor's option on an order of the marketplace operator's channel is refused (fail closed). Defence in depth: should Medusa still refuse
+after inserting its shipping method, the answer is held until the shipping methods of no return are removed (still inside the lock; the stray
+fulfillment record Medusa leaves in that case is not removed, which is why the checks above run first).
 
 `/admin/workflows-executions` (Medusa's generic workflow API): `POST /:workflow_id/run` runs any registered workflow with a caller-supplied
 input, and `POST /:workflow_id/steps/success|failure` resumes or fails an async step. The order is not in the path, so the route cannot be locked,
