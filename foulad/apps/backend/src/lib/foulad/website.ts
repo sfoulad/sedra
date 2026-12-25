@@ -405,10 +405,12 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
     const qaT = await (require("./qa-context") as typeof import("./qa-context")).qaLinkBusiness(c, previewToken)
     if (!qaT || qaT.id !== tenantId) throw new FouladError("unauthenticated", "Invalid or expired preview token")
   }
+  // Website Studio render token (website-preview.ts): this business's draft, for two minutes.
+  const render = typeof previewToken === "string" && previewToken.startsWith("rp_") && (require("./website-preview") as typeof import("./website-preview")).verifyRenderToken((require("./qa-context") as typeof import("./qa-context")).jwtSecretOf(c), tenantId, previewToken)
   if (previewToken && !(qaLink && site.published && !site.unpublished_at)) {
-    const ok = qaLink || (site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken!)), Buffer.from(site.preview_token_hash)))
+    const ok = qaLink || render || (site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken!)), Buffer.from(site.preview_token_hash)))
     if (!ok) throw new FouladError("unauthenticated", "Invalid or expired preview token")
-    const pp = site.preview_params as PreviewParams | null
+    const pp = (render ? null : site.preview_params) as PreviewParams | null
     // A token created before ADR 0020 may name a retired theme: it falls back to previewing the draft.
     const other = pp?.theme_id && isThemeSelectable(site, pp.theme_id) ? themeOf(pp.theme_id) : null
     if (other) {

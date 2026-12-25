@@ -20,7 +20,8 @@ import { validTenantArg } from "./tool-args"
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
 import { authorizeHandler } from "./authorize"
 import { WIDGET_ASSETS } from "./widget-assets"
-import { challengeResponse, readWidget, widgetMode, widgetResources, widgetsEnabled, withWidgetMeta } from "./widgets"
+import { STUDIO_ASSETS } from "./studio-widget-asset"
+import { APP_ONLY_TOOLS, challengeResponse, readWidget, sessionAssets, widgetMode, widgetResources, withWidgetMeta } from "./widgets"
 import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
 
@@ -196,10 +197,10 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     }
   }
 
-  /** Whether this session gets widgets: the stored initialize request holds the client's declared capabilities. */
-  private async widgetsOn() {
+  /** The views of this session: the stored initialize request holds the client's declared capabilities. */
+  private async widgets() {
     const init: any = await this.getInitializeRequest().catch(() => undefined)
-    return widgetsEnabled(widgetMode(this.env.WIDGETS), init?.params?.capabilities, WIDGET_ASSETS)
+    return sessionAssets(widgetMode(this.env.WIDGETS), init?.params?.capabilities, WIDGET_ASSETS, STUDIO_ASSETS)
   }
 
   async init() {
@@ -220,7 +221,10 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
       const tools = [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any[]
       // MCP Apps: only for a client that declared the extension (or WIDGETS=always); otherwise the list is unchanged.
-      return { tools: (await this.widgetsOn()) ? tools.map((t) => withWidgetMeta(t, WIDGET_ASSETS)) : tools } as any
+      const assets = await this.widgets()
+      // A tool that exists only for a view is not listed to a session without that view.
+      const listed = tools.filter((t) => !APP_ONLY_TOOLS[t.name] || assets.some((v) => v.uri === APP_ONLY_TOOLS[t.name]))
+      return { tools: listed.map((t) => withWidgetMeta(t, assets)) } as any
     })
 
     this.server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -241,6 +245,9 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
         // The business name is business-authored text: flagged like any other untrusted content.
         return toToolResult({ ok: true, status: "success", data: { selected: r.json.data.handle, name: r.json.data.name, your_role: r.json.data.your_role } }, true)
       }
+
+      // A view's own tool called by a client without the view: answered in text, with the way to see the page.
+      if (APP_ONLY_TOOLS[name] && !(await this.widgets()).some((v) => v.uri === APP_ONLY_TOOLS[name])) return toToolResult(GATEWAY_ERRORS.view_only(), false)
 
       const cat = await this.catalog(a)
       // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
@@ -264,7 +271,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
         { uri: "sedra://guide", name: "How to work with Sedra", mimeType: "text/markdown", description: "Rules for operating a Sedra business through an AI assistant." },
         { uri: "sedra://whoami", name: "Current identity", mimeType: "application/json" },
         ...((await workspace(extra)) ? [WORKSPACE_RESOURCE] : []),
-        ...((await this.widgetsOn()) ? widgetResources(WIDGET_ASSETS) : []),
+        ...widgetResources(await this.widgets()),
       ],
     }))
 
@@ -274,8 +281,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       if (uri === "sedra://guide") return { contents: [{ uri, mimeType: "text/markdown", text: GUIDE }] }
       const a = await this.auth(extra)
       // A widget holds no business data; it is served only to an authenticated session that is entitled to widgets.
-      if (uri.startsWith("ui://") && (await this.widgetsOn())) {
-        const w = readWidget(uri, WIDGET_ASSETS, this.env.WIDGET_DOMAIN)
+      if (uri.startsWith("ui://")) {
+        const w = readWidget(uri, await this.widgets(), this.env.WIDGET_DOMAIN)
         if (w) return w
       }
       const cat = await this.catalog(a)
