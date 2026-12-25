@@ -1,0 +1,5 @@
+erp: a cancellation after a standalone refund on an untaxed invoice is held, never a full credit note on top of it (flags stay OFF)
+
+- On an invoice without tax data a standalone refund records `tax_lines: []`, which the cancellation correction ignored, so a later cancellation became a FULL credit note (invoice 10.000, refund 4.000, cancellation 10.000 = 14.000 credited, pending and deliverable). The cancellation is now held with `held_cancel_prior_credit_unplaced` (no event, outside the release catalogue, never released automatically).
+- Verified on main after #442: the 6.600 / 4.400 scenario holds in every order (credit 11.000, VAT 1.000, ledger-bound money 6.600, the over-cap refund a dead letter, a replay adds no row). #442 does not cover this case because a cancellation is not a refund event.
+- `order-credit-concurrency.spec.ts`: additive real-PostgreSQL cases only (the untaxed cancellation, and three refunds of 6.600 / 4.400 / 6.600 in every emit order and concurrently, with credit, money, VAT and ledger asserted separately). No existing assertion is changed.
