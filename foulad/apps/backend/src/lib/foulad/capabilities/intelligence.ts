@@ -136,6 +136,7 @@ async function customDomainStatus(c: any, tenantId: string, site: any) {
 
 defineCapability({
   name: "reports.business_overview",
+  returnsUntrustedContent: true,
   title: "Business overview",
   description: "How the business is doing: sales per currency (gross, net, paid, outstanding, average order value) for a period with the change against the previous period of the same length, what needs attention today (unfulfilled orders, pending and offline payments, low and out-of-stock products, upcoming bookings, marketplace applications, domain or subscription issues), top products, sales channels and website status. Production data only; currencies are never added together.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true, vendorAware: true,
@@ -197,6 +198,7 @@ async function filtersOf(ctx: any, i: any) {
 
 defineCapability({
   name: "finance.sales_report",
+  returnsUntrustedContent: true,
   title: "Sales report",
   description: "Merchant sales for a period: gross, discounts, refunds, net, shipping, taxes, total, paid and outstanding per currency, a time series (interval), and breakdowns by category, channel, payment method (cash_on_delivery, bank_transfer, tap, …) and payment status. Filters: currency, channel, payment_method, payment_status, category, environment. Same definitions as the Sedra app; merchant money, not Sedra revenue.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
@@ -210,6 +212,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.transactions",
+  returnsUntrustedContent: true,
   title: "Sales transactions",
   description: "The orders and reservations behind the sales report (same filters), newest first, each with totals, paid amount, payment method and payment status. Use it to list unpaid orders (payment_status=not_paid) or to check a figure. Canceled orders and reservations are left out of unpaid filters (not_paid, partially_paid) unless include_canceled is true.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
@@ -219,6 +222,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.offline_summary",
+  returnsUntrustedContent: true,
   title: "Offline payments summary",
   description: "Money recorded offline in a period (by received date), per method and currency: payments, refunds and reversals, net received, how many records are not yet confirmed, and how many orders still wait for an offline payment. Answers questions like 'how much cash did we receive this week' or 'compare cash with bank transfers'.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true,
@@ -250,6 +254,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.reconciliation",
+  returnsUntrustedContent: true,
   title: "Gateway reconciliation",
   description: "Compares online gateway payments with the provider's own records for a period and lists differences that need attention, newest first. Paged: count is every gateway payment in the period; pass next_cursor back as cursor for the next page (null on the last page). Offline payments are not part of this check (use finance.offline_summary and payments.records.list).",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true,
@@ -264,6 +269,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.marketplace",
+  returnsUntrustedContent: true,
   title: "Marketplace earnings and commissions",
   description: "Marketplace figures for a period: as a participating merchant (sales through marketplaces, commission charged, net earnings) and, for marketplace operators, commissions and vendor payables by settlement status. Payouts are not enabled; nothing here moves money.",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true,

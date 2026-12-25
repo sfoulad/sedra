@@ -27,6 +27,7 @@ import { entitlementsOf } from "../business-modules"
 
 defineCapability({
   name: "promotions.list",
+  returnsUntrustedContent: true,
   title: "List promotions",
   description: "Lists the selected business's promotions (codes, type, value, status, and the validity window: starts_at, ends_at and schedule_state unscheduled, scheduled, running or ended).",
   action: "read",
@@ -395,6 +396,7 @@ defineCapability({
 
 defineCapability({
   name: "devices.list",
+  returnsUntrustedContent: true,
   title: "List physical devices",
   description: "Lists the selected business's vending machines / kiosks with status, last-seen time and latest telemetry. Agents can read device state but can never actuate hardware.",
   action: "read",
@@ -410,6 +412,7 @@ defineCapability({
 
 defineCapability({
   name: "devices.vends.list",
+  returnsUntrustedContent: true,
   title: "List vending transactions",
   description: "Lists recent vending transactions (paid, dispensed, failed, refund requested) for the business's devices.",
   action: "read",
