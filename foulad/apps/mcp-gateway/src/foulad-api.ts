@@ -1,3 +1,4 @@
+import { refuseReadScopedWrites } from "./tool-hints.ts"
 /** Thin client for the Sedra Agent API. The backend is the security authority. */
 export type CapabilityDescriptor = {
   name: string
@@ -58,7 +59,7 @@ export class FouladApi {
   async catalog(): Promise<Catalog> {
     const r = await this.req("/sedra/agent/capabilities")
     if (r.status !== 200) throw new Error(r.json?.error?.message ?? `capabilities: HTTP ${r.status}`)
-    return r.json
+    return { ...r.json, capabilities: refuseReadScopedWrites(r.json?.capabilities ?? []) }
   }
 
   invoke(capability: string, body: Record<string, unknown>) {

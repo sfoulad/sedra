@@ -1,4 +1,5 @@
-import { ROLE_RANK, hasScope, type Actor, type Role, type Scope } from "./authz"
+import { ROLE_RANK, type Actor, type Role, type Scope } from "./authz"
+import { scopeAllows } from "./scope-policy"
 import { listCapabilities, isCapabilityEnabled, type Capability } from "./registry"
 import { LISTED_THOUGH_REFUSED, listedThoughRefused, machineRefused, machineRoleFloor, offeredTo, usableBy } from "./merchant-only"
 import { moduleOfCapability } from "./business-modules"
@@ -51,7 +52,7 @@ export function whyUnavailable(actor: Actor, cap: Capability<any>, env: NodeJS.P
       ? { class: "human_only", rule: "registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy)", detail: why }
       : { class: "mcp_gap", rule: "registry.humanOnly without a documented exemption (mcp-coverage.ts)", detail: "No reason recorded" }
   }
-  if (!hasScope(actor, cap.scope)) return { class: "missing_permission", rule: `scope ${cap.scope} is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)`, detail: `Needs scope ${cap.scope}` }
+  if (!scopeAllows(actor, cap)) return { class: "missing_permission", rule: `scope ${cap.scope} is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)`, detail: `Needs scope ${cap.scope}` }
   if (cap.tenantScoped && !actor.platformAdmin) {
     const floor = machineRoleFloor(actor, cap)
     const reached = Object.values(actor.memberships ?? {}).some((r: Role) => ROLE_RANK[r] >= ROLE_RANK[floor])

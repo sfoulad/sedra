@@ -15,6 +15,9 @@ export const ALL_SCOPES = [
   "orders:read",
   "orders:write",
   "customers:read",
+  // Added 2026-12-25 (capability scope enforcement): editing customer records had no write scope and rode on customers:read.
+  // Existing connections are NOT widened: an owner grants it through the existing expansion approval.
+  "customers:write",
   "promotions:read",
   "promotions:write",
   "reports:read",
@@ -27,6 +30,9 @@ export const ALL_SCOPES = [
   // AI Business Partner: shared business memory, objectives, decisions and continuity (docs/ai-business-partner.md).
   "memory:read",
   "memory:write",
+  // PROPOSE class (docs/capability-scopes.md): may create approval requests that a person decides; executes nothing itself.
+  // A connection with only read scopes plus this one can propose but never write. Never satisfies payments:sensitive.
+  "proposals:create",
 ] as const
 export type Scope = (typeof ALL_SCOPES)[number]
 

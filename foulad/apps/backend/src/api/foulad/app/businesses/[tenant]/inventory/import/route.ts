@@ -4,7 +4,8 @@ import { appRoute } from "../../../../_route"
 import { invoke, resolveTenant } from "../../../../../../../lib/foulad/pipeline"
 import { FouladError } from "../../../../../../../lib/foulad/errors"
 import { getCapability } from "../../../../../../../lib/foulad/registry"
-import { hasRole, hasScope, vendorScopeIn, type Actor } from "../../../../../../../lib/foulad/authz"
+import { hasRole, vendorScopeIn, type Actor } from "../../../../../../../lib/foulad/authz"
+import { scopeError, scopeVerdict } from "../../../../../../../lib/foulad/scope-policy"
 import { qaScopeError } from "../../../../../../../lib/foulad/qa-scope"
 import { CSV_MAX_BYTES, decodeCsvBase64, loadPreview, parseInventoryCsv, savePreview, type BulkRowInput } from "../../../../../../../lib/foulad/inventory-bulk"
 
@@ -32,7 +33,8 @@ const Body = z.object({
 async function assertMayBulkSet(req: any, actor: Actor) {
   const cap = getCapability("inventory.levels.bulk_set")!
   const t = await resolveTenant(req.scope, req.params.tenant)
-  if (!hasScope(actor, cap.scope)) throw new FouladError("forbidden", `Missing scope ${cap.scope}`)
+  const sv = scopeVerdict(actor, cap, "direct")
+  if (!sv.ok) throw scopeError(sv)
   if (t && actor.qaBlockedTenants?.includes(t.id)) throw qaScopeError("be used")
   if (t && actor.context === "merchant" && actor.platformRole && !actor.memberships[t.id]) throw new FouladError("not_a_member", `You are not a team member of "${req.params.tenant}"`)
   if (!t || !hasRole(actor, t.id, cap.minRole)) throw new FouladError("tenant_forbidden", `Not authorized for business "${req.params.tenant}" with role >= ${cap.minRole}`)

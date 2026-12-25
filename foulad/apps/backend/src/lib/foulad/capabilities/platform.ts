@@ -145,7 +145,7 @@ defineCapability({
   title: "Revise a proposal after changes were requested",
   description: `Answers a request for changes: a person sent your proposal back with the changes wanted (see approvals.list, outcome changes_requested). Send the approval id and the complete corrected input for the same capability. It is proposed anew and a person must approve it again; nothing runs now. If the corrected input would no longer need a person's approval (a capability where only some inputs, such as a price change, need it), it is refused with reason revision_not_gated and nothing runs or is proposed. A repeat of the same revision returns the existing one (replayed). Your credential needs the scope of the original capability. The original stays as it was, linked to the revision. One revision per request, within 24 hours, at most ${MAX_REVISIONS} rounds. Only the assistant that made the original proposal can revise it. Returns the new approval id (status pending_approval). Supports dry_run.`,
   action: "write",
-  scope: "operations:read",
+  scope: "proposals:create",
   minRole: "viewer",
   tenantScoped: true,
   input: z.object({ approval_id: z.string().min(3).max(64), input: z.record(z.string(), z.unknown()), reason: z.string().max(500).optional() }).strict(),

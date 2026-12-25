@@ -147,7 +147,7 @@ defineCapability({
   name: "website.preview_link",
   title: "Preview the website draft",
   description: "Creates a private 24-hour link that shows the unpublished draft exactly as customers would see it. Share it with the owner to review before publishing. With theme_id it shows that theme built from the business's real products and categories, without changing the draft; only the Sedra theme or the website's own theme can be previewed (theme_retired otherwise).",
-  action: "write", scope: "storefront:read", minRole: "manager", tenantScoped: true,
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({ theme_id: z.string().max(40).optional(), theme_version: z.number().int().min(1).optional() }).strict(),
   handler: async (ctx, i) => {
     const t = await createPreviewToken(ctx.container, ctx.tenantId!, { theme_id: i.theme_id, theme_version: i.theme_version })
@@ -237,7 +237,7 @@ defineCapability({
   name: "website.themes.favourite",
   title: "Mark a theme as a favourite",
   description: "Adds or removes a theme from the person's favourites for this business. Idempotent.",
-  action: "write", scope: "storefront:read", minRole: "viewer", tenantScoped: true, humanOnly: true,
+  action: "write", scope: "storefront:write", minRole: "viewer", tenantScoped: true, humanOnly: true,
   input: z.object({ theme_id: z.string().max(40), favourite: z.boolean() }).strict(),
   handler: async (ctx, i) => setFavourite(ctx.container, ctx.tenantId!, ctx.actor.id, i.theme_id, i.favourite),
 })

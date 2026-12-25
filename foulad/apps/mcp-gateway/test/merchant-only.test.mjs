@@ -6,6 +6,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { mcpCapabilities, toMcpTool } from "../src/tools.ts"
+import { refuseReadScopedWrites } from "../src/tool-hints.ts"
 
 const cap = (name, extra = {}) => ({ name, title: name, description: "d", action: "read", scope: "catalog:read", min_role: "viewer", tenant_scoped: true, requires_approval: false, requires_idempotency_key: false, supports_dry_run: false, returns_untrusted_content: false, input_schema: { type: "object", properties: {} }, usable: true, ...extra })
 
@@ -17,6 +18,11 @@ test("platform-only capabilities are never listed, even if a Core marks them usa
 test("people-only and unusable capabilities are never listed", () => {
   const listed = mcpCapabilities([cap("team.members.list", { human_only: true, usable: true }), cap("website.preview_link", { usable: false }), cap("orders.list")]).map((c) => c.name)
   assert.deepEqual(listed, ["orders.list"])
+})
+
+test("a write that declares only a read scope is never listed, even if Core marks it usable (scope classes, defence in depth)", () => {
+  const caps = refuseReadScopedWrites([cap("customers.kind.set", { action: "write", scope: "customers:read" }), cap("customers.kind.set2", { action: "write", scope: "customers:write" }), cap("customers.get")])
+  assert.deepEqual(mcpCapabilities(caps).map((c) => c.name), ["customers.kind.set2", "customers.get"])
 })
 
 test("a missing usable flag is not usable (fail closed)", () => {

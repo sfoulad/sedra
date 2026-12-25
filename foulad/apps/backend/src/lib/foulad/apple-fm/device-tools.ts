@@ -1,5 +1,6 @@
 import { getCapability, isCapabilityEnabled, describeCapability, type Capability } from "../registry"
-import { hasRole, hasScope, vendorScopeIn, type Actor } from "../authz"
+import { hasRole, vendorScopeIn, type Actor } from "../authz"
+import { scopeVerdict } from "../scope-policy"
 import { hasPermission } from "../permissions"
 import { moduleOfCapability } from "../business-modules"
 
@@ -48,7 +49,7 @@ export function toolDenial(cap: Capability<any> | undefined, x: DeviceToolContex
   if (cap.action !== "read" || DEVICE_TOOL_FORBIDDEN.test(cap.name)) return "not_read_only"
   if (!isCapabilityEnabled(cap)) return "feature_disabled"
   if (cap.platformOnly) return "platform_only"
-  if (!hasScope(x.actor, cap.scope)) return "missing_scope"
+  if (!scopeVerdict(x.actor, cap, "direct").ok) return "missing_scope"
   if (cap.tenantScoped) {
     if (!hasRole(x.actor, x.tenant.id, cap.minRole)) return "role_too_low"
     if (vendorScopeIn(x.actor, x.tenant.id) && !cap.vendorAware) return "vendor_seat"
