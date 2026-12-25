@@ -50,6 +50,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "GET billing": { capability: "billing.get" }, "GET billing/invoices/[id]": { capability: "billing.get" }, "GET billing/invoices": { capability: "billing.get" },
   "GET customers": { capability: "customers.search" }, "GET customers/[id]": { capability: "customers.get" },
   "PATCH customers/[id]": { capability: "customers.notes.update" }, "POST customers/[id]": { capability: "customers.notes.update" },
+  "GET customers/[id]/history": { capability: "customers.history" }, "POST customers/[id]/relationship": { capability: "customers.relationship.set" },
   "POST customers": { capability: "customers.business.create" }, "PUT customers/[id]/kind": { capability: "customers.kind.set" }, "POST customers/[id]/kind": { capability: "customers.kind.set" },
   "GET dashboard": { capability: "reports.business_overview" },
   "GET domains": { capability: "domains.list" }, "POST domains": { capability: "domains.add" }, "POST domains/[id]/check": { capability: "domains.check" },

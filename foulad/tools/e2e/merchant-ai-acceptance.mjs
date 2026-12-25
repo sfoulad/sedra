@@ -212,7 +212,8 @@ await check("customers: AI gets no names or contact values (has_* only), cannot 
   const byNumber = await ai("orders.list", { q: "#1", limit: 5 })
   assert(byNumber.json.ok, `AI order search by number -> ${byNumber.status}`)
   const bad = await ai("customers.notes.update", { customer_id: "cus_x", notes: "x", marketing_consent: true }, true)
-  assert(bad.status === 400, `consent accepted ${bad.status}`)
+  // notes.update now needs customers.manage (default manager): an operator-level assistant is refused on the permission before the input is parsed; either way consent is never accepted.
+  assert(bad.status === 400 || (bad.status === 403 && bad.json.error?.details?.reason === "missing_permission"), `consent accepted ${bad.status}`)
 })
 
 await check("price change (MCP-S-02): AI only proposes a variant price; other variant edits apply; a person's own price edit applies", async () => {
