@@ -68,6 +68,7 @@ defineCapability({
 
 defineCapability({
   name: "tenants.list",
+  returnsUntrustedContent: true,
   title: "List authorized businesses",
   description: "Lists the businesses (tenants) this identity may operate, with currency, locales and its role. Use a business handle or id as the `tenant` argument of other tools.",
   action: "read",
@@ -158,6 +159,7 @@ defineCapability({
 
 defineCapability({
   name: "operations.failed",
+  returnsUntrustedContent: true,
   title: "Review failed or denied operations",
   description: "Returns recent failed or denied capability calls for a business (from the audit log) to help diagnose integration or permission problems.",
   action: "read",
@@ -174,6 +176,7 @@ defineCapability({
 
 defineCapability({
   name: "operations.audit_log",
+  returnsUntrustedContent: true,
   title: "Read the AI/integration audit log",
   description: "Returns recent audited operations for a business, newest first.",
   action: "read",
