@@ -115,3 +115,11 @@ export function parseReportFilters(report: string, given: Record<string, unknown
   }
   return { ok: true, value }
 }
+
+/** The `report` input's own description for assistants and the app: every report and its filters (kept out of the tool description, which has a length budget). */
+export const REPORT_CATALOGUE =
+  "Report id. Ledger reports: trial_balance, profit_and_loss, balance_sheet, receivables, receivables_ageing, payables, commitments, cash_flow, general_ledger (account), customer_statement and supplier_statement (party_id), fixed_assets, payment_plans, budget_vs_actual, cost_center_pl, customer_payment_behaviour, product_profitability, customer_profitability, bank_reconciliation (statement_balance), vat, vat_return, closed_periods. " +
+  "Also: inventory_valuation (current stock value), chart_of_accounts, warehouses, data_integrity (draft_days 1-3650), opening_status, setup_status (start_date), tax_registrations (as of the end date), " +
+  "monthly_expenses (months 1-36), expenses (needs from and to; supplier_id, expense_account, paid_through, category rent|utilities|salaries|marketing|supplies|bank_fees|other, limit up to 500), expense_duplicates (supplier_id with supplier_invoice_no, or amount; window_days 0-31 around the draft date given as to), " +
+  "suppliers and customers (q, limit up to 200), purchase_orders (status draft|open|partially_received|received|cancelled, supplier_id, po_id), item_supplier_prices (sku, supplier_id), supplier_advances and purchase_returns (supplier_id), ageing_by_terms (side receivables|payables), bank_match_suggestions (window_days 0-30, bank_account_code). " +
+  "Not offered: readiness, inventory_reconciliation."
