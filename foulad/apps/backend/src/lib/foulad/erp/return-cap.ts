@@ -22,10 +22,7 @@ async function orderOf(c: any, orderId: string, fields: string[]) {
 export async function returnCredit(c: any, tenantId: string, orderId: string, thisReturn: { sku: string; qty: number }[] | null, excludeEventId: string | string[], trx?: any, after?: { created_at: Date | string; id: string }): Promise<{ posted: string; credited: string; refunded: string; mine: string }> {
   const { standalone, returns: earlierReturns } = await priorCredits(c, tenantId, orderId, excludeEventId, trx, after)
   const standaloneRefunded = standalone.reduce((s: string, r: any) => addMoney(s, r.type === "order.cancelled" ? r.payload.credit_amount : r.payload.amount), "0.000")
-  const taxOrder = asInvoiced(await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA, "items.unit_price", "items.is_tax_inclusive", "items.adjustments.*", "items.tax_lines.*", "shipping_methods.id"]))
-  // A return's own shipping method was never invoiced: it must not raise the ceiling.
-  const { rows: returnShipping } = await pg(c).raw(`select shipping_method_id as id from order_shipping where order_id = ? and return_id is not null and deleted_at is null`, [orderId])
-  taxOrder.shipping_methods = (taxOrder.shipping_methods ?? []).filter((m: any) => !returnShipping.some((r: any) => r.id === m.id))
+  const taxOrder = await invoicedOrderOf(c, orderId)
   // One rounding basis: the posted invoice total, against each credit note rounded the same way (returnNoteValue). No tolerance.
   const posted = await invoicedTotalOf(c, tenantId, taxOrder)
   const returned = sumMoney(earlierReturns.map((r) => returnNoteValue(taxOrder, r)))
@@ -46,6 +43,19 @@ export async function invoicedTotalOf(c: any, tenantId: string, order: any): Pro
  * judges returned units at the invoice's own line figures: the totals of each line for its full quantity.
  */
 const asInvoiced = (order: any) => ({ ...order, items: (order.items ?? []).map((i: any) => (i.unit_price === undefined ? i : { ...i, ...getLineItemTotals({ ...i, detail: undefined } as any, {}) })) })
+
+/**
+ * The order as it was invoiced: each line at its full quantity (asInvoiced) and without a return's own shipping method, which was never
+ * invoiced. Every credit figure that also subtracts the returns themselves must start here, or a received return is subtracted twice.
+ */
+export async function invoicedOrderOf(c: any, orderId: string): Promise<any> {
+  const order = await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA, "items.unit_price", "items.is_tax_inclusive", "items.adjustments.*", "items.tax_lines.*", "shipping_methods.id"])
+  if (!order) return null
+  const taxOrder = asInvoiced(order)
+  const { rows: returnShipping } = await pg(c).raw(`select shipping_method_id as id from order_shipping where order_id = ? and return_id is not null and deleted_at is null`, [orderId])
+  taxOrder.shipping_methods = (taxOrder.shipping_methods ?? []).filter((m: any) => !returnShipping.some((r: any) => r.id === m.id))
+  return taxOrder
+}
 
 /**
  * The most a cancellation correction may credit when units have been received back: the posted total less earlier refunds and the credit
