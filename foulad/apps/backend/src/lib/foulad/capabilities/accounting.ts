@@ -108,6 +108,7 @@ defineCapability({
 
 defineCapability({
   name: "accounting.recovery_report",
+  returnsUntrustedContent: true,
   title: "Classification report of failed or waiting accounting events",
   description: "Read-only breakdown of this business's accounting outbox events that are failed or waiting: counts per status, cause (with who owns the fix and whether it is by design or a defect), event type and age, and exact amounts per currency (never added across currencies; BHD has 3 decimals), plus the ledger and VAT effect of each type. Contains reason codes, ids and amounts only: no customer data, no ledger identifiers, no secrets. Also returned as machine-readable JSON for evidence. Nothing is written and the ledger is not contacted.",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true, feature: "erp_sync",
@@ -216,6 +217,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.bank.reconciliation_movements",
+  returnsUntrustedContent: true,
   title: "Bank reconciliation movements",
   description: "Lists each money movement kept for bank reconciliation (reconciliation_required: a refund or chargeback paid out after the books began for an order placed before them, which the ledger cannot post yet), newest first: amount (exact decimal string, BHD 3 decimals), currency, date, direction (in or out), source_id, event_id, reconciliation_status (outstanding: not yet in the ledger) with English and Arabic labels. Also returns totals per currency (in, out, net over every movement, never added across currencies) and the outstanding count. Page with limit (default 50, at most 100) and before (the last item's event_id; next_before is set while has_more is true). Core's own records: no ledger is contacted and nothing is written. Contains no ledger identifiers, hosts or secrets. Needs the banking feature of the plan. Beta. Read-only.",
   action: "read",
