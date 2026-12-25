@@ -46,6 +46,11 @@ Applies to `foulad/apps/mcp-gateway` (Worker `foulad-os-mcp`, https://mcp.sedra.
 8. **Never log a credential.** No token, code, refresh token, Sedra credential, secret or full IP address appears in
    any log line. Addresses are logged as a 12-hex keyed hash. `test/token-gate.test.mjs` scans emitted lines.
 
+9. **Refresh tokens are single use, and reuse ends the grant (MCP-SEC-01).** A superseded refresh token, or the previous
+   one past its 60 s retry window or used twice, revokes the whole grant family and releases the connection; two
+   simultaneous refreshes with one token give one success and one `invalid_grant`. Design, threat model and residual
+   risk: `docs/mcp-refresh-token-rotation.md`.
+
 ### Thresholds and why
 
 | Control | Mechanism | Value | Reasoning | Change |

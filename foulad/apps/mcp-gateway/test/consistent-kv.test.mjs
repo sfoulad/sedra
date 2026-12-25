@@ -29,10 +29,12 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "consistent-kv-"))
 const workersStub = { name: "workers-stub", setup(b) { b.onResolve({ filter: /^cloudflare:workers$/ }, () => ({ path: "cloudflare:workers", namespace: "stub" })); b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "export class WorkerEntrypoint {}", loader: "js" })) } }
 await build({ stdin: { contents: 'export { OAuthAuthorizationServer } from "@cloudflare/workers-oauth-provider"', resolveDir: path.join(here, "..") }, bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, "oauth.mjs"), logLevel: "silent" })
-for (const m of ["consistent-kv", "claim", "session-binding"]) await build({ entryPoints: [path.join(here, `../src/${m}.ts`)], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, `${m}.mjs`), logLevel: "silent" })
+for (const m of ["consistent-kv", "claim", "session-binding", "bearer-check", "refresh-rotation"]) await build({ entryPoints: [path.join(here, `../src/${m}.ts`)], bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], plugins: [workersStub], outfile: path.join(dir, `${m}.mjs`), logLevel: "silent" })
 const { OAuthAuthorizationServer } = await import(pathToFileURL(path.join(dir, "oauth.mjs")).href)
 const { withConsistentKv } = await import(pathToFileURL(path.join(dir, "consistent-kv.mjs")).href)
 const { AuthzClaim } = await import(pathToFileURL(path.join(dir, "claim.mjs")).href)
+const { tokenEndpointGate } = await import(pathToFileURL(path.join(dir, "bearer-check.mjs")).href)
+const { withRotationConflict } = await import(pathToFileURL(path.join(dir, "refresh-rotation.mjs")).href)
 const { bindSessions } = await import(pathToFileURL(path.join(dir, "session-binding.mjs")).href)
 /** A Sedra connection id as Core makes them: "apic_" + a ULID. */
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -116,7 +118,10 @@ async function setup({ wrap = true } = {}) {
     authorizeEndpoint: "/authorize", tokenEndpoint: "/token", clientRegistrationEndpoint: "/register", scopesSupported: ["sedra"],
     accessTokenTTL: 3600, refreshTokenTTL: 30 * 86400, tokenExchangeCallback: async () => undefined,
   })
-  const as = (req) => server.fetch(req, env, { waitUntil() {}, passThroughOnException() {} })
+  // The token endpoint as index.ts wires it: the gate (refresh rotation check included), then the library. The plain-KV
+  // control has neither: it is the library alone.
+  const run = (req) => server.fetch(req, env, { waitUntil() {}, passThroughOnException() {} })
+  const as = wrap ? async (req) => (await tokenEndpointGate(env, req)) ?? (await withRotationConflict(() => run(req))) : run
   const reg = await (await as(new Request(`${ORIGIN}/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "QA", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }) }))).json()
   advance(PROPAGATION_MS * 3) // client records are not covered; the person opens the sign-in page later anyway
   return { raw, env, server, as, clientId: reg.client_id }
@@ -232,7 +237,7 @@ test("records written before this change (KV only) keep working, and their revoc
   const t = await exchange(s, a)
   advance(CACHE_TTL_MS + PROPAGATION_MS) // issued long before the deploy
   const env = withConsistentKv(s.raw)
-  const w = { ...s, env, as: (req) => s.server.fetch(req, env, { waitUntil() {} }) }
+  const w = { ...s, env, as: async (req) => (await tokenEndpointGate(env, req)) ?? (await withRotationConflict(() => s.server.fetch(req, env, { waitUntil() {} }))) }
   assert.equal(await valid(w, t.json.access_token), true, "read from KV")
   const r = await refresh(w, t.json.refresh_token)
   assert.equal(r.status, 200, JSON.stringify(r.json))
@@ -303,7 +308,7 @@ test("a grant issued before this deploy (KV only) is released when it is revoked
   const t = await exchange(s, a)
   advance(CACHE_TTL_MS + PROPAGATION_MS)
   const env = withConsistentKv(s.raw)
-  const w = { ...s, env, as: (req) => s.server.fetch(req, env, { waitUntil() {} }) }
+  const w = { ...s, env, as: async (req) => (await tokenEndpointGate(env, req)) ?? (await withRotationConflict(() => s.server.fetch(req, env, { waitUntil() {} }))) }
   let tries = 0
   releaseAnswer = () => { tries++; return Response.json({ error: { code: "not_found" } }, { status: 404 }) }
   try {

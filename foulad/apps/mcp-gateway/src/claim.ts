@@ -10,7 +10,7 @@
  * The outcome is never a second code: it is the first response, replayed only to the same browser session.
  */
 import { releaseOutcome } from "./release"
-import { CONNECTION_ID, connectionOf } from "./token-format"
+import { CONNECTION_ID, GRANT_KEY, TOKEN_KEY, connectionOf } from "./token-format"
 import { usageAlert, type Metric } from "./monitor"
 import type { Env } from "./index"
 
@@ -22,6 +22,22 @@ const RELEASE_RETRY_MS = 10 * 60_000
 const RELEASE_ATTEMPTS = 3
 
 type Entry = { v?: string; exp?: number | null; gone?: number }
+
+/**
+ * Refresh token rotation state of one grant (key "rt:<grant key>"), changed only inside this object together with the
+ * grant record itself, so the check and the write are one atomic step (refresh-rotation.ts has the policy):
+ *  - epoch: number of committed rotations; a ticket is only valid at the epoch it was issued in
+ *  - rotAt: time of the last rotation (start of the grace window for the token it replaced)
+ *  - consumed: refresh token ids that are dead for good (superseded, or already used for the grace retry)
+ *  - tickets: refresh token ids that passed the token endpoint's check and may commit one rotation at that epoch
+ */
+type Rotation = { epoch: number; rotAt: number; consumed: string[]; tickets: Record<string, { kind: "cur" | "grace"; epoch: number; at: number }> }
+const GRACE_MS = 60_000
+const TICKET_MS = 120_000
+const CONSUMED_MAX = 256
+const rtKey = (grantKey: string) => `rt:${grantKey}`
+const isGrantKey = (k: string) => GRANT_KEY.test(k)
+const grantOfToken = (k: string) => { const m = TOKEN_KEY.exec(k); return m ? `grant:${m[1]}:${k.split(":")[2]}` : null }
 
 /*
  * The same class also serves one object per Sedra connection (named kv:<connection id>): the strongly consistent copy
@@ -65,7 +81,7 @@ export class AuthzClaim {
   }
 
   /** One operation on the grant/token copy. `state`: live (value), gone (deleted or expired) or unknown (not here). */
-  private async kv(op: { op: "get" | "put" | "delete" | "keys"; key?: string; value?: string; exp?: number | null; prefix?: string }) {
+  private async kv(op: { op: "get" | "put" | "delete" | "keys" | "refresh_check"; key?: string; value?: string; exp?: number | null; prefix?: string; hash?: string; client?: string | null; grant?: string | null }) {
     const s = this.state.storage, now = Date.now()
     if (op.op === "keys") {
       const rows = await s.list<Entry>({ prefix: `kv:${op.prefix ?? ""}` })
@@ -74,6 +90,7 @@ export class AuthzClaim {
       return { live, gone }
     }
     const key = String(op.key)
+    if (op.op === "refresh_check") return this.refreshCheck(key, String(op.hash), op.client ?? null, op.grant ?? null, now)
     const e = await s.get<Entry>(`kv:${key}`)
     if (op.op === "get") {
       if (!e) return { state: "unknown" }
@@ -82,24 +99,152 @@ export class AuthzClaim {
     }
     if (op.op === "put") {
       const exp = op.exp ?? null
+      const conflict = await this.rotationConflict(key, e, String(op.value), now)
+      if (conflict) return { conflict }
       await s.put(`kv:${key}`, { v: String(op.value), exp } satisfies Entry)
       await this.keepUntil((exp ?? now + DEFAULT_ENTRY_MS) + TOMBSTONE_MS)
       if (key.startsWith("token:")) await this.prune(now)
       return { ok: true }
     }
-    // delete: a tombstone, kept at least as long as the value could still be served from Workers KV.
-    // The library deletes a grant only after finding it (revocation, replayed code, refused refresh), so a delete of a
-    // grant this object never saw (issued before it existed) is still a real grant ending: released too. A grant
-    // already deleted here is not released twice.
+    await this.deleteEntry(key, e, now)
+    return { ok: true }
+  }
+
+  /**
+   * delete: a tombstone, kept at least as long as the value could still be served from Workers KV.
+   * The library deletes a grant only after finding it (revocation, replayed code, refused refresh), so a delete of a
+   * grant this object never saw (issued before it existed) is still a real grant ending: released too. A grant
+   * already deleted here is not released twice. Deleting a grant also ends every one of its access tokens in the same
+   * step, so a token written by a refresh that was in flight during the revocation cannot outlive it.
+   */
+  private async deleteEntry(key: string, e: Entry | undefined, now: number) {
+    const s = this.state.storage
     const wasLive = !(e && e.gone !== undefined) && !(e?.exp && e.exp <= now && e.v !== undefined)
     const until = Math.max(now + TOMBSTONE_MS, e?.exp ?? 0)
     await s.put(`kv:${key}`, { gone: until, exp: until } satisfies Entry)
     await this.keepUntil(until + TOMBSTONE_MS)
+    if (isGrantKey(key)) {
+      const [, user, gid] = key.split(":")
+      const rows = await s.list<Entry>({ prefix: `kv:token:${user}:${gid}:` })
+      for (const [k, t] of rows) {
+        if (t.v === undefined) continue
+        const end = Math.max(now + TOMBSTONE_MS, t.exp ?? 0)
+        await s.put(k, { gone: end, exp: end } satisfies Entry)
+      }
+    }
     if (wasLive && key.startsWith("grant:") && CONNECTION_ID.test(connectionOf(key.split(":")[1]))) {
       await s.put("release", { userId: connectionOf(key.split(":")[1]), attempts: 0, at: now })
       await this.arm()
     }
-    return { ok: true }
+  }
+
+  private live(e: Entry | undefined, now: number) {
+    return !!e && e.v !== undefined && !(e.exp && e.exp <= now)
+  }
+  private async rotation(grantKey: string): Promise<Rotation> {
+    return (await this.state.storage.get<Rotation>(rtKey(grantKey))) ?? { epoch: 0, rotAt: 0, consumed: [], tickets: {} }
+  }
+
+  /**
+   * The token endpoint's check of a presented refresh token against its grant, in one atomic step with the bookkeeping
+   * (this object handles one request at a time between storage awaits):
+   *  - the current token: passes, with a ticket for one rotation
+   *  - the previous token, within GRACE_MS of the rotation that replaced it, never used before, by the grant's own
+   *    client: passes once (a lost response, a retry), with a grace ticket
+   *  - a token that was superseded (consumed), or the previous one past the window: REUSE. The whole grant family
+   *    (grant and all access tokens) is ended here, and the connection released in Sedra.
+   *  - anything else (never issued, grant gone): passes; the library refuses it (no revocation, so a made-up token is
+   *    no lever against a real grant).
+   * `grant` is the KV copy of a grant this object has not seen (issued before the object kept grants); it is imported
+   * so the compare-and-set at the write applies to it too.
+   */
+  private async refreshCheck(key: string, h: string, client: string | null, grant: string | null, now: number) {
+    const s = this.state.storage
+    if (!isGrantKey(key)) return { decision: "pass" }
+    let e = await s.get<Entry>(`kv:${key}`)
+    if (!e) {
+      if (grant === null) return { decision: "need_grant" }
+      let exp: number | null = null
+      try {
+        const g = JSON.parse(grant)
+        if (typeof g?.expiresAt === "number") exp = g.expiresAt * 1000
+      } catch {
+        return { decision: "pass" }
+      }
+      e = { v: grant, exp }
+      await s.put(`kv:${key}`, e)
+      await this.keepUntil((exp ?? now + DEFAULT_ENTRY_MS) + TOMBSTONE_MS)
+    }
+    if (!this.live(e, now)) return { decision: "pass" }
+    let g: any
+    try {
+      g = JSON.parse(e.v!)
+    } catch {
+      return { decision: "pass" }
+    }
+    if (typeof g?.refreshTokenId !== "string") return { decision: "pass" }
+    const rt = await this.rotation(key)
+    const reuse = async (reason: string) => {
+      await this.deleteEntry(key, e, now)
+      return { decision: "reuse", reason }
+    }
+    const ticket = async (kind: "cur" | "grace") => {
+      for (const [t, v] of Object.entries(rt.tickets)) if (v.at + TICKET_MS <= now || v.epoch !== rt.epoch) delete rt.tickets[t]
+      rt.tickets[h] = { kind, epoch: rt.epoch, at: now }
+      await s.put(rtKey(key), rt)
+      return { decision: "pass", kind }
+    }
+    if (h === g.refreshTokenId) return ticket("cur")
+    const spent = rt.consumed.includes(h)
+    if (h === g.previousRefreshTokenId && !spent) {
+      if (now - rt.rotAt > GRACE_MS) return reuse("grace_expired")
+      if (!client || client !== g.clientId) return { decision: "deny", reason: "client_mismatch" }
+      return ticket("grace")
+    }
+    if (spent || h === g.previousRefreshTokenId) return reuse("consumed")
+    return { decision: "pass" }
+  }
+
+  /**
+   * The compare-and-set. A write that changes a grant's current refresh token (a rotation) is accepted only when
+   * its token passed the check above at the grant's current epoch and no other rotation committed since; otherwise
+   * it is refused and the library never hands out a second token family. Writes to a grant, or to a token of a grant,
+   * that was deleted are refused (a refresh in flight during a revocation cannot bring the grant back). Returns the
+   * refusal reason, or null (the write may go ahead).
+   */
+  private async rotationConflict(key: string, e: Entry | undefined, value: string, now: number): Promise<string | null> {
+    const s = this.state.storage
+    const tokenGrant = grantOfToken(key)
+    if (tokenGrant) return (await s.get<Entry>(`kv:${tokenGrant}`))?.gone !== undefined ? "grant_revoked" : null
+    if (!isGrantKey(key)) return null
+    if (e?.gone !== undefined) return "grant_revoked"
+    let next: any
+    try {
+      next = JSON.parse(value)
+    } catch {
+      return null
+    }
+    if (typeof next?.refreshTokenId !== "string") return null
+    let old: any = null
+    if (this.live(e, now)) {
+      try {
+        old = JSON.parse(e!.v!)
+      } catch {
+        old = null
+      }
+    }
+    if (!old || typeof old.refreshTokenId !== "string") {
+      // The code exchange sets the first refresh token. A rotation of a grant this object does not hold cannot be verified.
+      return next.previousRefreshTokenId === undefined ? null : "unverified_rotation"
+    }
+    if (next.refreshTokenId === old.refreshTokenId) return null
+    const rt = await this.rotation(key)
+    const t = typeof next.previousRefreshTokenId === "string" ? rt.tickets[next.previousRefreshTokenId] : undefined
+    if (!t || t.epoch !== rt.epoch || t.at + TICKET_MS <= now) return "stale_rotation"
+    const dead = t.kind === "cur" ? [old.previousRefreshTokenId] : [old.previousRefreshTokenId, old.refreshTokenId]
+    const consumed = [...rt.consumed, ...dead.filter((x): x is string => typeof x === "string")]
+    await s.put(rtKey(key), { epoch: rt.epoch + 1, rotAt: now, consumed: consumed.slice(-CONSUMED_MAX), tickets: {} } satisfies Rotation)
+    return null
   }
 
   /**
