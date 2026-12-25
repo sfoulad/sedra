@@ -15,7 +15,7 @@ import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
 import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toolSetSignature, toToolResult } from "./tools"
 import { callKnowledgeTool, listCapabilityTools } from "./knowledge-tools"
 import { GATEWAY_ERRORS, OUTPUT_SCHEMA } from "./tool-output"
-import { validTenantArg } from "./tool-args"
+import { preflight } from "./tool-args"
 
 /** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
@@ -229,9 +229,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const name = req.params.name
       const args = (req.params.arguments ?? {}) as Record<string, any>
       const rl = await this.env.RATE_LIMITER.limit({ key: a.props.actorId ?? "anon" })
-      if (!rl.success) return toToolResult(GATEWAY_ERRORS.rate_limited(), false)
-      // tenant must be a plain string (a NUL byte, array or object is a clean invalid_input, never a 500 from Core).
-      if (args.tenant != null && !validTenantArg(args.tenant)) return toToolResult(GATEWAY_ERRORS.invalid_input("tenant must be a business handle or id (a short plain string)"), false)
+      const refused = preflight(rl.success, args)
+      if (refused) return toToolResult(refused, false)
 
       if (name === "current_business") return toToolResult({ ok: true, status: "success", data: { tenant: this.state.tenant } }, false)
       if (name === "select_business") {
