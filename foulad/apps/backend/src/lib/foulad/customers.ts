@@ -134,7 +134,8 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
   const off = cursorOf(q)
   const l = like(q.q)
   // Searching also matches the merchant's company name, CR and VAT number (business customers are found by company).
-  // Phone and VAT number match only for roles that see them: otherwise a query would reveal a masked value piece by piece.
+  // A role that sees a value masked must not learn it piece by piece from matches: phone and VAT number do not match for
+  // it, and email and last name match only when the whole value is entered (case-insensitive).
   const full = canSeeContact(actor, tenantId)
   const cols = ["c.email", "c.first_name", "c.last_name", "r.company_name", "r.cr_number", ...(full ? ["c.phone", "r.vat_number"] : [])]
   const filt = l ? `and (${cols.map((col) => `${col} ilike ?`).join(" or ")})` : ""
@@ -142,7 +143,8 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
   const sort = sortOf(q.sort)
   const join = `left join foulad_customer_relationship r on r.tenant_id = lk.foulad_tenant_id and r.customer_id = c.id and r.deleted_at is null`
   const base = `from ${LINK} lk join customer c on c.id = lk.customer_id and c.deleted_at is null ${join} where lk.foulad_tenant_id = ? and lk.deleted_at is null ${filt} ${kindSql ? `and ${kindSql}` : ""}`
-  const likeBinds = l ? cols.map(() => l) : []
+  const whole = l?.slice(1, -1) // the same escaped text without the surrounding wildcards
+  const likeBinds = l ? cols.map((col) => (!full && (col === "c.email" || col === "c.last_name") ? whole! : l)) : []
   const binds = [tenantId, ...likeBinds]
   // Name, created and company sorts page in SQL first (so only the page is aggregated); activity sorts the aggregated set.
   const presort = sort === "name" ? `order by lower(coalesce(r.company_name, nullif(trim(coalesce(c.first_name,'') || ' ' || coalesce(c.last_name,'')), ''), c.email)), c.id` : sort === "company" ? `order by lower(r.company_name) nulls last, c.id` : sort === "created" ? `order by c.created_at desc, c.id` : ""

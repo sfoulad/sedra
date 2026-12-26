@@ -110,6 +110,24 @@ medusaIntegrationTestRunner({
         expect((await data(user("viewer"), "customers.search", { q: "33999" })).counts.all).toBe(0)
       })
 
+      it("a partial email or last name matches only for roles that see the whole value, in list and search alike", async () => {
+        const [cu] = await c().resolve(Modules.CUSTOMER).createCustomers([{ email: "zed.hidden_part@example.com", first_name: "Yara", last_name: "Qassimi" }])
+        await link(Modules.CUSTOMER, "customer_id", cu.id)
+        const count = async (role: string, capability: string, q: string) => (await data(user(role), capability, { q })).count
+        const counts = async (capability: string, q: string) => [capability, q, await count("viewer", capability, q), await count("operator", capability, q), await count("manager", capability, q)]
+        for (const capability of ["customers.list", "customers.search"]) {
+          for (const q of ["hidden", "zed.hidden_part", "@example.com", "Qass", "assimi"]) {
+            expect(await counts(capability, q)).toEqual([capability, q, 0, 0, 1])
+          }
+          // The whole value (someone who already has it) still finds the customer; "_" is not a wildcard.
+          for (const q of ["ZED.hidden_part@example.com", "qassimi", "Yar"]) {
+            expect(await counts(capability, q)).toEqual([capability, q, 1, 1, 1])
+          }
+          expect(await counts(capability, "zed.hidden.part@example.com")).toEqual([capability, "zed.hidden.part@example.com", 0, 0, 0])
+        }
+        expect((await data(user("viewer"), "customers.search", { q: "hidden" })).counts.all).toBe(0)
+      })
+
       it("list, search and get never reach another business's customer", async () => {
         const [cu] = await c().resolve(Modules.CUSTOMER).createCustomers([{ email: "only-b@example.com", first_name: "Bravo", phone: "+97333777666" }])
         await link(Modules.CUSTOMER, "customer_id", cu.id, other)

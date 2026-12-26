@@ -1,0 +1,1 @@
+- Customer list and search: viewers and operators now match email and last name only on the full value; partial matching on these stays for owners and managers. First name, company and CR number are unchanged.
