@@ -2,6 +2,8 @@ import { defineSkill } from "../engine"
 import { adviceNotice, adviceRecommendation, fact, type Advice, type PreparedAction } from "../advice"
 import { dayMs, followupTask, monthKey } from "../sales-kit"
 import { fill } from "../text"
+import { InvalidMoneyError, exact, fixedMoney, reportIncomplete, sameCurrency } from "../../currency-totals"
+import { currencyDecimals } from "../../money-precision"
 
 /**
  * Sara (sales): how much of the last 30 days of sales went out as discounts, and which code carries most of it.
@@ -33,6 +35,7 @@ export default defineSkill({
     const discount = codes.reduce((a, c) => a + c.amount, 0)
     // Discounts in several currencies, or in another currency than the sales, are never added or compared.
     const currencies = new Set([...rows.map((c) => c.currency_code), s?.currency_code].filter(Boolean).map((c) => String(c).toLowerCase()))
+    if (reportIncomplete(s)) return { breaches: [], decision: { judged: false, reason: "incomplete_report" } }
     if (s?.mixed_currency === true || currencies.size > 1) return { breaches: [], decision: { judged: false, reason: "mixed_currency" } }
     const revenue = Number(s.revenue ?? s.total_revenue ?? 0)
     const breaches: any[] = []
@@ -55,15 +58,18 @@ export default defineSkill({
           if (!(qty > 0) || !(rev > 0) || !(cogs >= 0)) continue
           const found: any = await ctx.tryCall("catalog.products.search", { q: String(r.sku), limit: 5 })
           const variant = found.ok ? (found.data?.products ?? []).flatMap((pr: any) => pr.variants ?? []).find((v: any) => String(v.sku) === String(r.sku)) : null
-          const price = variant?.prices?.find((x: any) => String(x.currency_code).toLowerCase() === cur0)
+          const price = variant?.prices?.find((x: any) => sameCurrency(x.currency_code, cur0))
           if (!variant || !price || !(Number(price.amount) > 0)) continue
           const net = rev / qty, unit = cogs / qty, target = Number(ctx.params.low_margin_pct) / 100
           const ratio = Math.min(1.4, Math.max(1, unit / (1 - target) / net))
           if (ratio <= 1.0005) continue
-          const proposed = Math.ceil(Number(price.amount) * ratio * 100) / 100
-          const after = ((net * (proposed / Number(price.amount)) - unit) / (net * (proposed / Number(price.amount)))) * 100
-          changes.push({ variant_id: String(variant.id), amount: proposed.toFixed(2) })
-          lines.push(`${r.sku}: ${Number(price.amount).toFixed(3)} to ${proposed.toFixed(2)} (margin ${Number(r.margin_percent).toFixed(1)}% to about ${after.toFixed(1)}%)`)
+          // Exact decimal, in the currency's OWN minor units (BHD 3, USD/SAR 2, JPY 0): the proposal is rounded UP to the next
+          // minor unit (the margin ratio is first rounded to 8 places, so binary float noise cannot add a minor unit) and is a valid catalog price (a price with more decimals would be refused on approval).
+          let proposed: string
+          try { proposed = exact(price.amount).times(exact(ratio).decimalPlaces(8, 4)).decimalPlaces(currencyDecimals(cur0), 0).toFixed(currencyDecimals(cur0)) } catch (e) { if (e instanceof InvalidMoneyError) continue; throw e }
+          const after = ((net * (Number(proposed) / Number(price.amount)) - unit) / (net * (Number(proposed) / Number(price.amount)))) * 100
+          changes.push({ variant_id: String(variant.id), amount: proposed })
+          lines.push(`${r.sku}: ${fixedMoney(price.amount, cur0)} to ${proposed} (margin ${Number(r.margin_percent).toFixed(1)}% to about ${after.toFixed(1)}%)`)
         }
         const priceFix: PreparedAction[] = changes.length ? [{
           id: "propose_price_correction", capability: "catalog.prices.bulk_update", requires_approval: true, target: { screen: "products.list" },

@@ -6,7 +6,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { hasPermission } from "./permissions"
 import { approvalPresentation } from "./approval-kinds"
 import { FouladError, codeForEngineErrorType } from "./errors"
-import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
+import { Actor, hasRole, hasScope, readOnlyCredential, vendorScopeIn } from "./authz"
 import { tagActAs, actAsBlocksCapability, actAsBlocksDownload } from "./act-as-audit"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
@@ -18,6 +18,7 @@ import { stableHash } from "./keys"
 import { policyGate } from "./business-policy-gate"
 import { assertAssistantSearchInput, minimiseForAssistant } from "./assistant-minimise"
 import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
+import { listTruncationMeta } from "./currency-reports"
 import { reopenNotificationActions, resolveNotificationActions } from "./notification-meta"
 import { recordDecision, type DecisionSource } from "./approval-decision-audit"
 import { CHANGES_REQUESTED, REQUESTED_CHANGES_MAX, claimChangesRequested, claimLapsedRevisions, finishLapsed } from "./approval-revisions"
@@ -39,7 +40,7 @@ export type InvokeResult = {
   data?: unknown
   approval_id?: string
   error?: ReturnType<FouladError["toJSON"]>
-  meta: { audit_id?: string; request_id: string; untrusted_content?: boolean; notice?: string; policy_warnings?: unknown[]; legacy_currency_view?: true }
+  meta: { audit_id?: string; request_id: string; untrusted_content?: boolean; notice?: string; policy_warnings?: unknown[]; legacy_currency_view?: true; list_truncated?: true; list_cap?: number }
 }
 
 const UNTRUSTED_NOTICE =
@@ -79,7 +80,7 @@ export async function invoke(
   container: Container,
   actor: Actor,
   req: InvokeRequest,
-  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number } } = { channel: "rest" }
+  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number }; rateBucket?: { name: string; perMinute: number } } = { channel: "rest" }
 ): Promise<InvokeResult> {
   const started = Date.now()
   // ADR 0015: credentials and the MCP channel act with merchant permissions only, never platform powers.
@@ -126,7 +127,12 @@ export async function invoke(
     if (!hasScope(actor, cap.scope)) {
       return await fail(new FouladError("forbidden", `Missing scope ${cap.scope}`), "denied")
     }
-    const rl = cap.rateBucket ? rateLimit(`${actor.type}:${actor.id}:bucket:${cap.rateBucket.name}`, cap.rateBucket.perMinute) : rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
+    if (cap.action !== "read" && readOnlyCredential(actor)) {
+      return await fail(new FouladError("forbidden", "Missing scope: this connection is read only", { reason: "read_only_connection" }), "denied")
+    }
+    // A caller-supplied bucket (opts.rateBucket) is for Core's own aggregators that fan out into several reads (knowledge search).
+    const bucket = opts.rateBucket ?? cap.rateBucket
+    const rl = bucket ? rateLimit(`${actor.type}:${actor.id}:bucket:${bucket.name}`, bucket.perMinute) : rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
     if (!rl.allowed) {
       return await fail(new FouladError("rate_limited", "Rate limit exceeded", { retry_after_ms: rl.retryAfterMs }), "denied")
     }
@@ -164,6 +170,11 @@ export async function invoke(
         return await fail(new FouladError("forbidden", "Administrators acting as a business cannot download financial documents or party-level reports", { reason: "act_as_financial_download" }), "denied")
       }
       const proposal = !!cap.humanApproval && actor.type !== "user" && !opts.approvedExecution
+      // Viewer is a read role: a credential seated as viewer never runs or proposes a change, whatever its scopes and
+      // even where people hold the change through a permission (those capabilities declare minRole viewer).
+      if (cap.action !== "read" && actor.type === "api_client" && !hasRole(actor, t.id, "operator")) {
+        return await fail(new FouladError("tenant_forbidden", `Not authorized for business "${req.tenant}" with role >= operator`), "denied")
+      }
       // Machines skip the permission below, so a capability with machineAccess may set a role floor just for them.
       if (cap.machineAccess && cap.machineMinRole && actor.type !== "user" && !hasRole(actor, t.id, cap.machineMinRole)) {
         return await fail(new FouladError("tenant_forbidden", `Not authorized for business "${req.tenant}" with role >= ${cap.machineMinRole}`), "denied")
@@ -323,7 +334,7 @@ export async function invoke(
     })
     // A run a person approved returns to that person; what an assistant reads later (approvals.list) is minimised there.
     const shown = opts.approvedExecution ? data : minimiseForAssistant(cap.name, actor, data)
-    const result: InvokeResult = { ok: true, status: "success", capability: cap.name, tenant_id: tenantId, data: shown, meta: { audit_id, request_id: requestId, ...untrustedFor() } }
+    const result: InvokeResult = { ok: true, status: "success", capability: cap.name, tenant_id: tenantId, data: shown, meta: { audit_id, request_id: requestId, ...untrustedFor(), ...listTruncationMeta(cap.name, shown) } }
     if (requestHash) {
       await gov.createIdempotencyRecords({ actor_id: `${actor.type}:${actor.id}`, key: req.idempotency_key!, capability: cap.name, request_hash: requestHash, response: result as any })
     }

@@ -9,22 +9,22 @@
   "prohibited": "Intentionally prohibited"
  },
  "totals": {
-  "capabilities": 344,
+  "capabilities": 348,
   "assistant": {
-   "read_only": 145,
-   "direct": 86,
+   "read_only": 148,
+   "direct": 87,
    "approval": 57,
    "disabled": 5,
    "missing": 0,
    "prohibited": 51
   },
   "read_only": {
-   "read_only": 109,
-   "direct": 1,
+   "read_only": 111,
+   "direct": 0,
    "approval": 0,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 234
+   "prohibited": 237
   }
  },
  "domains": [
@@ -192,6 +192,16 @@
    "domain": "inventory",
    "read_only": 3,
    "direct": 2,
+   "approval": 0,
+   "disabled": 0,
+   "missing": 0,
+   "prohibited": 0,
+   "fully_supported": true
+  },
+  {
+   "domain": "knowledge",
+   "read_only": 2,
+   "direct": 0,
    "approval": 0,
    "disabled": 0,
    "missing": 0,
@@ -390,8 +400,8 @@
   },
   {
    "domain": "website",
-   "read_only": 10,
-   "direct": 5,
+   "read_only": 11,
+   "direct": 6,
    "approval": 5,
    "disabled": 0,
    "missing": 0,
@@ -685,8 +695,9 @@
     "rule": "write executes directly (audited, idempotent, dry_run)"
    },
    "read_only": {
-    "class": "direct",
-    "rule": "write executes directly (audited, idempotent, dry_run)"
+    "class": "prohibited",
+    "rule": "a read-only connection never runs or proposes a change (pipeline.ts, merchant-only.ts usableBy)",
+    "note": "Needs a write scope"
    }
   },
   {
@@ -1470,7 +1481,7 @@
   {
    "capability": "campaigns.preview_link",
    "tool": "campaigns_preview_link",
-   "scope": "storefront:read",
+   "scope": "storefront:write",
    "min_role": "manager",
    "assistant": {
     "class": "direct",
@@ -1478,8 +1489,8 @@
    },
    "read_only": {
     "class": "prohibited",
-    "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
-    "note": "Needs role manager"
+    "rule": "scope storefront:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope storefront:write"
    }
   },
   {
@@ -1756,7 +1767,7 @@
   {
    "capability": "customers.business.create",
    "tool": "customers_business_create",
-   "scope": "customers:read",
+   "scope": "customers:write",
    "min_role": "manager",
    "assistant": {
     "class": "direct",
@@ -1764,14 +1775,14 @@
    },
    "read_only": {
     "class": "prohibited",
-    "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
-    "note": "Needs role manager"
+    "rule": "scope customers:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope customers:write"
    }
   },
   {
    "capability": "customers.contact.update",
    "tool": "customers_contact_update",
-   "scope": "customers:read",
+   "scope": "customers:write",
    "min_role": "manager",
    "assistant": {
     "class": "approval",
@@ -1779,8 +1790,8 @@
    },
    "read_only": {
     "class": "prohibited",
-    "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
-    "note": "Needs role manager"
+    "rule": "scope customers:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope customers:write"
    }
   },
   {
@@ -1815,7 +1826,7 @@
   {
    "capability": "customers.kind.set",
    "tool": "customers_kind_set",
-   "scope": "customers:read",
+   "scope": "customers:write",
    "min_role": "manager",
    "assistant": {
     "class": "direct",
@@ -1823,8 +1834,8 @@
    },
    "read_only": {
     "class": "prohibited",
-    "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
-    "note": "Needs role manager"
+    "rule": "scope customers:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope customers:write"
    }
   },
   {
@@ -1844,23 +1855,23 @@
   {
    "capability": "customers.notes.update",
    "tool": "customers_notes_update",
-   "scope": "customers:read",
+   "scope": "customers:write",
    "min_role": "operator",
    "assistant": {
     "class": "prohibited",
-    "rule": "people permission customers.manage (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval)",
+    "rule": "people permission customers.notes (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval)",
     "note": "Still listed as a tool because it is in the published MCP baseline (removal is a breaking change); every call is refused. Hiding it is an owner decision."
    },
    "read_only": {
     "class": "prohibited",
-    "rule": "minimum role operator is above the role of this connection (ai-connections.ts ACCESS)",
-    "note": "Needs role operator"
+    "rule": "scope customers:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope customers:write"
    }
   },
   {
    "capability": "customers.relationship.set",
    "tool": "customers_relationship_set",
-   "scope": "customers:read",
+   "scope": "customers:write",
    "min_role": "manager",
    "assistant": {
     "class": "approval",
@@ -1868,8 +1879,8 @@
    },
    "read_only": {
     "class": "prohibited",
-    "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
-    "note": "Needs role manager"
+    "rule": "scope customers:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope customers:write"
    }
   },
   {
@@ -2010,7 +2021,7 @@
   {
    "capability": "domains.check",
    "tool": "domains_check",
-   "scope": "storefront:read",
+   "scope": "storefront:write",
    "min_role": "manager",
    "assistant": {
     "class": "direct",
@@ -2018,8 +2029,8 @@
    },
    "read_only": {
     "class": "prohibited",
-    "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
-    "note": "Needs role manager"
+    "rule": "scope storefront:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope storefront:write"
    }
   },
   {
@@ -2925,6 +2936,34 @@
    }
   },
   {
+   "capability": "knowledge.fetch",
+   "tool": "knowledge_fetch",
+   "scope": "platform:read",
+   "min_role": "viewer",
+   "assistant": {
+    "class": "read_only",
+    "rule": "registry.action=read"
+   },
+   "read_only": {
+    "class": "read_only",
+    "rule": "registry.action=read"
+   }
+  },
+  {
+   "capability": "knowledge.search",
+   "tool": "knowledge_search",
+   "scope": "platform:read",
+   "min_role": "viewer",
+   "assistant": {
+    "class": "read_only",
+    "rule": "registry.action=read"
+   },
+   "read_only": {
+    "class": "read_only",
+    "rule": "registry.action=read"
+   }
+  },
+  {
    "capability": "locations.address.set",
    "tool": "locations_address_set",
    "scope": "inventory:write",
@@ -3105,7 +3144,7 @@
    "capability": "media.replace_in_draft",
    "tool": "media_replace_in_draft",
    "scope": "storefront:write",
-   "min_role": "operator",
+   "min_role": "manager",
    "assistant": {
     "class": "direct",
     "rule": "write executes directly (audited, idempotent, dry_run)"
@@ -5142,6 +5181,21 @@
    }
   },
   {
+   "capability": "website.editor.apply",
+   "tool": "website_editor_apply",
+   "scope": "storefront:write",
+   "min_role": "manager",
+   "assistant": {
+    "class": "direct",
+    "rule": "write executes directly (audited, idempotent, dry_run)"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "scope storefront:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope storefront:write"
+   }
+  },
+  {
    "capability": "website.generation_schema",
    "tool": "website_generation_schema",
    "scope": "storefront:read",
@@ -5172,11 +5226,26 @@
   {
    "capability": "website.preview_link",
    "tool": "website_preview_link",
-   "scope": "storefront:read",
+   "scope": "storefront:write",
    "min_role": "manager",
    "assistant": {
     "class": "direct",
     "rule": "write executes directly (audited, idempotent, dry_run)"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "scope storefront:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope storefront:write"
+   }
+  },
+  {
+   "capability": "website.preview_render",
+   "tool": "website_preview_render",
+   "scope": "storefront:read",
+   "min_role": "manager",
+   "assistant": {
+    "class": "read_only",
+    "rule": "registry.action=read"
    },
    "read_only": {
     "class": "prohibited",

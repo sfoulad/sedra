@@ -662,6 +662,7 @@ async function currentTaxCart(store: any, ctx: any, cart: any) {
 
 app.get("/cart", async (c) => {
   const { store, ctx } = await context(c)
+  ctx.legalLinks = true
   const id = getCookie(c, "fos_cart")
   const cart = await currentTaxCart(store, ctx, id ? await store.cart(id).catch(() => null) : null)
   const err = errorText(ctx, c.req.query("error"))
@@ -732,6 +733,11 @@ app.get("/cart", async (c) => {
  */
 type CheckoutState = { mode?: "delivery" | "pickup"; name?: string; phone?: string; option_id?: string; provider?: string; addr?: Record<string, string | null> | null }
 const stateOf = (cart: any): CheckoutState => cart?.metadata?.sedra_checkout ?? {}
+/**
+ * Core gives an account without a proven address (mobile number sign-in) an internal placeholder email, and copies it onto
+ * the cart at sign-in. It is nobody's address: the checkout field stays empty and the shopper types theirs.
+ */
+const contactEmail = (v?: string | null) => (v && !v.endsWith("@customers.sedra.invalid") ? v : "")
 async function saveState(store: Store, cart: any, patch: CheckoutState) {
   return store.updateCart(cart.id, { metadata: { ...(cart.metadata ?? {}), sedra_checkout: { ...stateOf(cart), ...patch } } })
 }
@@ -748,6 +754,7 @@ app.get("/checkout", async (c) => {
   const { store, ctx } = await context(c)
   if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   ctx.hideTabs = true
+  ctx.legalLinks = true
   const id = getCookie(c, "fos_cart")
   const cart = await currentTaxCart(store, ctx, id ? await store.cart(id).catch(() => null) : null)
   if (!cart?.items?.length) return c.redirect("/cart", 303)
@@ -765,7 +772,8 @@ app.get("/checkout", async (c) => {
   const pickups = delivery.filter((o: any) => o.kind === "pickup"), deliveries = delivery.filter((o: any) => o.kind === "delivery")
   const gateways = gatewaysAll.filter((p) => p.provider !== "sedra_sandbox" && (p.mode === "live" || sandboxCheckout(ctx)))
   const offline = offlineAll.filter((m) => m.applies_to === "any" || m.applies_to === st.mode)
-  const done1 = !!(cart.email && st.mode && st.name)
+  const email = contactEmail(cart.email) || contactEmail(profile?.email)
+  const done1 = !!(contactEmail(cart.email) && st.mode && st.name)
   const done2 = done1 && !!(cart.shipping_address?.address_1 && st.option_id && (cart.shipping_methods ?? []).length)
   const done3 = done2 && !!st.provider
   const open = edit || (!done1 ? 1 : !done2 ? 2 : !done3 ? 3 : 4)
@@ -824,7 +832,7 @@ app.get("/checkout", async (c) => {
               {!ctx.loggedIn && notice.guestAllowed ? <p class="small"><a href="/account/login?next=%2Fcheckout">{ctx.t.sign_in}</a> {ctx.t.or_guest}</p> : null}
               <label for="nm">{ctx.t.full_name}</label><input id="nm" name="name" required autocomplete="name" value={st.name ?? pName} />
               <label for="ph">{ctx.t.mobile}</label><input id="ph" name="phone" type="tel" required autocomplete="tel" value={st.phone ?? profile?.phone ?? "+973"} />
-              <label for="em">{ctx.t.email}</label><input id="em" name="email" type="email" required autocomplete="email" value={cart.email ?? profile?.email ?? ""} />
+              <label for="em">{ctx.t.email}</label><input id="em" name="email" type="email" required autocomplete="email" value={email} />
               <fieldset class="seg"><legend>{ctx.t.delivery_method}</legend>
                 {deliveries.length || !pickups.length ? <label><input type="radio" name="mode" value="delivery" checked={st.mode !== "pickup"} /> <span>{ctx.t.delivery}</span></label> : null}
                 {pickups.length ? <label><input type="radio" name="mode" value="pickup" checked={st.mode === "pickup" || !deliveries.length} /> <span>{ctx.t.store_pickup}</span></label> : null}
