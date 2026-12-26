@@ -131,7 +131,7 @@ describe("S4 invalid amounts are never presented as totals", () => {
     await payoutGroupsFromDb(ctx, { from: new Date(0), to: new Date() })
     await vendorSalesGroupsFromDb(ctx, new Date(0))
     await topUnitsFromDb(ctx, new Date(0), new Date())
-    for (const q of seen.filter((s) => !/statement_timeout/.test(s))) {
+    for (const q of seen.filter((s) => !/statement_timeout|^set transaction /.test(s))) {
       // every cast to numeric sits inside `case when <value> ~ '<number regex>' then (<value>)::numeric end`
       expect((q.match(/::numeric/g) ?? []).length).toBe((q.match(/then \(/g) ?? []).length)
       expect(q).toMatch(/~ '\^/)
