@@ -38,6 +38,14 @@ people). The draft does not store a second copy for AI to maintain. `{{profile t
 but AI-written texts may not contain template syntax (`unsafe_template`). `business.profile.update` keeps D10's rules: an
 assistant's change to public fields is a proposal approved by a manager or owner; legal identity is owner-only and never AI.
 
+## Content rules on every write path (2026-12-25)
+
+The content safety, media and link rules below apply to every writer and every write: the app draft routes, the
+capabilities (app, Website Studio, assistants, integrations, direct API), templates, `media.replace_in_draft`, publish
+and schedule. `assisted_by` only adds the AI rules; it never removes one. Text, links and images that are already
+published (and, on an edit, already in the draft) stay usable. A refusal is 400 `invalid_input` (publish and schedule:
+409 `conflict`) with `details.reason = draft_validation_failed`, `details.issues` and a `user_message`.
+
 ## Validation outcome
 
 Exactly one shape, from `website.validate_draft` and the `update_draft` dry run: `valid` (true when `issues` is empty),
@@ -50,6 +58,9 @@ Exactly one shape, from `website.validate_draft` and the `update_draft` dry run:
 | Area | Rule | Codes |
 | --- | --- | --- |
 | Content safety | No HTML, CSS, scripts, templates, executable URLs, control or invisible characters; no invented testimonials | `unsafe_markup`, `unsafe_url`, `unsafe_css`, `unsafe_template`, `unsafe_character`, `forbidden_key`, `section_not_generatable` |
+| Links (everyone) | No `//host`, backslash or user name in an address; sign-in, account, cart and checkout links stay on this store | `link_not_allowed`, `protected_link` |
+| Legal notices | Published terms, privacy and refund pages and footer links are never removed (AI also keeps their addresses) | `protected_content` |
+| Readability | `text` and `muted` at least 3:1 on `background` and `surface`, for every writer | `contrast_insufficient` |
 | Links (AI) | Store paths or the business's own domains (https, no port); no other sites, `mailto:` or `tel:` | `link_not_allowed` |
 | Media | Images only from the media library (use `image_media_id` / `media_id`) | `unknown_media`, `url_not_in_media_library` |
 | Schema and technical | Every field, type and maximum in `website.schema`; theme and module compatibility; patch at most 64 KB, strings 5,000 characters, depth 12 | `invalid_type`, `invalid_union`, `too_big`, `too_small`, `unrecognized_keys`, `invalid_format`, `invalid_value`, `custom`, `unsupported_section`, `module_inactive`, `unknown_theme`, `theme_retired`, `too_large`, `too_long`, `too_deep`, `invalid_json` |

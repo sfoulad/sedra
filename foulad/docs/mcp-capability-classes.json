@@ -3135,7 +3135,7 @@
    "capability": "media.replace_in_draft",
    "tool": "media_replace_in_draft",
    "scope": "storefront:write",
-   "min_role": "operator",
+   "min_role": "manager",
    "assistant": {
     "class": "direct",
     "rule": "write executes directly (audited, idempotent, dry_run)"

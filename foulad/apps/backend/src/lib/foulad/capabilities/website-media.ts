@@ -3,8 +3,9 @@ import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { assertDeclaredType, assetView, fetchExternalImage, ingestImage } from "../media-library"
 import { assignableImage, assignToSlot, cropAsset, slotsOf } from "../website-media"
-import { draftRevision, getSite, updateDraft } from "../website"
-import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
+import { draftRevision, getSite, issuesOf, SiteConfig, updateDraft } from "../website"
+import { contentError, contentIssues } from "../website-content"
+import { changedBy, effectiveAssistedBy } from "./website"
 import { studioEnabled } from "../website-studio-access"
 
 /**
@@ -67,15 +68,22 @@ defineCapability({
   },
 })
 
+/**
+ * Checks only what this call changes (one library image and its alternative text). Content already in the draft or on the
+ * published website, such as a person's telephone, mail or outside links, is trusted and never blocks the change.
+ * updateDraft applies the same rules when it saves.
+ */
 async function assignment(ctx: any, i: { slot: string; asset_id: string; alt?: { en?: string; ar?: string }; if_revision: string }) {
   await requireStudio(ctx)
   const s = await getSite(ctx.container, ctx.tenantId)
   if (i.if_revision !== draftRevision(s.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(s.draft) })
   const image = await assignableImage(ctx.container, ctx.tenantId, i.asset_id)
   const change = assignToSlot(s.draft, i.slot, image.url, { ...(image.alt ?? {}), ...(i.alt ?? {}) })
-  const v = await draftOutcome(ctx, { patch: change.patch, if_revision: i.if_revision })
-  if (!v.valid) throw new FouladError("invalid_input", "The website change did not pass validation", { reason: "draft_validation_failed", issues: v.issues })
-  return { ...change, patch: v.normalized_patch as Record<string, unknown>, published_url: slotsOf(s.published).find((x) => x.slot === i.slot)?.url ?? null }
+  const next = SiteConfig.safeParse({ ...s.draft, ...change.patch })
+  if (!next.success) throw new FouladError("invalid_input", "The website change did not pass validation", { reason: "draft_validation_failed", issues: issuesOf(next.error) })
+  const issues = await contentIssues(ctx.container, ctx.tenantId, next.data, [s.draft, s.published])
+  if (issues.length) throw contentError(issues)
+  return { ...change, published_url: slotsOf(s.published).find((x) => x.slot === i.slot)?.url ?? null }
 }
 
 defineCapability({

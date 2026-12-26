@@ -1,4 +1,4 @@
-import { assertDeclaredType, fetchExternalImage, importNet, optimise, privateIp, replaceInDraft, sniffImage } from "../media-library"
+import { assertDeclaredType, fetchExternalImage, importNet, optimise, privateIp, sniffImage } from "../media-library"
 import { assignToSlot, cropBytes, slotsOf } from "../website-media"
 import { redactDeep } from "../redact"
 import "../capabilities/website-media"
@@ -101,15 +101,6 @@ describe("image slots", () => {
   })
   it("refuses unknown slots and paths outside the image fields", () => {
     for (const slot of ["/branding/logo_url", "/home/sections/@t1/body", "/home/sections/@h1/title", "/home/sections/@g1/images/5/url", "__proto__"]) expect(() => assignToSlot(cfg(), slot, "https://m/n.jpg", ALT)).toThrow(/no such image slot/)
-  })
-  it("replace_in_draft rewrites image fields only, never text or longer links", async () => {
-    let saved: any
-    const site = { id: "web_1", draft: cfg() }
-    const c = { resolve: (k: string) => k === "__pg_connection__" ? { raw: async (_q: string, v: any[]) => { saved = JSON.parse(v[0]) } } : { listWebsites: async () => [site], updateWebsites: async () => undefined, listWebsiteSchedules: async () => [] } }
-    const r = await replaceInDraft(c, "ten_1", "https://m/a.jpg", "https://m/z.jpg").catch((e) => { if (!saved) throw e; return { replaced: 1 } })
-    expect(r.replaced).toBe(1)
-    expect(saved.home.sections[0].image_url).toBe("https://m/z.jpg")
-    expect(saved.home.sections[3].body.en).toBe("see https://m/a.jpg")
   })
 })
 

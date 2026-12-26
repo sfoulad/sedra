@@ -11,7 +11,10 @@ import { storeObject } from "./profile"
 import { entitlementsOf } from "./business-modules"
 import { defaultMediaAllowanceMb } from "./entitlement-catalog"
 import { TenantScope } from "./scope"
-import { writeSiteJson } from "./website"
+import { draftRevision, updateDraft, type ChangedBy } from "./website"
+import { imageUrls } from "./apple-fm/resolve"
+import { contentError } from "./website-content"
+import { PROFILE_OWNED_BRANDING_KEYS, isAiAssisted } from "./apple-fm/shapes"
 
 /**
  * Media library for storefront images (logos, banners, product photos, AI-generated art).
@@ -260,28 +263,21 @@ export async function deleteUnusedAsset(c: C, tenantId: string, id: string) {
   return { removed: a.id, freed_bytes: a.total_bytes }
 }
 
-/** Image fields of the website configuration (`url` only inside a gallery's images). */
-export const isImageField = (path: Array<string | number>) => {
-  const key = String(path[path.length - 1])
-  return ["image_url", "image_mobile_url", "logo_url", "logo_dark", "favicon_url"].includes(key) || (key === "url" && path[path.length - 3] === "images")
-}
-
 /**
- * Replaces one image by another in every image field of the website DRAFT that holds exactly that URL (published site
- * unchanged until publish). Text and links that merely contain the URL are never rewritten.
+ * Replaces one image URL by another in every image field of the website DRAFT that holds exactly that URL (published
+ * site unchanged until publish). Only image values change; the result goes through updateDraft like any other edit.
  */
-export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string) {
+export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string, changedBy: ChangedBy) {
   const [site] = await svc(c).listWebsites({ tenant_id: tenantId }, { take: 1 })
   if (!site) throw new FouladError("not_found", "No website yet")
-  let count = 0
-  const go = (v: any, path: Array<string | number>): any => {
-    if (Array.isArray(v)) return v.map((x, i) => go(x, [...path, i]))
-    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, go(x, [...path, k])]))
-    if (v === fromUrl && isImageField(path)) { count++; return toUrl }
-    return v
-  }
-  const draft = go(site.draft, [])
-  if (!count) return { replaced: 0 }
-  await writeSiteJson(c, site.id, { draft })
-  return { replaced: count }
+  const draft = JSON.parse(JSON.stringify(site.draft))
+  const found = imageUrls(draft).filter((f) => f.url === fromUrl)
+  if (!found.length) return { replaced: 0 }
+  // The logo and favicon belong to the business profile for automated changes, as in website.update_draft.
+  const automated = changedBy.type === "ai_assistant" || isAiAssisted(changedBy.assisted_by)
+  const owned = automated ? found.filter((f) => f.path[0] === "branding" && (PROFILE_OWNED_BRANDING_KEYS as readonly string[]).includes(String(f.path[1]))) : []
+  if (owned.length) throw contentError(owned.map((f) => ({ pointer: "/" + f.path.join("/"), code: "profile_owned_key", message: `${f.path.join(".")} belongs to the business profile. Change it with business.profile.update` })))
+  for (const f of found) f.path.slice(0, -1).reduce((v: any, k) => v[k], draft)[f.path[f.path.length - 1]] = toUrl
+  await updateDraft(c, tenantId, draft, undefined, draftRevision(site.draft), changedBy)
+  return { replaced: found.length }
 }

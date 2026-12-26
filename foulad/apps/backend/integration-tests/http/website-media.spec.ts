@@ -5,6 +5,7 @@ import { issueSession } from "../../src/lib/foulad/app-auth"
 import { getSite, publish, updateDraft, draftRevision } from "../../src/lib/foulad/website"
 import { importNet } from "../../src/lib/foulad/media-library"
 import { storedMedia } from "../../src/lib/foulad/website-media"
+import { generateSecret } from "../../src/lib/foulad/keys"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { BUSINESS_MODULE } from "../../src/modules/business"
 
@@ -121,6 +122,27 @@ medusaIntegrationTestRunner({
         for (const r of [await call("website.media.slots", {}), await attach("#010101"), await call("media.crop", { id: "med_none", x: 0, y: 0, width: 1, height: 1 }), await call("website.media.assign", { slot: "/seo/image_url", asset_id: "med_none", if_revision: "r", merchant_selected: true })]) {
           expect(r.data.error?.details?.reason).toBe("website_studio_disabled")
         }
+      })
+
+      it("an assistant places an image although a person's telephone, mail and outside links are elsewhere in the draft", async () => {
+        const c = getContainer()
+        const links = [{ label: { en: "Call" }, href: "tel:+97317000000" }, { label: { en: "Mail" }, href: "mailto:hello@artco.test" }, { label: { en: "Map" }, href: "https://maps.example/artco" }]
+        const site = await getSite(c, ctx.t.id)
+        const home = { sections: [...site.draft.home.sections, { type: "cta_band", title: { en: "Visit us" }, id: "s_contact", cta: links[2] }] }
+        await updateDraft(c, ctx.t.id, { home, navigation: { ...site.draft.navigation, footer: links } })
+        const s = generateSecret("fos_ai")
+        const tenants: any = c.resolve(TENANT_MODULE)
+        const client = await tenants.createApiClients({ name: "bot", key_hash: s.hash, key_prefix: s.prefix, scopes: { scopes: ["storefront:read", "storefront:write"] }, kind: "ai_assistant" })
+        await tenants.createTenantMembers({ tenant_id: ctx.t.id, actor_type: "api_client", actor_id: client.id, role: "manager" })
+        const agent = (capability: string, input: any) => api.post(`/sedra/agent/invoke/${capability}`, { tenant: "qa-artco", input, idempotency_key: `k-${Math.random().toString(36).slice(2)}-key` }, H(s.token))
+        const asset = (await attach("#778899")).data.data.asset
+        const slots = (await agent("website.media.slots", {})).data.data
+        const before = await getSite(c, ctx.t.id)
+        const done = await agent("website.media.assign", { slot: slots.slots[0].slot, asset_id: asset.id, alt: { en: "Shop front", ar: "واجهة المتجر" }, if_revision: slots.draft_revision, merchant_selected: true })
+        expect([done.status, done.data.error]).toEqual([200, undefined])
+        const after = await getSite(c, ctx.t.id)
+        expect(after.draft.navigation).toEqual(before.draft.navigation)
+        expect(hero(after.draft).image_url).toBe(asset.url)
       })
 
       it("refuses another business's image, viewers, external links in the draft and SVG uploads", async () => {
