@@ -138,6 +138,9 @@ export function classifyCapability(actor: Actor, cap: Capability<any>, env: Node
   const g = RUNTIME_GATES[cap.name]
   if (g && !gateOn(cap.name, env)) return { class: "disabled", rule: "runtime gate off by default", gate: g.env, note: g.reason }
   if (cap.action === "sensitive" || cap.humanApproval) return { class: "approval", rule: cap.humanApproval ? "registry.humanApproval: AI proposes, the approving person runs it (pipeline.ts proposal)" : "registry.action=sensitive: creates an approval request (pipeline.ts)" }
+  // Always-gated part gates (apiClientApproval that is true for every input: campaigns.cancel/retry, quotations convert/send): an
+  // assistant never executes them, so they are approvals, not direct writes (finding F11). The declared class decides.
+  if (cap.approvalPolicy?.class === "approval") return { class: "approval", rule: `registry.approvalPolicy=approval: AI proposes${cap.apiClientApproval ? `, ${cap.apiClientApproval.reason}` : ""} (approval-policy.ts)` }
   if (cap.action === "read") return { class: "read_only", rule: "registry.action=read" }
   return { class: "direct", rule: "write executes directly (audited, idempotent, dry_run)", ...(cap.apiClientApproval ? { note: `part needs approval: ${cap.apiClientApproval.reason}` } : {}) }
 }
