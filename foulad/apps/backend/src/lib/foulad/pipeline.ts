@@ -78,7 +78,7 @@ export async function invoke(
   container: Container,
   actor: Actor,
   req: InvokeRequest,
-  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number } } = { channel: "rest" }
+  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number }; rateBucket?: { name: string; perMinute: number } } = { channel: "rest" }
 ): Promise<InvokeResult> {
   const started = Date.now()
   // ADR 0015: credentials and the MCP channel act with merchant permissions only, never platform powers.
@@ -127,7 +127,9 @@ export async function invoke(
     if (cap.action !== "read" && readOnlyCredential(actor)) {
       return await fail(new FouladError("forbidden", "Missing scope: this connection is read only", { reason: "read_only_connection" }), "denied")
     }
-    const rl = cap.rateBucket ? rateLimit(`${actor.type}:${actor.id}:bucket:${cap.rateBucket.name}`, cap.rateBucket.perMinute) : rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
+    // A caller-supplied bucket (opts.rateBucket) is for Core's own aggregators that fan out into several reads (knowledge search).
+    const bucket = opts.rateBucket ?? cap.rateBucket
+    const rl = bucket ? rateLimit(`${actor.type}:${actor.id}:bucket:${bucket.name}`, bucket.perMinute) : rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
     if (!rl.allowed) {
       return await fail(new FouladError("rate_limited", "Rate limit exceeded", { retry_after_ms: rl.retryAfterMs }), "denied")
     }
