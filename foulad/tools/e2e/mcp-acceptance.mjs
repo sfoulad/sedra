@@ -310,13 +310,39 @@ await check("O3", "CIMD client (Claude's published metadata): connect code, PKCE
   assert(r1.status === 200 && r1.json.refresh_token && r1.json.refresh_token !== t.json.refresh_token, `refresh ${r1.status}`)
   const r2 = await tokenCall({ grant_type: "refresh_token", refresh_token: r1.json.refresh_token, client_id: CLAUDE.id, resource: GW })
   assert(r2.status === 200, `second refresh ${r2.status}`)
-  const old = await tokenCall({ grant_type: "refresh_token", refresh_token: t.json.refresh_token, client_id: CLAUDE.id, resource: GW })
-  assert(old.status === 400 && old.json?.error === "invalid_grant", `superseded refresh token ${old.status} ${old.json?.error}`)
+  // Replaying a superseded token ends the whole grant family (reuse detection, MCP-SEC-01), so it is checked on its own
+  // grant in O3b below; this grant keeps serving the later steps.
   ctx.as_ = { access: r2.json.access_token, refresh: r2.json.refresh_token }
   // Strict audience (RFC 8707): a token for the canonical root is refused at /mcp.
   assert((await rpc(ctx.as_.access, "initialize", INIT, undefined, "/mcp")).status === 401, "a root token is refused at /mcp")
   ctx.asSession = await session(ctx.as_.access)
   assert(/untrusted data/i.test(ctx.asSession.init.instructions ?? ""), "server instructions warn that results are untrusted data")
+})
+
+await check("O3b", "reuse detection (MCP-SEC-01): a superseded refresh token is invalid_grant and ends the whole grant family", async () => {
+  const cc = await newConnectCode("read_only")
+  const go = browser()
+  const { verifier, challenge } = pkce(), state = rid()
+  const page = await go("GET", authorizeUrl(CLAUDE.id, CLAUDE.redirect, challenge, state))
+  assert(page.status === 200, `authorize ${page.status}`)
+  const red = await go("POST", "/authorize/code", { s: field(page.text, "s"), csrf: field(page.text, "csrf"), code: cc.connect_code })
+  let loc = red.location
+  if (loc && !/^https?:/.test(loc)) {
+    const next = await go("GET", loc)
+    loc = next.text.includes('name="decision"') ? (await go("POST", "/authorize/consent", { s: field(next.text, "s"), csrf: field(next.text, "csrf"), decision: "approve" })).location : next.location
+  }
+  const u = new URL(loc ?? "about:blank")
+  const t = await tokenCall({ grant_type: "authorization_code", code: u.searchParams.get("code"), redirect_uri: CLAUDE.redirect, client_id: CLAUDE.id, code_verifier: verifier, resource: GW })
+  assert(t.status === 200 && t.json?.refresh_token, `token ${t.status}`)
+  const r1 = await tokenCall({ grant_type: "refresh_token", refresh_token: t.json.refresh_token, client_id: CLAUDE.id, resource: GW })
+  const r2 = await tokenCall({ grant_type: "refresh_token", refresh_token: r1.json?.refresh_token, client_id: CLAUDE.id, resource: GW })
+  assert(r1.status === 200 && r2.status === 200, `rotation ${r1.status} ${r2.status}`)
+  assert((await rpc(r2.json.access_token, "initialize", INIT)).status === 200, "the newest access token works before the replay")
+  const old = await tokenCall({ grant_type: "refresh_token", refresh_token: t.json.refresh_token, client_id: CLAUDE.id, resource: GW })
+  assert(old.status === 400 && old.json?.error === "invalid_grant", `superseded refresh token ${old.status} ${old.json?.error}`)
+  const live = await tokenCall({ grant_type: "refresh_token", refresh_token: r2.json.refresh_token, client_id: CLAUDE.id, resource: GW })
+  assert(live.status === 400 && live.json?.error === "invalid_grant", `the family's newest refresh token after reuse ${live.status}`)
+  assert((await rpc(r2.json.access_token, "initialize", INIT)).status === 401, "the family's access token is dead after reuse")
 })
 
 /* tools/list compatibility baseline */

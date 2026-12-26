@@ -27,6 +27,7 @@ import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bi
 export { AuthzClaim } from "./claim"
 import { activateOnExchange } from "./activation"
 import { withConsistentKv } from "./consistent-kv"
+import { withRotation } from "./refresh-rotation"
 import { gate, grantSeen, logGate, recordMiss, tokenEndpointGate } from "./bearer-check"
 import { capacityGate, countDo, countMiss, flushUsage, tokenCheckEvent } from "./monitor"
 
@@ -440,7 +441,8 @@ export default {
           if (refused) return refused
           // The caller's IP travels to Core signed (activation at code exchange).
           const reqEnv: Env = { ...env, REQUEST_CLIENT_IP: request.headers.get("cf-connecting-ip") }
-          return g.authorizationServer.fetch(request, reqEnv, ctx)
+          // Refresh races and retries get one response; a revoked grant answers invalid_grant (refresh-rotation.ts).
+          return withRotation(env, request, () => g.authorizationServer.fetch(request.clone(), reqEnv, ctx))
         })
       }
       default:
