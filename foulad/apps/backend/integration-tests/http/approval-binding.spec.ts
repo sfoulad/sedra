@@ -133,6 +133,24 @@ medusaIntegrationTestRunner({
         expect((await approve(await propose("catalog.products.update", { id, images: [url("d")] }))).status).toBe("executed")
       })
 
+      it("product publishing: a price a person approved keeps the request, a variant added since does not", async () => {
+        const make = async (title: string) => {
+          const made = await ok(owner(), "catalog.products.create", { title, status: "draft", variants: [{ price: 7 }] })
+          const id = made.data.id ?? made.data.product?.id
+          const got = await ok(owner(), "catalog.products.get", { id })
+          return { id, variant: (got.data.variants ?? got.data.product.variants)[0].id }
+        }
+        const lamp = await make("Lamp")
+        const publish = await propose("catalog.products.update", { id: lamp.id, status: "published" })
+        const price = await propose("catalog.prices.bulk_update", { changes: [{ variant_id: lamp.variant, amount: 1 }] })
+        expect((await approve(price)).status).toBe("executed")
+        expect((await approve(publish)).status).toBe("executed")
+        const mat = await make("Mat")
+        const stale = await propose("catalog.products.update", { id: mat.id, status: "published" })
+        await ok(ai(), "catalog.variants.create", { product_id: mat.id, title: "Large", price: 99 })
+        await refusedAsChanged(stale)
+      })
+
       it("bulk price change: a price moved after the request is not overwritten", async () => {
         const made = await ok(owner(), "catalog.products.create", { title: "Dates", variants: [{ price: 2 }] })
         const product = await ok(owner(), "catalog.products.get", { id: made.data.id })
