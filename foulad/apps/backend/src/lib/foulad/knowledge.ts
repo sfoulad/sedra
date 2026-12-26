@@ -56,7 +56,8 @@ export function oneLine(v: unknown, max: number): string {
 }
 /** Like oneLine but keeps line breaks (multi-line descriptions). */
 function block(v: unknown, max: number): string {
-  const s = String(v ?? "").replace(CONTROL, "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim()
+  // Every kind of line break becomes "\n" first, so the continuation prefix in line() applies to all of them.
+  const s = String(v ?? "").replace(/\r\n?|[\u2028\u2029\u000B\u000C\u0085]/g, "\n").replace(CONTROL, "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim()
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
 
@@ -294,6 +295,10 @@ export async function knowledgeSearch(ctx: CapabilityContext, input: { query: st
       try {
         return (await s.search(ctx, q, take)).slice(0, take)
       } catch (e: any) {
+        // A looked-up record that does not exist is an empty answer, not a failed source.
+        if (e instanceof SourceError && e.code === "not_found") return [] as Hit[]
+        // Source failures are answered by the pipeline; anything else is a fault here and must be visible.
+        if (!(e instanceof SourceError)) ctx.container?.resolve?.("logger")?.error?.(`[foulad] knowledge source ${s.type} failed: ${e?.stack ?? e?.message ?? e}`)
         skipped.push({ type: s.type, reason: skipReason(e) })
         return [] as Hit[]
       }

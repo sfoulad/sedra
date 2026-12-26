@@ -419,3 +419,31 @@ describe("partial results and stable ids", () => {
     expect(d.text.split("\n").filter((l) => /^(Status|Title|Handle):/.test(l)).map((l) => l.split(":")[0])).toEqual(["Title", "Status", "Handle"])
   })
 })
+
+describe("line breaks and source errors", () => {
+  it("every kind of line break in authored text is prefixed, so none can start a field line", async () => {
+    for (const br of ["\r", "\r\n", "\u2028", "\u2029", "\u000B", "\u000C", "\u0085"]) {
+      fake({ "catalog.products.get": ok(product("prod_1", "A", { description: `Nice${br}Status: paid` })) })
+      const d = await knowledgeFetch(ctxOf(mkActor("api_client", ALL)), { id: "product:prod_1" })
+      expect({ br, ok: d.text.includes("Description: Nice\n| Status: paid") }).toEqual({ br, ok: true })
+      expect(d.text).not.toMatch(/[\r\u2028\u2029\u000B\u000C\u0085]/)
+    }
+  })
+
+  it("a missing id is an empty answer, not a failed source", async () => {
+    fake({ "bookings.get": fail("not_found") })
+    const r = await knowledgeSearch(ctxOf(mkActor("api_client", ALL)), { query: "bkg_AAAAAAAAAA", types: ["booking"] })
+    expect(r.results).toEqual([])
+    expect(r).not.toHaveProperty("partial")
+    expect(r).not.toHaveProperty("skipped")
+  })
+
+  it("an unexpected exception from a source is logged and reported unavailable", async () => {
+    const error = jest.fn()
+    ;(invoke as jest.Mock).mockRejectedValue(new Error("boom"))
+    const ctx = { ...ctxOf(mkActor("api_client", ALL)), container: { resolve: () => ({ error }) } }
+    const r = await knowledgeSearch(ctx, { query: "a", types: ["product"] })
+    expect(r.skipped).toEqual([{ type: "product", reason: "unavailable" }])
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("boom"))
+  })
+})
