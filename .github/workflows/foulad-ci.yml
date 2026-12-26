@@ -273,6 +273,9 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: foulad/apps/backend/package-lock.json }
       - run: npm install -g npm@11.19.1
       - run: npm ci --no-audit --no-fund
+      # storefront-shopper-auth-e2e.spec.ts bundles the storefront Worker and drives it against this job's Core.
+      - run: npm ci --no-audit --no-fund
+        working-directory: foulad/apps/storefront
       # The integration runner loads the application from src (no build needed). Scheduled jobs are off in the test server
       # (integration-tests/setup.js sets SEDRA_DISABLE_SCHEDULED_JOBS=1; a production runtime ignores it).
       - name: Integration tests (HTTP, throwaway database), shard ${{ matrix.shard }}/8
