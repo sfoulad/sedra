@@ -57,6 +57,8 @@ export const VALIDATION_CODES: Record<string, CodeInfo> = {
   unknown_reference: e("data_integrity", "A product, category or service that is not this business's"),
   // Accessibility
   contrast_insufficient: e("accessibility", "Text or a button label would not reach 4.5:1 contrast"),
+  unapproved_font: e("accessibility", "A font outside the approved list (website.design.get)", "ai_assisted"),
+  control_not_visible: e("accessibility", "A button colour or appearance that would not stand out from its background (3:1)", "ai_assisted"),
   // Advisory (warnings)
   text_too_long: w("mobile_first", "Text longer than the mobile-first recommendation (still within the schema maximum)"),
   too_many_items: w("mobile_first", "More sections or items than recommended (carousel, featured, FAQ, gallery, features)"),

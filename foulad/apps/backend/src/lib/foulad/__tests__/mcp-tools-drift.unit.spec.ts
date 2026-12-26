@@ -36,7 +36,7 @@ const REVIEWED_IDEMPOTENT_WRITES = [
   "orders_delivery_mark_delivered", "orders_note_update", "orders_ready", "participation_listings_unpublish",
   "promotions_delete", "promotions_set_status", "promotions_update", "storefront_content_update",
   "subscription_cancel", "support_ai_set", "support_conversations_update", "support_drafts_discard",
-  "support_messages_update", "support_settings_set", "website_discard_draft", "website_publish", "website_republish",
+  "support_messages_update", "support_settings_set", "website_design_update", "website_discard_draft", "website_publish", "website_republish",
   "website_rollback", "website_schedule_cancel", "website_schedule_publish", "website_unpublish",
   "website_update_draft",
 ]
