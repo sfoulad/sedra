@@ -15,6 +15,9 @@ export const ALL_SCOPES = [
   "orders:read",
   "orders:write",
   "customers:read",
+  // Customer record writes and proposals (2026-12-25): classification, business customers, contact, consent and notes.
+  // Deliberately separate from customers:read; connections approved earlier do not hold it until their owner adds it.
+  "customers:write",
   "promotions:read",
   "promotions:write",
   "reports:read",
@@ -34,6 +37,9 @@ export const READ_ONLY_SCOPES: Scope[] = ALL_SCOPES.filter((s) => s.endsWith(":r
 
 /** Scopes of functionality behind a release flag (feature-flags.ts): not offered or granted while it is off. */
 export const WORKSPACE_SCOPES: readonly Scope[] = ["memory:read", "memory:write"]
+/** A credential whose every scope is a read scope. It never runs or proposes a change (pipeline.ts, merchant-only.ts). */
+export const readOnlyCredential = (actor: Pick<Actor, "type" | "scopes">) =>
+  actor.type === "api_client" && actor.scopes !== "*" && actor.scopes.every((s) => s.endsWith(":read"))
 /** Scopes only people hold (app sessions carry every scope); never offered or granted to credentials. */
 export const PEOPLE_ONLY_SCOPES: readonly Scope[] = ["platform:write"]
 /** Scopes a credential may be granted: every scope except the people-only ones. */

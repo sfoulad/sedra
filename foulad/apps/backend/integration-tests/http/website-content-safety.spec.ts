@@ -164,6 +164,32 @@ medusaIntegrationTestRunner({
         }
       })
 
+      it("a published low-contrast palette stays usable after a database round trip", async () => {
+        const c = getContainer()
+        const row: any = await site()
+        const colors = { ...row.draft.branding.colors, background: "#ffffff", surface: "#ffffff", text: "#cccccc", muted: "#dddddd" }
+        const older = { ...row.draft, branding: { ...row.draft.branding, colors } }
+        await writeSiteJson(c, row.id, { draft: older, published: older })
+        expect((await app("draft", { announcement: { en: "Open today" } })).status).toBe(200)
+        // The whole branding block sent back unchanged, keys in the client's own order, is accepted too.
+        expect((await app("draft", { branding: { ...older.branding, colors } })).status).toBe(200)
+        expect((await app("publish", {})).status).toBe(200)
+        // A different unreadable palette is still refused.
+        expect((await app("draft", { branding: { ...older.branding, colors: { ...colors, text: "#cdcdcd" } } })).status).toBe(400)
+      })
+
+      it("an assistant cannot hide or empty a published legal page", async () => {
+        const page = (section: any) => ({ pages: [{ slug: "refund-policy", title: { en: "Refunds" }, sections: [section] }] })
+        expect((await app("draft", page({ type: "text", body: { en: "Merchant text" } }))).status).toBe(200)
+        expect((await app("publish", {})).status).toBe(200)
+        for (const s of [{ type: "text", hidden: true, body: { en: "Merchant text" } }, { type: "text", title: { en: "Refunds" }, body: {} }]) {
+          for (const r of [await agent("website.update_draft", { patch: page(s) }), await app("draft", page(s))]) {
+            expect(r.status).toBe(400)
+            expect(codes(r)).toEqual(["protected_content"])
+          }
+        }
+      })
+
       it("media replacement changes whole image values only, needs a manager and follows the same rules", async () => {
         const from = await asset("from")
         const to = await asset("to")

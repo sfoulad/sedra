@@ -11,7 +11,7 @@ test("legal links: the merchant's own pages and links, else the platform's terms
   assert.deepEqual(N.legalLinks({}, "en").map((n) => n.href), ["https://sedra.one/terms", "https://sedra.one/privacy"])
   const site = {
     navigation: { footer: [{ label: { en: "Privacy", ar: "الخصوصية" }, href: "/pages/data" }] },
-    pages: [{ slug: "refunds", title: { en: "Refunds" }, sections: [{ type: "text" }] }, { slug: "terms", title: { en: "Terms" }, sections: [] }],
+    pages: [{ slug: "refunds", title: { en: "Refunds" }, sections: [{ type: "text" }] }, { slug: "terms", title: { en: "Terms" }, sections: [{ type: "text", hidden: true }] }],
   }
   assert.deepEqual(N.legalLinks(site, "en").map((n) => n.href), ["https://sedra.one/terms", "/pages/data", "/pages/refunds"])
 })

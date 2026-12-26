@@ -150,7 +150,7 @@ defineCapability({
   name: "website.preview_link",
   title: "Preview the website draft",
   description: "Creates a private 24-hour link that shows the unpublished draft exactly as customers would see it. Share it with the owner to review before publishing. With theme_id it shows that theme built from the business's real products and categories, without changing the draft; only the Sedra theme or the website's own theme can be previewed (theme_retired otherwise).",
-  action: "write", scope: "storefront:read", minRole: "manager", tenantScoped: true,
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({ theme_id: z.string().max(40).optional(), theme_version: z.number().int().min(1).optional() }).strict(),
   handler: async (ctx, i) => {
     const t = await createPreviewToken(ctx.container, ctx.tenantId!, { theme_id: i.theme_id, theme_version: i.theme_version })
@@ -202,8 +202,10 @@ defineCapability({
   preview: async (ctx, i) => professionalDraft(ctx.container, ctx.tenantId!, i),
   handler: async (ctx, i) => {
     if (i.theme_id && !themeOf(i.theme_id)) throw new FouladError("invalid_input", "Unknown theme")
+    // The template is built from the current draft: an edit saved while it is being built is a conflict, not overwritten.
+    const read = draftRevision((await getSite(ctx.container, ctx.tenantId!)).draft)
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
-    const r = await updateDraft(ctx.container, ctx.tenantId!, p.draft as any, p.theme_id, i.if_revision, changedBy(ctx))
+    const r = await updateDraft(ctx.container, ctx.tenantId!, p.draft as any, p.theme_id, i.if_revision ?? read, changedBy(ctx))
     return { theme_id: p.theme_id, facts_used: p.facts_used, sections: p.draft.home.sections.map((x: any) => x.type), warnings: r.warnings, draft_revision: r.revision }
   },
 })

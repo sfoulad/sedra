@@ -66,8 +66,9 @@ async function linkIssues(c: C, tenantId: string, cfg: unknown, trusted: unknown
 export const READABLE_MIN = 3
 export function readabilityIssues(colors: any, trusted: unknown[] = []): DraftIssue[] {
   if (!colors || typeof colors !== "object") return []
-  const same = JSON.stringify(colors)
-  if (trusted.some((t: any) => JSON.stringify(t?.branding?.colors) === same)) return []
+  // Compared key by key: the database (jsonb) does not keep the order of keys.
+  const same = (other: any) => !!other && [...new Set([...Object.keys(colors), ...Object.keys(other)])].every((k) => colors[k] === other[k])
+  if (trusted.some((t: any) => same(t?.branding?.colors))) return []
   const out: DraftIssue[] = []
   for (const fg of ["text", "muted"]) for (const bg of ["background", "surface"]) {
     if (!/^#[0-9a-fA-F]{6}$/.test(colors[fg]) || !/^#[0-9a-fA-F]{6}$/.test(colors[bg])) continue
@@ -91,12 +92,15 @@ const LEGAL = {
   refund: /refund|return|exchange|الاسترجاع|الإرجاع|الاستبدال/i,
 }
 const footerLinks = (cfg: any): any[] => cfg?.navigation?.footer ?? []
-const legalPages = (cfg: any): any[] => (cfg?.pages ?? []).filter((p: any) => p.sections?.length)
+const written = (v: any): boolean => (typeof v === "string" ? !!v.trim() : !!v && typeof v === "object" && Object.values(v).some(written))
+/** A page a shopper can read: at least one section that is not hidden and carries text (a heading alone is not a notice). */
+const readable = (s: any) => !s.hidden && [s.body, s.text, s.subtitle, ...(s.items ?? []).map((i: any) => [i.a, i.text, i.quote])].some(written)
+const legalPages = (cfg: any): any[] => (cfg?.pages ?? []).filter((p: any) => p.sections?.some(readable))
 const covers = (re: RegExp, x: any) => [x.href, x.slug, x.label?.en, x.label?.ar, x.title?.en, x.title?.ar].some((v) => typeof v === "string" && re.test(v))
 
 /**
  * Published legal notices are never stripped: a terms, privacy or refund page or footer link that is live may be renamed
- * or replaced, not removed. An AI-assisted change must also keep the published addresses (a person may move them).
+ * or replaced, not removed, hidden or emptied. An AI-assisted change must also keep the published addresses (a person may move them).
  * With `current` (a draft edit) only what this edit removes is reported, so an older draft stays editable.
  */
 export function legalIssues(next: any, published: any, o: { automated?: boolean; current?: any } = {}): DraftIssue[] {

@@ -59,7 +59,7 @@ Exactly one shape, from `website.validate_draft` and the `update_draft` dry run:
 | --- | --- | --- |
 | Content safety | No HTML, CSS, scripts, templates, executable URLs, control or invisible characters; no invented testimonials | `unsafe_markup`, `unsafe_url`, `unsafe_css`, `unsafe_template`, `unsafe_character`, `forbidden_key`, `section_not_generatable` |
 | Links (everyone) | No `//host`, backslash or user name in an address; sign-in, account, cart and checkout links stay on this store | `link_not_allowed`, `protected_link` |
-| Legal notices | Published terms, privacy and refund pages and footer links are never removed (AI also keeps their addresses) | `protected_content` |
+| Legal notices | Published terms, privacy and refund pages and footer links are never removed, hidden or left without text (AI also keeps their addresses) | `protected_content` |
 | Readability | `text` and `muted` at least 3:1 on `background` and `surface`, for every writer | `contrast_insufficient` |
 | Links (AI) | Store paths or the business's own domains (https, no port); no other sites, `mailto:` or `tel:` | `link_not_allowed` |
 | Media | Images only from the media library (use `image_media_id` / `media_id`) | `unknown_media`, `url_not_in_media_library` |
