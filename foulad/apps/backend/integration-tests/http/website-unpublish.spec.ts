@@ -12,6 +12,7 @@ import { APP_ACCESS_MODULE } from "../../src/modules/app-access"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { BUSINESS_MODULE } from "../../src/modules/business"
 
+const revisionOf = (s: any) => draftRevision(s.draft, s.theme_id)
 jest.setTimeout(300 * 1000)
 
 const sha = (v: unknown) => crypto.createHash("sha256").update(JSON.stringify(v ?? null)).digest("hex")
@@ -204,7 +205,7 @@ medusaIntegrationTestRunner({
 
       it("scheduled publish: voided by unpublish, refused while offline, and voided by the job if it races", async () => {
         const c = getContainer()
-        const rev = draftRevision((await getSite(c, ctx.t.id)).draft)
+        const rev = revisionOf(await getSite(c, ctx.t.id) as any)
         const sch = await schedulePublish(c, ctx.t.id, `user:${ctx.owner}`, { run_at: new Date(Date.now() + 3600e3).toISOString(), if_revision: rev })
         const dry = await api.post(`${P("offco")}/unpublish`, { dry_run: true }, H(ctx.tok_owner))
         expect(dry.data.preview.will_void_schedule_id).toBe(sch.schedule!.id)

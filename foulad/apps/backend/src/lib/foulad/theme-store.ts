@@ -5,7 +5,7 @@ import { FouladError } from "./errors"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { CATALOGUE, LATEST, MANIFESTS, manifestOf, type ThemeManifestT } from "./themes"
 import { isStudioTheme } from "./website-studio"
-import { checkCompat, DEFAULT_THEME_ID, draftRevision, getSite, isThemeSelectable, publish, SiteConfig, themeOf } from "./website"
+import { checkCompat, DEFAULT_THEME_ID, draftRevision, getSite, isThemeSelectable, publish, sameScheduledDraft, SiteConfig, themeOf } from "./website"
 
 /**
  * Theme Store v1 (D4): the catalogue (list, get), favourites and scheduled publishing. Themes are repo data
@@ -130,7 +130,7 @@ export async function getSchedule(c: C, tenantId: string) {
   const site = await getSite(c, tenantId)
   const rows = await c.resolve(WEBSITE_MODULE).listWebsiteSchedules({ tenant_id: tenantId }, { take: 10, order: { created_at: "DESC" } })
   const cur = rows.find((r: any) => r.state === "scheduled") ?? null
-  return { schedule: view(cur, draftRevision(site.draft), site.theme_id), recent: rows.filter((r: any) => r !== cur).map((r: any) => view(r)) }
+  return { schedule: view(cur, cur && sameScheduledDraft(cur.draft_revision, site.draft, site.theme_id) ? cur.draft_revision : draftRevision(site.draft, site.theme_id), site.theme_id), recent: rows.filter((r: any) => r !== cur).map((r: any) => view(r)) }
 }
 
 /** Checks everything publish() would check, so a schedule is refused now rather than failing later. */
@@ -165,7 +165,7 @@ export async function schedulePublish(c: C, tenantId: string, by: string, i: { r
   if (at.getTime() < now.getTime() + SCHEDULE_MIN_LEAD_MS) throw new FouladError("invalid_input", "Schedule at least 5 minutes ahead; publish now instead", { reason: "run_at_too_soon" })
   if (at.getTime() > now.getTime() + SCHEDULE_MAX_LEAD_MS) throw new FouladError("invalid_input", "Schedule at most 90 days ahead", { reason: "run_at_too_far" })
   const site = await getSite(c, tenantId)
-  const revision = draftRevision(site.draft)
+  const revision = draftRevision(site.draft, site.theme_id)
   if (i.if_revision !== revision) throw new FouladError("conflict", "The website draft changed since you read it. Review it again before scheduling.", { reason: "revision_conflict", current_revision: revision })
   // An offline website comes back only by a person's decision (website.republish or publish), never on a timer.
   if (site.published && site.unpublished_at) throw new FouladError("conflict", "The website is offline. Bring it back online or publish now instead of scheduling.", { reason: "website_unpublished" })
@@ -233,7 +233,7 @@ async function voidSchedule(c: C, s: any, from: string) {
 export async function voidStaleSchedule(c: C, site: any) {
   try {
     const [s] = await c.resolve(WEBSITE_MODULE).listWebsiteSchedules({ tenant_id: site.tenant_id, state: "scheduled" }, { take: 1 })
-    if (s && (draftRevision(site.draft) !== s.draft_revision || site.theme_id !== s.theme_id)) await voidSchedule(c, s, "scheduled")
+    if (s && (!sameScheduledDraft(s.draft_revision, site.draft, site.theme_id) || site.theme_id !== s.theme_id)) await voidSchedule(c, s, "scheduled")
   } catch (e: any) {
     c.resolve("logger")?.warn?.(`[sedra] schedule void check failed: ${e?.message ?? e}`)
   }

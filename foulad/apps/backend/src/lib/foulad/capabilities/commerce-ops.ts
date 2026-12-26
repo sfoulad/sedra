@@ -383,10 +383,10 @@ defineCapability({
   handler: async (ctx, input) => {
     const site = await getSite(ctx.container, ctx.tenantId!)
     const patch = storefrontContentPatch(site.draft, input)
-    const v = await draftOutcome(ctx, { patch, if_revision: draftRevision(site.draft) })
+    const v = await draftOutcome(ctx, { patch, if_revision: draftRevision(site.draft, site.theme_id) })
     if (!v.valid) throw new FouladError("invalid_input", "The website change did not pass validation", { reason: "draft_validation_failed", issues: v.issues, warnings: v.warnings })
     const assisted = effectiveAssistedBy(ctx.actor)
-    const r = await updateDraft(ctx.container, ctx.tenantId!, v.normalized_patch as Record<string, unknown>, undefined, draftRevision(site.draft), { ...changedBy(ctx), ...(assisted ? { assisted_by: assisted } : {}) })
+    const r = await updateDraft(ctx.container, ctx.tenantId!, v.normalized_patch as Record<string, unknown>, undefined, draftRevision(site.draft, site.theme_id), { ...changedBy(ctx), ...(assisted ? { assisted_by: assisted } : {}) })
     const d: any = r.site.draft
     return { content: contentView(d), theme_colors: d?.branding?.colors, applies_to: "draft", published: false, draft_revision: r.revision, warnings: v.warnings, note: "Saved to the website draft. It goes live when the draft is published (website.publish)." }
   },

@@ -1,4 +1,5 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { assertStudio, studioEnabled } from "./website-studio-access"
 import crypto from "crypto"
 import { z } from "zod"
 import { WEBSITE_MODULE } from "../../modules/website"
@@ -164,20 +165,28 @@ function defaultConfig(t: any, theme: Theme): SiteConfigT {
 const JSON_COLS = new Set(["draft", "published", "draft_changed_by"])
 /** What a draft write was computed from. */
 export type DraftBase = { draft: unknown; theme_id: string }
-const revisionConflict = (draft: unknown) => new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(draft) })
+const revisionConflict = (site: { draft: unknown; theme_id: string }) => new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(site.draft, site.theme_id) })
 export async function writeSiteJson(c: C, siteId: string, cols: { draft?: unknown; published?: unknown }, rest: Record<string, unknown> = {}, expect?: DraftBase) {
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const json: Record<string, unknown> = { ...cols }
   if ("draft_changed_by" in rest) { json.draft_changed_by = rest.draft_changed_by; delete rest.draft_changed_by }
+  const others = { ...rest }
+  const sets: string[] = [], values: unknown[] = []
   for (const [k, v] of Object.entries(json)) {
     if (v === undefined || !JSON_COLS.has(k)) continue
+    sets.push(`"${k}" = ?::jsonb`)
+    values.push(v === null ? null : JSON.stringify(v))
+  }
+  // The theme goes in the same statement: a draft is never left with another draft's theme.
+  if (sets.length) for (const k of ["theme_id", "theme_version"]) if (others[k] !== undefined) { sets.push(`"${k}" = ?`); values.push(others[k]); delete others[k] }
+  if (sets.length) {
     // `expect` is compare-and-swap for the draft: written only while the row still holds the draft and theme that were
-    // read, so a concurrent edit is never overwritten. The draft is the first column written, so a miss writes nothing.
-    const guard = k === "draft" && expect ? expect : null
-    const r = await pg.raw(`update foulad_website set "${k}" = ?::jsonb, updated_at = now() where id = ?${guard ? " and draft = ?::jsonb and theme_id = ?" : ""} returning id`, [v === null ? null : JSON.stringify(v), siteId, ...(guard ? [JSON.stringify(guard.draft), guard.theme_id] : [])])
+    // read, so a concurrent edit is never overwritten and a miss writes nothing.
+    const guard = cols.draft !== undefined && expect ? expect : null
+    const r = await pg.raw(`update foulad_website set ${sets.join(", ")}, updated_at = now() where id = ?${guard ? " and draft = ?::jsonb and theme_id = ?" : ""} returning id`, [...values, siteId, ...(guard ? [JSON.stringify(guard.draft), guard.theme_id] : [])])
     if (guard && !(r.rows ?? r).length) return null
   }
-  if (Object.keys(rest).length) await c.resolve(WEBSITE_MODULE).updateWebsites({ id: siteId, ...rest })
+  if (Object.keys(others).length) await c.resolve(WEBSITE_MODULE).updateWebsites({ id: siteId, ...others })
   const [site] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: siteId }, { take: 1 })
   // A scheduled publish approved one frozen draft: editing the draft (or its theme) voids it now, not at run time.
   if (cols.draft !== undefined || "theme_id" in rest) await require("./theme-store").voidStaleSchedule(c, site)
@@ -210,8 +219,16 @@ export function checkCompat(theme: Theme, cfg: SiteConfigT, active: Set<string>)
   return problems
 }
 
-/** Short fingerprint of a draft: clients send it back as if_revision so concurrent edits never overwrite each other. */
-export const draftRevision = (draft: unknown) => sha(JSON.stringify(draft ?? null)).slice(0, 16)
+/**
+ * Short fingerprint of what a draft publishes as: its configuration AND its theme, so a theme-only switch is a new
+ * revision. Clients send it back as if_revision so concurrent edits never overwrite each other or publish unreviewed.
+ */
+export const draftRevision = (draft: unknown, themeId: string | null | undefined) => sha(JSON.stringify([themeId ?? null, draft ?? null])).slice(0, 16)
+/**
+ * A scheduled publish's frozen draft still matches. Rows written before the theme was part of the revision hold the
+ * configuration-only fingerprint; callers compare theme_id separately, so those stay valid.
+ */
+export const sameScheduledDraft = (revision: string, draft: unknown, themeId: string) => revision === draftRevision(draft, themeId) || revision === sha(JSON.stringify(draft ?? null)).slice(0, 16)
 
 /** Replaces the draft (partial top-level keys allowed: { branding }, { home }, { pages } …). Validated; never published. */
 /** Every section and navigation item gets a stable id (kept across edits) so editors can reorder and delete safely. */
@@ -235,7 +252,7 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   // Without if_revision the patch is merged again onto the newer draft when another edit landed in between.
   for (let attempt = 0; ; attempt++) {
     const site = await getSite(c, tenantId)
-    if (ifRevision && ifRevision !== draftRevision(site.draft)) throw revisionConflict(site.draft)
+    if (ifRevision && ifRevision !== draftRevision(site.draft, site.theme_id)) throw revisionConflict(site)
     const theme = themeOf(themeId ?? site.theme_id)
     if (!theme) throw new FouladError("invalid_input", "Unknown theme")
     if (themeId) assertThemeSelectable(site, themeId)
@@ -244,8 +261,8 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
     withIds(merged.data)
     const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
     const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) }, { draft: site.draft, theme_id: site.theme_id })
-    if (updated) return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
-    if (attempt >= 4) throw revisionConflict((await getSite(c, tenantId)).draft)
+    if (updated) return { site: updated, warnings: problems, revision: draftRevision(updated.draft, updated.theme_id) }
+    if (attempt >= 4) throw revisionConflict(await getSite(c, tenantId))
   }
 }
 
@@ -295,8 +312,11 @@ async function assertPublishAllowed(c: C, tenantId: string, site: any) {
 export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string }, reviewed?: string) {
   const site = await getSite(c, tenantId)
   // `reviewed` is the draft_revision the publish was compared at: what is read here is exactly what gets published.
-  if (reviewed && draftRevision(site.draft) !== reviewed) throw revisionConflict(site.draft)
-  if (expected && (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id)) {
+  if (reviewed) {
+    await assertStudio(c, tenantId)
+    if (draftRevision(site.draft, site.theme_id) !== reviewed) throw revisionConflict(site)
+  }
+  if (expected && (!sameScheduledDraft(expected.revision, site.draft, site.theme_id) || site.theme_id !== expected.theme_id)) {
     throw new FouladError("conflict", "The website draft changed after the publish was scheduled; nothing was published", { reason: "snapshot_changed" })
   }
   if (expected && site.published && site.unpublished_at) {
@@ -855,12 +875,15 @@ export function diffDraft(draft: any, published: any) {
 /** Reverts the draft to the published website ("discard changes"). With if_revision, only the draft that was reviewed. */
 export async function discardDraft(c: C, tenantId: string, changedBy?: ChangedBy, ifRevision?: string | null) {
   const site = await getSite(c, tenantId)
-  if (ifRevision && ifRevision !== draftRevision(site.draft)) throw revisionConflict(site.draft)
+  if (ifRevision) {
+    await assertStudio(c, tenantId)
+    if (ifRevision !== draftRevision(site.draft, site.theme_id)) throw revisionConflict(site)
+  }
   if (!site.published) throw new FouladError("conflict", "The website was never published; there is nothing to go back to", { reason: "never_published" })
   const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1 })
   const updated = await writeSiteJson(c, site.id, { draft: site.published }, { ...(v ? { theme_id: v.theme_id, theme_version: v.theme_version } : {}), draft_changed_by: changedBy ? { ...changedBy, at: new Date().toISOString(), action: "discarded" } : null }, ifRevision ? { draft: site.draft, theme_id: site.theme_id } : undefined)
-  if (!updated) throw revisionConflict((await getSite(c, tenantId)).draft)
-  return { draft_revision: draftRevision(updated.draft), published_version: site.published_version }
+  if (!updated) throw revisionConflict(await getSite(c, tenantId))
+  return { draft_revision: draftRevision(updated.draft, updated.theme_id), published_version: site.published_version }
 }
 
 /* ------------------------------------------------------------------ Website Studio: before and after */
@@ -882,13 +905,19 @@ export type CompareInput = { against_version?: number; include_config?: boolean;
  */
 export async function compareDraft(c: C, tenantId: string, i: CompareInput = {}) {
   const site = await getSite(c, tenantId)
-  if (i.if_revision && i.if_revision !== draftRevision(site.draft)) throw revisionConflict(site.draft)
+  const revision = draftRevision(site.draft, site.theme_id)
+  // Without Website Studio this is the plain structural diff it always was, and the new inputs are refused.
+  if (!(await studioEnabled(c, tenantId))) {
+    if (i.against_version !== undefined || i.include_config !== undefined || i.if_revision !== undefined) await assertStudio(c, tenantId)
+    return { ...diffDraft(site.draft, site.published), draft_changed_by: site.draft_changed_by ?? null, draft_revision: revision, published_version: site.published_version }
+  }
+  if (i.if_revision && i.if_revision !== revision) throw revisionConflict(site)
   const base = await baseline(c, tenantId, site, i.against_version)
   const current = !!base && base.version === site.published_version
   const changes = base ? compareSites(base, { theme_id: site.theme_id, config: site.draft }) : []
   return {
     ...diffDraft(site.draft, base?.config ?? null),
-    draft_changed_by: site.draft_changed_by ?? null, draft_revision: draftRevision(site.draft), published_version: site.published_version,
+    draft_changed_by: site.draft_changed_by ?? null, draft_revision: revision, published_version: site.published_version,
     compared_version: base?.version ?? null,
     // Only the live version can be undone change by change; an earlier version comes back whole (website.rollback).
     changes: changes.map((x) => ({ ...x, can_discard: current })),
@@ -897,8 +926,9 @@ export async function compareDraft(c: C, tenantId: string, i: CompareInput = {})
 }
 
 async function planDiscard(c: C, tenantId: string, changeId: string, ifRevision: string) {
+  await assertStudio(c, tenantId)
   const site = await getSite(c, tenantId)
-  if (ifRevision !== draftRevision(site.draft)) throw revisionConflict(site.draft)
+  if (ifRevision !== draftRevision(site.draft, site.theme_id)) throw revisionConflict(site)
   const base = await baseline(c, tenantId, site)
   if (!base) throw new FouladError("conflict", "The website was never published; there is nothing to go back to", { reason: "never_published" })
   const draft = { theme_id: site.theme_id, config: site.draft }
@@ -924,8 +954,8 @@ export async function discardChange(c: C, tenantId: string, changeId: string, if
   const themed = p.theme.id !== p.site.theme_id
   const [v] = themed ? await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: p.site.published_version }, { take: 1 }) : [null]
   const updated = await writeSiteJson(c, p.site.id, { draft: p.config }, { ...(themed ? { theme_id: p.theme.id, theme_version: v?.theme_version ?? p.theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString(), action: "discarded_change" } } : {}) }, { draft: p.site.draft, theme_id: p.site.theme_id })
-  if (!updated) throw revisionConflict((await getSite(c, tenantId)).draft)
-  return { draft_revision: draftRevision(updated.draft), published_version: p.site.published_version, discarded_change: changeId, warnings: checkCompat(p.theme, p.config, await activeModules(c, tenantId)) }
+  if (!updated) throw revisionConflict(await getSite(c, tenantId))
+  return { draft_revision: draftRevision(updated.draft, updated.theme_id), published_version: p.site.published_version, discarded_change: changeId, warnings: checkCompat(p.theme, p.config, await activeModules(c, tenantId)) }
 }
 
 /* ------------------------------------------------------------------ validate (D7; docs/contracts/apple-fm.md) */
@@ -988,7 +1018,7 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   // Generation limits from the theme manifest (the site's own manifest version when the theme is unchanged).
   const limits = limitsFor(theme ? (manifestOf(theme.id, theme.id === themeId ? row?.theme_version ?? null : null) ?? manifestOf(theme.id) ?? null) : null)
   const ai = isAiAssisted(input.assisted_by)
-  const revision = draftRevision(row?.draft ?? null)
+  const revision = draftRevision(row?.draft ?? null, row?.theme_id)
   const revisionMatches = !input.if_revision || input.if_revision === revision
   const issues: DraftIssue[] = []
   const warnings: DraftIssue[] = []

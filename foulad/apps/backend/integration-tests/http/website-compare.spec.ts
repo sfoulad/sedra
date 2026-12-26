@@ -18,7 +18,7 @@ jest.setTimeout(300 * 1000)
  */
 medusaIntegrationTestRunner({
   dbName: process.env.SEDRA_IT_DB_NAME,
-  env: {},
+  env: { WEBSITE_STUDIO_QA_BUSINESSES: "offco" },
   testSuite: ({ api, getContainer }) => {
     describe("Website compare and per-change discard", () => {
       const ctx: Record<string, any> = {}
@@ -42,7 +42,9 @@ medusaIntegrationTestRunner({
       beforeEach(async () => {
         const c = getContainer()
         const tenants: any = c.resolve(TENANT_MODULE)
+        process.env.WEBSITE_STUDIO_QA_BUSINESSES = "offco"
         const a = await provisionTenant(c, { handle: "offco", name: "Off Co" })
+        await tenants.updateTenants({ id: a.tenant.id, settings: { test_business: true } })
         await (c.resolve(BUSINESS_MODULE) as any).createEntitlementOverrides({ tenant_id: a.tenant.id, key: "features.website_publishing", value: true, reason: "test", granted_by: "test" })
         ctx.t = a.tenant
         const { result } = await createUsersWorkflow(c).run({ input: { users: [{ email: "owner@offco.test" }] } as any })
@@ -135,7 +137,7 @@ medusaIntegrationTestRunner({
           results.forEach((r, i) => (r.status === 200 ? expect(kept[i]).toBe(true) : expect([r.status, reason(r)]).toEqual([409, "revision_conflict"])))
         }
         // Two writers from one revision: exactly one wins.
-        const revision = draftRevision(await draft())
+        const revision = draftRevision(await draft(), (await getSite(c, ctx.t.id)).theme_id)
         const two = await Promise.allSettled([
           updateDraft(c, ctx.t.id, { announcement: { en: "first" } }, undefined, revision),
           updateDraft(c, ctx.t.id, { announcement: { en: "second" } }, undefined, revision),
@@ -160,6 +162,55 @@ medusaIntegrationTestRunner({
         expect(await live()).toBe(before)
         const now = (await apple.diff()).data.draft_revision
         expect((await api.post(`${P}/publish`, { if_revision: now }, H(ctx.owner))).status).toBe(200)
+      })
+
+      it("treats a theme-only switch as a new revision, so nothing unreviewed is published", async () => {
+        const c = getContainer()
+        const site = await getSite(c, ctx.t.id)
+        // An older theme with a section it supports; switching to the Sedra theme changes nothing in the configuration.
+        await (c.resolve(WEBSITE_MODULE) as any).updateWebsites({ id: site.id, theme_id: "retail", theme_version: 1 })
+        await updateDraft(c, ctx.t.id, { home: { sections: [{ id: "sec_hero", type: "hero", title: { en: "Hello" } }] } })
+        await publish(c, ctx.t.id, "test", "older theme", false)
+        const before = await live()
+        const compared = (await ai("chatgpt", "website.diff", {})).data.data.draft_revision
+        const asked = await ai("chatgpt", "website.publish", { if_revision: compared })
+        expect(asked.data.status).toBe("pending_approval")
+        const config = JSON.stringify(await draft())
+        const switched = await apple.edit({ theme_id: "sedra" })
+        expect(switched.status).toBe(200)
+        expect(JSON.stringify(await draft())).toBe(config)
+        expect(switched.data.draft_revision).not.toBe(compared)
+        const direct = await api.post(`${P}/publish`, { if_revision: compared }, H(ctx.owner))
+        expect([direct.status, reason(direct)]).toEqual([409, "revision_conflict"])
+        const decided = await api.post(`/sedra/app/approvals/${asked.data.approval_id}/decide`, { decision: "approve" }, H(ctx.owner))
+        expect(JSON.stringify(decided.data)).toContain("revision_conflict")
+        expect(await live()).toBe(before)
+        // Discarding that one change writes the theme back.
+        const back = await apple.discard({ change_id: "theme", if_revision: switched.data.draft_revision })
+        expect(back.status).toBe(200)
+        expect((await getSite(c, ctx.t.id)).theme_id).toBe("retail")
+      })
+
+      it("keeps the new behaviour off for a business without Website Studio", async () => {
+        process.env.WEBSITE_STUDIO_QA_BUSINESSES = ""
+        await apple.edit({ announcement: { en: "off" } })
+        const before = await live()
+        const plain = await apple.diff()
+        expect(plain.status).toBe(200)
+        expect(Object.keys(plain.data).sort()).toEqual(["draft_changed_by", "draft_revision", "has_changes", "home", "never_published", "pages", "published_version", "settings"])
+        const revision = plain.data.draft_revision
+        const refused = [
+          await apple.diff("?include_config=true"),
+          await apple.diff(`?if_revision=${revision}`),
+          await apple.discard({ if_revision: revision }),
+          await apple.discard({ change_id: "setting:announcement", if_revision: revision }),
+          await ai("claude", "website.discard_draft", { change_id: "setting:announcement", if_revision: revision }),
+          await ai("claude", "website.publish", { if_revision: revision }),
+          await api.post(`${P}/publish`, { if_revision: revision }, H(ctx.owner)),
+        ]
+        for (const r of refused) expect([r.status, reason(r)]).toEqual([403, "website_studio_disabled"])
+        expect(await live()).toBe(before)
+        expect((await draft()).announcement.en).toBe("off")
       })
 
       it("compares with an earlier version, which can only be restored whole", async () => {

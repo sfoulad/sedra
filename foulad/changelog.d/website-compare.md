@@ -9,5 +9,9 @@ website: before and after for the draft, undo one change at a time
   `change_id` and `if_revision`.
 - `website.publish` and `POST website/publish` (additive): optional `if_revision` binds the request, and its approval,
   to the compared draft.
+- `draft_revision` now covers the theme as well as the configuration: a theme switch is a new revision. Pending
+  scheduled publishes stay valid. A revision read before the release is refused once (read again).
+- The new compare output and inputs, `change_id`, and `if_revision` on discard and publish need Website Studio
+  (off by default; 403 `website_studio_disabled`). Elsewhere `website.diff` answers as before.
 - Draft writes are now compare-and-swap, so simultaneous edits from the app and AI assistants cannot silently
   overwrite each other.

@@ -1,3 +1,6 @@
+jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn(), vendorProductIds: jest.fn() }))
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { draftRevision, sameScheduledDraft, writeSiteJson } from "../website"
 import { compareSites, revertChange, type SiteSnapshot } from "../website-compare"
 
 const colors = { primary: "#111111", accent: "#222222", background: "#ffffff", surface: "#eeeeee", text: "#000000", muted: "#555555" }
@@ -94,5 +97,29 @@ describe("website compare", () => {
 
   it("returns null for a change that does not exist", () => {
     expect(revertChange(published(), published(), "section:home:sec_none")).toBeNull()
+  })
+})
+
+describe("draft revision and writes", () => {
+  it("changes with the theme alone, and still recognises a schedule frozen before the theme was included", () => {
+    const draft = { announcement: { en: "x" } }
+    expect(draftRevision(draft, "retail")).not.toBe(draftRevision(draft, "sedra"))
+    const legacy = require("crypto").createHash("sha256").update(JSON.stringify(draft)).digest("hex").slice(0, 16)
+    expect(sameScheduledDraft(legacy, draft, "sedra")).toBe(true)
+    expect(sameScheduledDraft(draftRevision(draft, "sedra"), draft, "sedra")).toBe(true)
+    expect(sameScheduledDraft(draftRevision(draft, "retail"), draft, "sedra")).toBe(false)
+  })
+
+  it("writes the draft and its theme in one compare-and-swap statement", async () => {
+    const statements: string[] = [], updates: unknown[] = []
+    const c = {
+      resolve: (name: string) => (name === ContainerRegistrationKeys.PG_CONNECTION
+        ? { raw: async (sql: string) => { statements.push(sql); return { rows: [] } } }
+        : { updateWebsites: async (x: unknown) => updates.push(x) }),
+    }
+    expect(await writeSiteJson(c, "site_1", { draft: { a: 1 } }, { theme_id: "retail", theme_version: 1, draft_changed_by: null }, { draft: { a: 2 }, theme_id: "sedra" })).toBeNull()
+    expect(statements).toHaveLength(1)
+    expect(statements[0]).toMatch(/set "draft" = .*"theme_id" = \?, "theme_version" = \?.* and draft = \?::jsonb and theme_id = \?/)
+    expect(updates).toEqual([])
   })
 })

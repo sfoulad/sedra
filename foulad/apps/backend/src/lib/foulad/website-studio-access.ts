@@ -1,4 +1,5 @@
 import { TENANT_MODULE } from "../../modules/tenant"
+import { FouladError } from "./errors"
 import { isTestBusiness } from "./test-business"
 
 /**
@@ -14,6 +15,11 @@ export async function studioEnabled(container: any, tenantId: string): Promise<b
   if (!list.size) return false
   const t = await container.resolve(TENANT_MODULE).retrieveTenant(tenantId).catch(() => null)
   return !!t && (list.has(t.id) || list.has(t.handle)) && isTestBusiness(t)
+}
+
+/** Refuses Website Studio behaviour (compare, per-change discard, revision-bound publish) where it is off. */
+export async function assertStudio(container: any, tenantId: string): Promise<void> {
+  if (!(await studioEnabled(container, tenantId))) throw new FouladError("forbidden", "Website Studio is not switched on for this business", { reason: "website_studio_disabled" })
 }
 
 /** The view is offered to a credential only when every business it can reach has the Studio (and it reaches at least one). */

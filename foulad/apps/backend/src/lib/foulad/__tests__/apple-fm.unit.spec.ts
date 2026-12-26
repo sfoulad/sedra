@@ -270,7 +270,7 @@ describe("validate_draft", () => {
     const { c } = container()
     const r = await validateDraft(c, "ten_qa", { patch: heroPatch(), if_revision: "0000000000000000", assisted_by: "on_device" })
     expect(r.revision_matches).toBe(false)
-    expect(r.draft_revision).toBe(draftRevision(baseDraft()))
+    expect(r.draft_revision).toBe(draftRevision(baseDraft(), "retail"))
     expect(r.warnings.map((w) => w.code)).toContain("revision_conflict")
   })
 

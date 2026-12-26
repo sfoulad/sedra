@@ -183,6 +183,9 @@ entry of `changes` has a stable `id` (`theme`, `token:<name>`, `setting:<key>`, 
 - Earlier versions are compared only; restoring one is `website.rollback` (a person approves).
 - Approve and publish: send the compared `draft_revision` as `if_revision` to `website.publish`; the approved run is
   refused once the draft changed.
+- `draft_revision` covers the draft configuration and its theme: a theme-only switch is a new revision.
+- All of the above needs Website Studio for the business (off by default; 403 `website_studio_disabled`). Without it
+  `website.diff` returns only the structural summary.
 - A stale revision is refused with 409 `revision_conflict`; publishing is never part of comparing.
 
 ## Tests

@@ -26,7 +26,12 @@ const web = {
   listThemeFavourites: async () => [],
   listWebsiteSchedules: async () => [],
 }
-const pg = { raw: async (_sql: string, args: any[]) => { row.draft = JSON.parse(args[0]); return { rows: [] } } }
+// Applies the SET list of writeSiteJson's one statement (draft, theme) to the row.
+const pg = { raw: async (sql: string, args: any[]) => {
+  const columns = [...sql.split(" where ")[0].matchAll(/"(\w+)" = \?(::jsonb)?/g)]
+  columns.forEach(([, name, json], i) => { row[name] = json && args[i] !== null ? JSON.parse(args[i]) : args[i] })
+  return { rows: [{ id: row.id }] }
+} }
 const tenants = { retrieveTenant: async () => ({ id: "ten_a", name: "Shop", industry: "cafe", default_currency_code: "bhd", settings: {} }) }
 const product = { listProductCategories: async () => [], listProducts: async () => [] }
 const c: any = { resolve: (k: string) => (k === WEBSITE_MODULE ? web : k === TENANT_MODULE ? tenants : k === Modules.PRODUCT ? product : k === ContainerRegistrationKeys.PG_CONNECTION ? pg : k === "logger" ? { warn: jest.fn() } : null) }
@@ -53,7 +58,7 @@ describe("update_draft", () => {
   })
   it("lets a site already on another theme keep updating its draft with that theme", async () => {
     onTheme("retail")
-    const r = await updateDraft(c, "ten_a", { announcement: { en: "Open late" } }, "retail", draftRevision(row.draft))
+    const r = await updateDraft(c, "ten_a", { announcement: { en: "Open late" } }, "retail", draftRevision(row.draft, row.theme_id))
     expect(r.site.theme_id).toBe("retail")
     expect(row.draft.announcement).toEqual({ en: "Open late" })
   })
