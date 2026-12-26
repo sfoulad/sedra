@@ -71,6 +71,13 @@ medusaIntegrationTestRunner({
         const branding = { ...(await site()).draft.branding, appearance: "dark", colors: { ...(await site()).draft.branding.colors, primary: "#3B82F6" } }
         expect((await invoke("website.update_draft", { patch: { branding } })).status).toBe(200)
         const before = (await site()).draft
+        // validate_draft adds the design checks only for a Website Studio business.
+        const hidden = () => invoke("website.validate_draft", { patch: { branding: { ...before.branding, colors: { ...before.branding.colors, primary: "#111111" } } } })
+        delete process.env.WEBSITE_STUDIO_QA_BUSINESSES
+        const off = await hidden()
+        expect([off.status, JSON.stringify(off.data).includes("control_not_visible")]).toEqual([200, false])
+        process.env.WEBSITE_STUDIO_QA_BUSINESSES = "qa-design"
+        expect(JSON.stringify((await hidden()).data)).toContain("control_not_visible")
         const refused = await invoke("website.apply_template", {})
         expect(refused.status).toBe(400)
         expect(JSON.stringify(refused.data)).toContain("control_not_visible")

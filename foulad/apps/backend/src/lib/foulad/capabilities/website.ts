@@ -207,7 +207,7 @@ defineCapability({
     if (i.theme_id && !themeOf(i.theme_id)) throw new FouladError("invalid_input", "Unknown theme")
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
     const issues = templateIssues(p.draft.branding)
-    if (issues.length) throw new FouladError("invalid_input", "This design would hide buttons or text with the dark appearance. Set the appearance to light (website.design.update), or keep colours that stay visible.", { reason: "draft_validation_failed", issues })
+    if (issues.length) throw new FouladError("invalid_input", "This design would hide buttons or text with the dark appearance. Set branding.appearance to light in the draft (website.update_draft), or use colours that stay visible.", { reason: "draft_validation_failed", issues })
     const r = await updateDraft(ctx.container, ctx.tenantId!, p.draft as any, p.theme_id, i.if_revision, changedBy(ctx))
     return { theme_id: p.theme_id, facts_used: p.facts_used, sections: p.draft.home.sections.map((x: any) => x.type), warnings: r.warnings, draft_revision: r.revision }
   },
