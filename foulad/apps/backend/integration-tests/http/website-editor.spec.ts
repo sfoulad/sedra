@@ -42,6 +42,9 @@ medusaIntegrationTestRunner({
         const a = await provisionTenant(c, { handle: "editco", name: "Edit Co" })
         const b = await provisionTenant(c, { handle: "otheredit", name: "Other Co" })
         Object.assign(ctx, { t: a.tenant, t2: b.tenant })
+        // Website Studio is off by default: this suite's business is a listed synthetic test business.
+        await (c.resolve(TENANT_MODULE) as any).updateTenants({ id: a.tenant.id, settings: { ...(a.tenant.settings ?? {}), test_business: true } })
+        process.env.WEBSITE_STUDIO_QA_BUSINESSES = "editco"
         const s = await getSite(c, a.tenant.id)
         await updateDraft(c, a.tenant.id, {
           home: { sections: [{ type: "hero", title: { en: "Hello", ar: "مرحبا" } }, { type: "contact" }] },
@@ -49,6 +52,16 @@ medusaIntegrationTestRunner({
           pages: [{ slug: "privacy", title: { en: "Privacy", ar: "الخصوصية" }, sections: [{ type: "text", body: { en: "We keep it safe.", ar: "نحفظها." } }] }],
         })
         ctx.AI = await assistant(a.tenant.id, "manager")
+      })
+
+      afterEach(() => { delete process.env.WEBSITE_STUDIO_QA_BUSINESSES })
+
+      it("is refused while the Studio is off for the business, and the draft is untouched", async () => {
+        delete process.env.WEBSITE_STUDIO_QA_BUSINESSES
+        const before: any = (await site()).draft
+        const r = await inv(ctx.AI, { if_revision: await rev(), operations: [{ op: "move", id: before.home.sections[1].id, index: 0 }] })
+        expect(r.data.error.details.reason).toBe("website_studio_disabled")
+        expect((await site()).draft).toEqual(before)
       })
 
       it("edits the draft, returns what undo needs, and never publishes", async () => {

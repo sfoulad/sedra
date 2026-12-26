@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
+import { studioEnabled } from "../website-studio-access"
 import { draftRevision, getSite, updateDraft } from "../website"
 import { EditorError, EditorOperation, type EditorOperationT, applyOperations, changedKeys, essentialViolations, newProtocolRelativeLinks } from "../website-editor"
 import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
@@ -13,6 +14,7 @@ type Input = { if_revision: string; operations: EditorOperationT[] }
 
 /** Everything the save would do, without saving: revision, operations, legal notices and the website validation. */
 async function plan(ctx: any, i: Input) {
+  if (!(await studioEnabled(ctx.container, ctx.tenantId!))) throw new FouladError("forbidden", "Website Studio is not switched on for this business. Use website.update_draft.", { reason: "website_studio_disabled" })
   const site = await getSite(ctx.container, ctx.tenantId!)
   const revision = draftRevision(site.draft)
   if (i.if_revision !== revision) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: revision })
