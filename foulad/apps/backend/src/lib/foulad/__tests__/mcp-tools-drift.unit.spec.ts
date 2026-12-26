@@ -31,7 +31,7 @@ const REVIEWED_IDEMPOTENT_WRITES = [
   "finance_budgets_set", "finance_cost_centers_upsert", "finance_departments_upsert", "finance_expenses_delete",
   "finance_expenses_update", "finance_purchase_orders_cancel", "finance_purchase_orders_update",
   "finance_purchases_suppliers_upsert", "inventory_levels_bulk_set", "inventory_levels_set", "locations_address_set",
-  "marketplace_vendors_set_commission", "marketplace_vendors_set_status", "media_delete", "media_replace_in_draft",
+  "marketplace_vendors_set_commission", "marketplace_vendors_set_status", "media_assign_to_draft", "media_delete", "media_replace_in_draft",
   "media_update", "orders_accept", "orders_cancel", "orders_customer_requests_update",
   "orders_delivery_mark_delivered", "orders_note_update", "orders_ready", "participation_listings_unpublish",
   "promotions_delete", "promotions_set_status", "promotions_update", "storefront_content_update",

@@ -10,7 +10,11 @@ import { sendError } from "../../../../../lib/foulad/http"
  */
 async function readBody(req: any): Promise<Buffer> {
   if (Buffer.isBuffer(req.body)) return req.body
-  if (req.body && typeof req.body === "object" && typeof req.body.data_base64 === "string") return Buffer.from(req.body.data_base64, "base64")
+  if (req.body && typeof req.body === "object" && typeof req.body.data_base64 === "string") {
+    // Decoded size is known from the string length: refuse before allocating.
+    if (Math.floor(req.body.data_base64.length * 0.75) > MAX_INPUT_BYTES) throw new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large", max_bytes: MAX_INPUT_BYTES })
+    return Buffer.from(req.body.data_base64, "base64")
+  }
   const chunks: Buffer[] = []
   let n = 0
   for await (const ch of req) {
@@ -23,9 +27,11 @@ async function readBody(req: any): Promise<Buffer> {
 
 export const PUT = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
-    const { tenantId, actor } = redeemUploadToken(req.params.token)
+    const { tenantId, actor, staging } = redeemUploadToken(req.params.token)
     const body = await readBody(req)
-    const r = await ingestImage(req.scope, actor, tenantId, body, { source: actor.type === "api_client" ? "ai" : "upload" })
+    // Assistant uploads are candidates (docs/media-artwork.md): in the library, not on the website until selected.
+    const declared = typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : null
+    const r = await ingestImage(req.scope, actor, tenantId, body, { source: actor.type === "api_client" ? "ai" : "upload", staging, declaredType: declared && !declared.startsWith("application/json") ? declared : null })
     await audit(req.scope, actor as any, tenantId, "media.upload", "write", { bytes: body.length, via: "upload_url" }, { asset_id: r.asset.id, deduplicated: r.deduplicated })
     res.setHeader("Cache-Control", "no-store")
     res.json({ ok: true, ...r })
