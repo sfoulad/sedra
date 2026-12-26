@@ -50,7 +50,9 @@ export const VALIDATION_CODES: Record<string, CodeInfo> = {
   // Media and links
   unknown_media: e("media", "The media id is not in this business's media library"),
   url_not_in_media_library: e("media", "An image URL that is not a media library asset (use a media id)"),
-  link_not_allowed: e("links", "A link that is not a store path or the business's own website", "ai_assisted"),
+  link_not_allowed: e("links", "An ambiguous link (//host, backslash, user name in the address); for AI, also any link that is not a store path or the business's own website"),
+  protected_link: e("links", "A sign-in, account, cart or checkout link that leaves this store"),
+  protected_content: e("access", "A published terms, privacy or refund page or footer link would be removed (for AI, also moved)"),
   // Data integrity
   unknown_reference: e("data_integrity", "A product, category or service that is not this business's"),
   // Accessibility

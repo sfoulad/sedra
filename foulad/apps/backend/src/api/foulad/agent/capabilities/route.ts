@@ -3,7 +3,7 @@ import { describeCapability, listEnabledCapabilities } from "../../../../lib/fou
 import { actorFromApiKey } from "../../../../lib/foulad/actor"
 import { sendError } from "../../../../lib/foulad/http"
 import { offeredTo, usableBy } from "../../../../lib/foulad/merchant-only"
-import { studioEnabledForAll } from "../../../../lib/foulad/website-studio-access"
+import { STUDIO_CAPABILITIES, studioEnabledForAll } from "../../../../lib/foulad/website-studio-access"
 
 /** GET /foulad/agent/capabilities — protocol-neutral capability catalog for the caller. */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
@@ -15,10 +15,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       ...describeCapability(c),
       usable: usableBy(actor, c),
     }))
-    // Website Studio is off by default (website-studio-access.ts): its view and design tools are usable only for listed QA businesses,
-    // and the gateway offers the view only when it is.
-    const studio = caps.filter((c) => c.usable && (c.name === "website.preview_render" || c.name.startsWith("website.design.")))
-    if (studio.length && !(await studioEnabledForAll(req.scope, Object.keys(actor.memberships ?? {})))) for (const c of studio) c.usable = false
+    // Website Studio is off by default (website-studio-access.ts): its capabilities are usable only for listed QA
+    // businesses, and the gateway offers the view only when they are.
+    const studio = await studioEnabledForAll(req.scope, Object.keys(actor.memberships ?? {}))
+    for (const c of caps) if (STUDIO_CAPABILITIES.has(c.name)) c.usable = c.usable && studio
     res.json({ actor: { id: actor.id, name: actor.name, scopes: actor.scopes, memberships: actor.memberships }, capabilities: caps })
   } catch (e) {
     sendError(res, e)
