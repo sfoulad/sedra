@@ -44,3 +44,7 @@ Sources: https://developers.openai.com/apps-sdk/reference and https://claude.com
 
 English and Arabic: connect, save an image from the conversation, choose, preview, compare, assign, approve, publish.
 Check that products, stock, bookings, checkout and sign-in are unchanged.
+
+## Activation
+
+The four capabilities above are part of Website Studio: off unless the business is listed in `WEBSITE_STUDIO_QA_BUSINESSES` and is a synthetic test business; otherwise `forbidden` with reason `website_studio_disabled`. The upload checks apply to every business.

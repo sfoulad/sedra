@@ -5,6 +5,7 @@ import { assertDeclaredType, assetView, fetchExternalImage, ingestImage } from "
 import { assignableImage, assignToSlot, cropAsset, slotsOf } from "../website-media"
 import { draftRevision, getSite, updateDraft } from "../website"
 import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
+import { studioEnabled } from "../website-studio-access"
 
 /**
  * Artwork and media integration of the Website Studio (ChatGPT, Claude, Sedra). Images go into the business's library
@@ -13,6 +14,11 @@ import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
  */
 const Alt = z.object({ en: z.string().max(200).optional(), ar: z.string().max(200).optional() }).strict()
 const assetId = z.string().min(3).max(64)
+
+/** Part of Website Studio, so off unless the business is on the synthetic QA allowlist (website-studio-access.ts). */
+async function requireStudio(ctx: any) {
+  if (!(await studioEnabled(ctx.container, ctx.tenantId))) throw new FouladError("forbidden", "Website Studio is not switched on for this business.", { reason: "website_studio_disabled" })
+}
 
 defineCapability({
   name: "media.import_attachment",
@@ -26,6 +32,7 @@ defineCapability({
   }).strict(),
   preview: async (_ctx, i) => ({ will_save: i.file.file_name ?? i.file.file_id }),
   handler: async (ctx, i) => {
+    await requireStudio(ctx)
     const f = await fetchExternalImage(i.file.download_url)
     assertDeclaredType(f.body, i.file.mime_type)
     // The temporary download link is not kept.
@@ -40,7 +47,10 @@ defineCapability({
   action: "write", scope: "storefront:write", minRole: "operator", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ id: assetId, x: z.number().min(0).max(1), y: z.number().min(0).max(1), width: z.number().gt(0).max(1), height: z.number().gt(0).max(1) }).strict(),
   preview: async (_ctx, i) => ({ will_crop: i.id }),
-  handler: async (ctx, { id, ...rect }) => cropAsset(ctx.container, ctx.actor, ctx.tenantId!, id, rect),
+  handler: async (ctx, { id, ...rect }) => {
+    await requireStudio(ctx)
+    return cropAsset(ctx.container, ctx.actor, ctx.tenantId!, id, rect)
+  },
 })
 
 defineCapability({
@@ -50,6 +60,7 @@ defineCapability({
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({}).strict(),
   handler: async (ctx) => {
+    await requireStudio(ctx)
     const s = await getSite(ctx.container, ctx.tenantId!)
     const live = new Map(slotsOf(s.published).map((x) => [x.slot, x]))
     return { draft_revision: draftRevision(s.draft), slots: slotsOf(s.draft).map((x) => ({ ...x, published_url: live.get(x.slot)?.url ?? null })) }
@@ -57,6 +68,7 @@ defineCapability({
 })
 
 async function assignment(ctx: any, i: { slot: string; asset_id: string; alt?: { en?: string; ar?: string }; if_revision: string }) {
+  await requireStudio(ctx)
   const s = await getSite(ctx.container, ctx.tenantId)
   if (i.if_revision !== draftRevision(s.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(s.draft) })
   const image = await assignableImage(ctx.container, ctx.tenantId, i.asset_id)

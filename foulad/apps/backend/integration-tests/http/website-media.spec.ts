@@ -32,7 +32,7 @@ medusaIntegrationTestRunner({
       const stored: Record<string, Buffer> = {}
       const H = (token: string) => ({ headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
       const call = (name: string, input: any, o: { as?: string; tenant?: string; dry_run?: boolean } = {}) =>
-        api.post(`/sedra/app/invoke/${name}`, { tenant: o.tenant ?? "artco", input, idempotency_key: `k-${Math.random().toString(36).slice(2)}-key`, ...(o.dry_run ? { dry_run: true } : {}) }, H(ctx[`tok_${o.as ?? "owner"}`]))
+        api.post(`/sedra/app/invoke/${name}`, { tenant: o.tenant ?? "qa-artco", input, idempotency_key: `k-${Math.random().toString(36).slice(2)}-key`, ...(o.dry_run ? { dry_run: true } : {}) }, H(ctx[`tok_${o.as ?? "owner"}`]))
       async function user(email: string) {
         const { result } = await createUsersWorkflow(getContainer()).run({ input: { users: [{ email }] } as any })
         return result[0].id as string
@@ -50,8 +50,10 @@ medusaIntegrationTestRunner({
       beforeEach(async () => {
         const c = getContainer()
         const tenants: any = c.resolve(TENANT_MODULE)
-        const a = await provisionTenant(c, { handle: "artco", name: "Art Co" })
-        const b = await provisionTenant(c, { handle: "otherart", name: "Other Art" })
+        // Website Studio is on only for listed synthetic test businesses (the "qa-" handle marks them).
+        process.env.WEBSITE_STUDIO_QA_BUSINESSES = "qa-artco,qa-otherart"
+        const a = await provisionTenant(c, { handle: "qa-artco", name: "Art Co" })
+        const b = await provisionTenant(c, { handle: "qa-otherart", name: "Other Art" })
         for (const t of [a.tenant, b.tenant]) await (c.resolve(BUSINESS_MODULE) as any).createEntitlementOverrides({ tenant_id: t.id, key: "features.website_publishing", value: true, reason: "test", granted_by: "test" })
         Object.assign(ctx, { t: a.tenant })
         ctx.owner = await user("owner@artco.test")
@@ -73,7 +75,7 @@ medusaIntegrationTestRunner({
       })
       afterEach(() => {
         Object.assign(importNet, realNet); storedMedia.read = realRead; global.fetch = realFetch
-        for (const k of Object.keys(ingest)) delete process.env[k]
+        for (const k of [...Object.keys(ingest), "WEBSITE_STUDIO_QA_BUSINESSES"]) delete process.env[k]
       })
 
       it("chat file to draft: choose, preview, assign in English and Arabic; nothing is published", async () => {
@@ -114,9 +116,16 @@ medusaIntegrationTestRunner({
         expect(cropped.data.data.asset.id).not.toBe(asset.id)
       })
 
+      it("is refused while Website Studio is off for the business", async () => {
+        delete process.env.WEBSITE_STUDIO_QA_BUSINESSES
+        for (const r of [await call("website.media.slots", {}), await attach("#010101"), await call("media.crop", { id: "med_none", x: 0, y: 0, width: 1, height: 1 }), await call("website.media.assign", { slot: "/seo/image_url", asset_id: "med_none", if_revision: "r", merchant_selected: true })]) {
+          expect(r.data.error?.details?.reason).toBe("website_studio_disabled")
+        }
+      })
+
       it("refuses another business's image, viewers, external links in the draft and SVG uploads", async () => {
         const mine = (await attach("#112233")).data.data.asset
-        const theirs = (await attach("#445566", { tenant: "otherart", as: "other" })).data.data.asset
+        const theirs = (await attach("#445566", { tenant: "qa-otherart", as: "other" })).data.data.asset
         const slots = (await call("website.media.slots", {})).data.data
         const slot = slots.slots[0].slot
         const input = { slot, alt: { en: "a", ar: "ب" }, if_revision: slots.draft_revision, merchant_selected: true }
