@@ -181,6 +181,7 @@ defineCapability({
   minRole: "manager",
   tenantScoped: true,
   input: z.object({ id: z.string() }).strict(),
+  approvalBinding: async (ctx, i) => { const v = await variantOfTenant(ctx, i.id); return { title: v.title, sku: v.sku ?? null, product_id: v.product_id } },
   preview: async (ctx, i) => {
     const v = await variantOfTenant(ctx, i.id)
     return { variant: v.title, product_id: v.product_id }

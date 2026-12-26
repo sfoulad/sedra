@@ -32,6 +32,12 @@ export async function assistedPatch(c: any, tenantId: string, i: { patch: Record
   return v.normalized_patch as Record<string, unknown>
 }
 export const changedBy = (ctx: any) => ({ type: ctx.actor.type === "api_client" ? "ai_assistant" : ctx.actor.type, id: ctx.actor.id, name: ctx.actor.name ?? null, channel: ctx.channel })
+/** What a person approving a publish reviewed: the draft as it was. */
+async function draftState(ctx: { container: any; tenantId: string | null }) {
+  const s = await getSite(ctx.container, ctx.tenantId!)
+  return { revision: draftRevision(s.draft), theme_id: s.theme_id }
+}
+
 defineCapability({
   name: "website.get", title: "Get website configuration", description: "Theme, draft configuration (branding, sections, pages, navigation, SEO) with its draft_revision, the published version, and published_state (live, unpublished = taken offline, never_published). Send draft_revision back as if_revision when editing.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true, input: z.object({}).strict(),
@@ -74,6 +80,7 @@ defineCapability({
   description: "Publishes the current draft as a new version visible to customers (an offline website comes back online with it). AI assistants only create an approval request; a person approves it in the Sedra app.",
   action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({ note: z.string().max(200).optional() }).strict(),
+  approvalBinding: (ctx) => draftState(ctx),
   preview: async (ctx) => {
     const s = await getSite(ctx.container, ctx.tenantId!)
     // Additive: publishing an offline website also brings it back online.
@@ -99,6 +106,8 @@ defineCapability({
   description: "Brings an offline website back online exactly as it was (the last published version; no new version, the draft is not published). Idempotent. AI assistants only create an approval request; a person approves it in the Sedra app.",
   action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({}).strict(),
+  // Brings back the last published version: a newer publish in between needs a new approval.
+  approvalBinding: async (ctx) => { const s = await getSite(ctx.container, ctx.tenantId!); return { published_version: s.published_version, theme_id: s.theme_id, published: s.published } },
   preview: async (ctx) => republishPreview(ctx.container, ctx.tenantId!),
   handler: async (ctx) => republish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`),
 })
@@ -206,10 +215,13 @@ defineCapability({
 defineCapability({
   name: "website.discard_draft",
   title: "Discard draft changes",
-  description: "Throws away unpublished draft changes and goes back to the published website. Supports dry_run.",
+  description: "Throws away unpublished draft changes and goes back to the published website. An assistant's call only creates an approval request when a published website has unpublished changes. Supports dry_run.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({}).strict(),
   preview: async (ctx) => { const s = await getSite(ctx.container, ctx.tenantId!); return diffDraft(s.draft, s.published) },
+  // Throwing away unpublished work (a person's included) is destructive: assistants ask, for the draft as it is now.
+  apiClientApproval: { reason: "discarding unpublished website changes", when: async (ctx) => { const s = await getSite(ctx.container, ctx.tenantId!); return !!s.published && draftRevision(s.draft) !== draftRevision(s.published) } },
+  approvalBinding: (ctx) => draftState(ctx),
   handler: async (ctx) => discardDraft(ctx.container, ctx.tenantId!, changedBy(ctx)),
 })
 
@@ -257,6 +269,7 @@ defineCapability({
   description: "Schedules the current draft, exactly as it is at if_revision, to publish at run_at (5 minutes to 90 days ahead) as a new version. Scheduling is the approval: any later edit to the draft voids it and nothing is published. Rollback works as for any version. AI assistants only create an approval request; a person approves it in the Sedra app.",
   action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({ run_at: z.string().datetime({ offset: true }), if_revision: z.string().max(32), note: z.string().max(200).optional() }).strict(),
+  approvalBinding: (ctx) => draftState(ctx),
   preview: async (ctx, i) => {
     const s = await getSite(ctx.container, ctx.tenantId!)
     return { run_at: i.run_at, theme_id: s.theme_id, revision_matches: i.if_revision === draftRevision(s.draft), diff: diffDraft(s.draft, s.published) }

@@ -202,6 +202,7 @@ defineCapability({
   description: "Deletes a draft or inactive promotion code of the selected business, with its validity campaign. A promotion that is active, or that orders already used (any order carrying the code), is refused (409): set it to inactive instead; its past use stays in promotions.performance. Sensitive: an AI assistant or integration only creates an approval request. Supports dry_run.",
   action: "sensitive", scope: "promotions:write", minRole: "manager", tenantScoped: true,
   input: z.object({ id: z.string() }).strict(),
+  approvalBinding: async (ctx, i) => { const p = await ownPromotion(ctx, i.id); return { code: p.code, status: p.status, value: Number(p.application_method?.value ?? 0) } },
   preview: async (ctx, i) => {
     const p = await ownPromotion(ctx, i.id)
     const used = (await promotionUsage(ctx.container, [p.code])).get(p.code) ?? 0
@@ -228,6 +229,13 @@ defineCapability({
   input: z.object({ id: z.string(), status: z.enum(["active", "inactive", "draft"]) }).strict(),
   // Activating a discount lowers what customers pay: needs approval for API clients (MCP-S-02 review).
   apiClientApproval: { reason: "activating a promotion", when: (_ctx, i) => i.status === "active" },
+  // Activation is approved for the discount as it was: its code, value, target and dates.
+  approvalBinding: async (ctx, i) => {
+    if (i.status !== "active") return undefined
+    const p = await ownPromotion(ctx, i.id)
+    const m = p.application_method
+    return { code: p.code, type: p.type, method: m?.type, value: Number(m?.value ?? 0), currency: m?.currency_code ?? null, target: m?.target_type ?? null, ...windowOf(p.campaign) }
+  },
   preview: async (ctx, input) => {
     if (!(await TenantScope.promotionIds(ctx.container, ctx.tenantId!)).includes(input.id)) throw new FouladError("not_found", "Promotion not found in this business")
     const [p] = await ctx.container.resolve(Modules.PROMOTION).listPromotions({ id: input.id }, { relations: ["application_method"], take: 1 })

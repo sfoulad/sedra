@@ -314,6 +314,17 @@ defineCapability({
     const [p] = await ctx.container.resolve(Modules.PRODUCT).listProducts({ id: i.id }, { select: ["id", "status"], take: 1 })
     return p?.status !== "published"
   } },
+  // Publishing is approved for the product as it was: texts, images, categories, variants and their prices.
+  approvalBinding: async (ctx, i) => {
+    if (i.status !== "published") return undefined
+    await assertScopedProduct(ctx, i.id)
+    const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product", fields: ["title", "description", "thumbnail", "metadata", "images.url", "categories.id", "variants.id", "variants.title", "variants.sku", "variants.prices.amount", "variants.prices.currency_code"], filters: { id: i.id } })
+    const p: any = data[0]
+    const by = (key: string) => (a: any, b: any) => String(a[key]).localeCompare(String(b[key]))
+    return { title: p?.title, description: p?.description ?? null, thumbnail: p?.thumbnail ?? null, metadata: p?.metadata ?? null,
+      images: (p?.images ?? []).map((x: any) => x.url).sort(), categories: (p?.categories ?? []).map((x: any) => x.id).sort(),
+      variants: [...(p?.variants ?? [])].sort(by("id")).map((v: any) => ({ id: v.id, title: v.title, sku: v.sku ?? null, prices: [...(v.prices ?? [])].sort(by("currency_code")).map((x: any) => [x.currency_code, Number(x.amount)]) })) }
+  },
   preview: async (ctx, input) => {
     await assertScopedProduct(ctx, input.id)
     return { will_update: input }
@@ -344,6 +355,12 @@ defineCapability({
   minRole: "manager",
   tenantScoped: true,
   input: z.object({ ids: z.array(z.string()).min(1).max(50) }).strict(),
+  // The products as named to the approver: a renamed or republished one is no longer what was reviewed.
+  approvalBinding: async (ctx, input) => {
+    for (const id of input.ids) await assertScopedProduct(ctx, id)
+    const products = await ctx.container.resolve(Modules.PRODUCT).listProducts({ id: input.ids }, { select: ["id", "title", "status"] })
+    return products.map((p: any) => [p.id, p.title, p.status]).sort()
+  },
   preview: async (ctx, input) => {
     for (const id of input.ids) await assertScopedProduct(ctx, id)
     const products = await ctx.container.resolve(Modules.PRODUCT).listProducts({ id: input.ids }, { select: ["id", "title", "status"] })
@@ -388,6 +405,8 @@ defineCapability({
   minRole: "manager",
   tenantScoped: true,
   input: priceChanges,
+  // The old and new price of every variant as the approver saw them: a price moved in between needs a new approval.
+  approvalBinding: async (ctx, input) => (await priceDiff(ctx, input)).map(({ prices, ...r }) => r),
   preview: async (ctx, input) => ({ changes: (await priceDiff(ctx, input)).map(({ prices, ...r }) => r) }),
   handler: async (ctx, input) => {
     const diff = await priceDiff(ctx, input)

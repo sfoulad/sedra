@@ -10,7 +10,7 @@ import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
 import { tagActAs, actAsBlocksCapability, actAsBlocksDownload } from "./act-as-audit"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
-import { CapabilityContext, getCapability, isCapabilityEnabled } from "./registry"
+import { CapabilityContext, getCapability, isCapabilityEnabled, type Capability } from "./registry"
 import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
 import { activeModules, cachedEntitlements, moduleOfCapability } from "./business-modules"
@@ -258,6 +258,8 @@ export async function invoke(
     if (g.refusal) return g.refusal
     gate = g.gate
 
+    if (opts.approvedExecution && cap.approvalBinding) await assertReviewedContent(cap, ctx, input, opts.approvedExecution.approvalId)
+
     const asProposal = !!cap.humanApproval && actor.type !== "user"
     // Partly sensitive capabilities (e.g. a price in catalog.variants.update) need approval for API clients only.
     const partGated = !opts.approvedExecution && actor.type !== "user" && !!cap.apiClientApproval && (await cap.apiClientApproval.when(ctx, input))
@@ -267,7 +269,9 @@ export async function invoke(
       return await fail(new FouladError("conflict", "The revised proposal would run without a person's approval, so it was not run or proposed. Keep the part that needs approval, or make that change directly.", { reason: "revision_not_gated", capability: cap.name }), "denied")
     }
     if ((cap.action === "sensitive" || asProposal || partGated) && !opts.approvedExecution) {
-      const preview = cap.preview ? await cap.preview(ctx, input) : null
+      const reviewed = await reviewedState(cap, ctx, input)
+      const shownPreview = cap.preview ? await cap.preview(ctx, input) : null
+      const preview = reviewed === undefined ? shownPreview : { ...((shownPreview as object | null) ?? {}), reviewed_state: reviewed }
       const approval = await gov.createApprovalRequests({
         tenant_id: tenantId!,
         vendor_id: vendorId,
@@ -330,6 +334,29 @@ export async function invoke(
     if (!(e instanceof FouladError) && !e?.type) container.resolve("logger")?.error?.(e)
     return await fail(err, "failed")
   }
+}
+
+/** Hash of the content a capability binds its approvals to, or undefined when there is nothing to bind. */
+async function reviewedState(cap: Capability<any>, ctx: CapabilityContext, input: unknown): Promise<string | undefined> {
+  const state = await cap.approvalBinding?.(ctx, input)
+  // Through JSON first: stableHash alone would hash every Date as {}.
+  return state === undefined ? undefined : stableHash(JSON.parse(JSON.stringify(state)))
+}
+
+/**
+ * The approved run applies exactly what was reviewed. A request without a recorded state (created before this check) is
+ * refused too: it cannot be shown that the content is unchanged.
+ */
+async function assertReviewedContent(cap: Capability<any>, ctx: CapabilityContext, input: unknown, approvalId: string) {
+  const now = await reviewedState(cap, ctx, input)
+  if (now === undefined) return
+  const [apr] = await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ id: approvalId }, { take: 1 })
+  if (!apr || apr.capability !== cap.name || apr.tenant_id !== ctx.tenantId) throw new FouladError("conflict", "This approval does not match the action. Nothing was changed.", { reason: "approval_needs_renewal" })
+  const was = apr.preview?.reviewed_state
+  if (was === now) return
+  throw !was
+    ? new FouladError("conflict", "This request was made before approvals recorded what was reviewed. Nothing was changed; ask for a new approval.", { reason: "approval_needs_renewal" })
+    : new FouladError("conflict", "What you reviewed has changed since this was requested. Nothing was changed; ask for a new approval.", { reason: "changed_since_request" })
 }
 
 function summarize(data: any) {

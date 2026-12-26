@@ -59,6 +59,8 @@ defineCapability({
   action: "write", scope: "orders:write", ...quoteGate, tenantScoped: true, planFeature: "quotations",
   apiClientApproval: { reason: "sending a quotation releases its prices to a customer", when: () => true },
   input: z.object({ id: Id }).strict(),
+  // The version a person saw; every save is a new version.
+  approvalBinding: async (ctx, i) => ({ version: ((await getQuotation(ctx.container, ctx.tenantId!, i.id)) as any).quotation?.version ?? null }),
   preview: async (ctx, i) => {
     const r: any = await getQuotation(ctx.container, ctx.tenantId!, i.id)
     return { quotation_id: i.id, will: "send", available: r.available, reason: r.reason ?? null, status: r.quotation?.status ?? null, version: r.quotation?.version ?? null, grand_total: r.quotation?.grand_total ?? null, currency: r.quotation?.currency ?? null }

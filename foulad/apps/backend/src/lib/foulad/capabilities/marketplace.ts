@@ -116,12 +116,13 @@ async function participationOfMarketplace(ctx: any, id: string) {
 defineCapability({
   name: "marketplace.vendors.set_status",
   title: "Suspend or reactivate a vendor",
-  description: "Suspends a vendor (its products stay listed only if you also unpublish them) or reactivates it. Suspended vendors cannot make changes.",
+  description: "Suspends a vendor (its products stay listed only if you also unpublish them) or reactivates it. Suspended vendors cannot make changes. An assistant's call only creates an approval request.",
   action: "write",
   scope: "catalog:write",
   minRole: "manager",
   tenantScoped: true,
   input: z.object({ vendor_id: z.string(), status: z.enum(["active", "suspended"]), reason: z.string().max(300).optional() }).strict(),
+  apiClientApproval: { reason: "suspending or reactivating a vendor", when: () => true },
   handler: async (ctx, input) => {
     await assertMarketplace(ctx)
     await vendorOfTenant(ctx, input.vendor_id)
