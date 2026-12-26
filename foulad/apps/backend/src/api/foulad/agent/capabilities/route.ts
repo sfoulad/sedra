@@ -3,6 +3,7 @@ import { describeCapability, listEnabledCapabilities } from "../../../../lib/fou
 import { actorFromApiKey } from "../../../../lib/foulad/actor"
 import { sendError } from "../../../../lib/foulad/http"
 import { offeredTo, usableBy } from "../../../../lib/foulad/merchant-only"
+import { studioEnabledForAll } from "../../../../lib/foulad/website-studio-access"
 
 /** GET /foulad/agent/capabilities — protocol-neutral capability catalog for the caller. */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
@@ -14,6 +15,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       ...describeCapability(c),
       usable: usableBy(actor, c),
     }))
+    // Website Studio is off by default (website-studio-access.ts): its view tool is usable only for listed QA businesses,
+    // and the gateway offers the view only when it is.
+    const render = caps.find((c) => c.name === "website.preview_render")
+    if (render?.usable) render.usable = await studioEnabledForAll(req.scope, Object.keys(actor.memberships ?? {}))
     res.json({ actor: { id: actor.id, name: actor.name, scopes: actor.scopes, memberships: actor.memberships }, capabilities: caps })
   } catch (e) {
     sendError(res, e)

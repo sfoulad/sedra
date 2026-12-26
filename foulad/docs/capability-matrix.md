@@ -208,11 +208,11 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-349 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+350 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
-| (no module gate) | 255 | 30 | 57 |
+| (no module gate) | 256 | 30 | 57 |
 | (platform administration) | 3 | 0 | 1 |
 | commerce.physical | 52 | 1 | 9 |
 | devices.vending | 3 | 0 | 0 |
@@ -1384,6 +1384,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SETUP_TENANT_ID` | Accounting (ERP) | script | unset | owner (Railway variable, redeploy) | Accounting setup migration script: tenant. |
 | `TAP_API_URL` | Payments | config | unset | owner (Railway variable, redeploy) | Tap API base URL override. |
 | `VITE_BACKEND_URL` | Platform | config | unset | owner (Railway variable, redeploy) | Admin build backend URL. |
+| `WEBSITE_STUDIO_QA_BUSINESSES` | Website | config | unset | owner (Railway variable, redeploy) | Website Studio allowlist of synthetic test businesses (handles or ids). Unset: off for everyone. |
 
 ## 10. Preserved from retired draft PR #203
 
