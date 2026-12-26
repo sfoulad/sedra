@@ -1,6 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { TenantScope, vendorOrderShares } from "./scope"
 import { listTenantOrders } from "./capabilities/orders"
+import { withReportSlot } from "./sales-aggregates"
 
 /**
  * Bounded order reads for money reports.
@@ -30,6 +31,11 @@ export type BoundedOrders = { rows: any[]; truncated: boolean; truncated_currenc
  * the newest `reportRowCap()` per currency. Same tenant, sales-channel and vendor scoping as `listTenantOrders`.
  */
 export async function boundedPeriodOrders(ctx: any, o: { from: Date; to: Date; exclusiveTo?: boolean; fields: string[] }): Promise<BoundedOrders> {
+  // The vendor-seat report read takes the same per-instance report slot as the SQL aggregates (it is never nested inside one).
+  return withReportSlot(ctx.tenantId, () => boundedPeriodOrders_(ctx, o))
+}
+
+async function boundedPeriodOrders_(ctx: any, o: { from: Date; to: Date; exclusiveTo?: boolean; fields: string[] }): Promise<BoundedOrders> {
   const empty: BoundedOrders = { rows: [], truncated: false, truncated_currencies: [], currencies: [] }
   const scIds = await TenantScope.salesChannelIds(ctx.container, ctx.tenantId)
   if (!scIds.length) return empty

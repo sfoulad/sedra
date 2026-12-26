@@ -511,7 +511,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | catalog | `catalog.categories.list` | yes (invoke) | yes | yes | viewer | - | - | qa-fixtures, http:act-as-business |
 | catalog | `catalog.categories.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
 | catalog | `catalog.prices.bulk_update` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance |
-| catalog | `catalog.products.create` | yes (invoke) | yes | yes | operator | AI: approval for creating a product as published; dry_run + idempotency | - | acceptance, app, purchase-journey, qa-fixtures, http:business-activity, http:campaign-opportunities, http:checkout-payment-data, http:commercial-usage-limits, http:customer-block-enforcement, http:delivery-option-enforcement, http:erp-inventory-movement, http:inventory-bulk-update, http:living-workforce, http:marketplace-auto-listing, http:merchant-return-receipt, http:product-search, http:product-text-validate, http:production-metrics, http:return-request-accept, http:sandbox-payments-real-business, http:storefront-checkout-e2e, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers, http:vat-registration |
+| catalog | `catalog.products.create` | yes (invoke) | yes | yes | operator | AI: approval for creating a product as published; dry_run + idempotency | - | acceptance, app, purchase-journey, qa-fixtures, http:business-activity, http:campaign-opportunities, http:checkout-payment-data, http:commercial-usage-limits, http:customer-block-enforcement, http:delivery-option-enforcement, http:erp-inventory-movement, http:inventory-bulk-update, http:living-workforce, http:marketplace-auto-listing, http:merchant-return-receipt, http:product-search, http:product-text-validate, http:production-metrics, http:return-request-accept, http:sandbox-payments-real-business, http:storefront-checkout-e2e, http:storefront-shopper-auth-e2e, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers, http:vat-registration |
 | catalog | `catalog.products.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | app, mcp, mcp-chatgpt, http:production-metrics, http:tenant-isolation |
 | catalog | `catalog.products.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, core, merchant-ai, qa-fixtures, http:living-workforce, http:variant-identifiers |
 | catalog | `catalog.products.search` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, core, merchant-ai, offline-payments, qa-fixtures, refund-proposals, storefront-render, http:apple-fm-contract, http:commercial-usage-limits, http:production-metrics, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers |
@@ -567,7 +567,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | finance | `finance.invoices.get` | yes (`GET finance/invoices/[id]`) | yes | yes | manager | - | - | - |
 | finance | `finance.invoices.list` | yes (`GET finance/invoices`) | yes | yes | manager | - | - | - |
 | finance | `finance.marketplace` | yes (`GET reports/marketplace`) | yes | yes | manager | - | - | merchant-ai, http:vendor-seat-isolation |
-| finance | `finance.offline_summary` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:report-complete-or-refused, http:vendor-seat-isolation |
+| finance | `finance.offline_summary` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:vendor-seat-isolation |
 | finance | `finance.opening_receivables.import` | yes (`POST finance/opening-receivables`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.purchase_orders.cancel` | yes (`POST finance/purchase-orders/[id]/cancel`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | finance | `finance.purchase_orders.create` | yes (`POST finance/purchase-orders`) | yes | proposal | viewer + purchasing.manage (default manager) | AI: approval, runs as the approving person | - | http:erp-purchasing |
@@ -591,7 +591,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | finance | `finance.quotations.save` | yes (`POST finance/quotations`, `PATCH finance/quotations/[id]`, `POST finance/quotations/[id]`) | yes | yes | viewer + quotations.manage (default operator) | dry_run + idempotency | - | - |
 | finance | `finance.quotations.send` | yes (`POST finance/quotations/[id]/send`) | yes | yes | viewer + quotations.manage (default operator) | AI: approval for sending a quotation releases its prices to a customer; dry_run + idempotency | - | - |
 | finance | `finance.reconciliation` | yes (`GET payments/reconciliation`) | yes | yes | manager | - | - | merchant-ai, http:app-order-totals-paging, http:external-refund-independent-confirm, http:external-refund-record, http:vendor-seat-isolation |
-| finance | `finance.sales_report` | yes (`GET reports/sales`) | yes | yes | viewer | - | - | merchant-ai, http:merchant-expenses, http:report-complete-or-refused, http:report-currency-grouping, http:vendor-seat-isolation |
+| finance | `finance.sales_report` | yes (`GET reports/sales`) | yes | yes | viewer | - | - | merchant-ai, http:merchant-expenses, http:report-currency-grouping, http:vendor-seat-isolation |
 | finance | `finance.transactions` | yes (`GET payments/transactions`, `GET reports/transactions`) | yes | yes | viewer | - | - | merchant-ai, http:vendor-seat-isolation |
 | finance | `finance.vat.close_period` | yes (`POST finance/vat/periods`) | yes | proposal | viewer + vat.manage (default manager) | AI: approval, runs as the approving person | - | http:bank-allocation, http:commercial-entitlements, http:living-workforce |
 | finance | `finance.vat.record_payment` | yes (`POST finance/vat/payments`) | yes | proposal | viewer + vat.manage (default manager) | AI: approval, runs as the approving person | - | - |
@@ -602,9 +602,9 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | inventory | `inventory.stock_locations.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey, refund-proposals |
 | locations | `locations.address.set` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | address |
 | marketplace | `marketplace.participants.approve` | yes (invoke) | yes | no (exempt) | manager | AI: approval, runs as the approving person | Marketplace operator decisions (admitting, suspending, moderating sellers) are made by people in the Sedra app. | http:marketplace-application-approvals |
-| marketplace | `marketplace.payouts.summary` | yes (invoke) | yes | yes | viewer | - | - | app, compat-check, http:report-complete-or-refused, http:report-currency-grouping, http:vendor-seat-isolation |
+| marketplace | `marketplace.payouts.summary` | yes (invoke) | yes | yes | viewer | - | - | app, compat-check, http:report-currency-grouping, http:report-engine-vendor-incomplete, http:vendor-seat-isolation |
 | marketplace | `marketplace.vendor_orders.list` | yes (invoke) | yes | yes | viewer | - | - | app, purchase-journey, http:vendor-seat-isolation |
-| marketplace | `marketplace.vendors.list` | yes (`GET marketplace/operator/listings`, `GET marketplace/operator/participants`) | yes | yes | manager | - | - | app, compat-check, http:report-complete-or-refused, http:report-currency-grouping, http:vendor-seat-isolation |
+| marketplace | `marketplace.vendors.list` | yes (`GET marketplace/operator/listings`, `GET marketplace/operator/participants`) | yes | yes | manager | - | - | app, compat-check, http:report-currency-grouping, http:report-engine-vendor-incomplete, http:vendor-seat-isolation |
 | marketplace | `marketplace.vendors.set_commission` | yes (invoke) | yes | approval | manager | AI: approval | - | - |
 | marketplace | `marketplace.vendors.set_status` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
 | media | `media.delete` | yes (`DELETE media/[id]`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
@@ -707,16 +707,16 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | promotions | `promotions.create` | yes (invoke) | yes | yes | manager | AI: approval for creating an active promotion; dry_run + idempotency | - | app, merchant-ai, qa-fixtures, http:promotions-lifecycle |
 | promotions | `promotions.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | http:promotions-lifecycle |
 | promotions | `promotions.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:promotions-lifecycle |
-| promotions | `promotions.performance` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:report-complete-or-refused |
+| promotions | `promotions.performance` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | promotions | `promotions.set_status` | yes (invoke) | yes | yes | manager | AI: approval for activating a promotion; dry_run + idempotency | - | merchant-ai, http:promotions-lifecycle |
 | promotions | `promotions.update` | yes (invoke) | yes | yes | manager | AI: approval for making an active promotion larger or longer; dry_run + idempotency | - | http:promotions-lifecycle |
-| reports | `reports.business_overview` | yes (`GET dashboard`) | yes | yes | viewer | - | - | merchant-ai, http:report-complete-or-refused, http:vendor-seat-isolation |
+| reports | `reports.business_overview` | yes (`GET dashboard`) | yes | yes | viewer | - | - | merchant-ai, http:vendor-seat-isolation |
 | reports | `reports.compare_businesses` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check, http:commercial-entitlements, http:report-currency-grouping, http:report-exact-aggregation, http:vendor-seat-isolation |
-| reports | `reports.daily_briefing` | yes (invoke) | yes | yes | viewer | - | - | app, http:qa-approvals-isolation, http:report-currency-grouping, http:report-exact-aggregation, http:vendor-seat-isolation |
+| reports | `reports.daily_briefing` | yes (invoke) | yes | yes | viewer | - | - | app, http:qa-approvals-isolation, http:report-currency-grouping, http:report-engine-vendor-incomplete, http:report-exact-aggregation, http:vendor-seat-isolation |
 | reports | `reports.inventory` | yes (invoke) | yes | yes | viewer | - | - | compat-check, http:living-workforce, http:workforce-default-skills |
-| reports | `reports.product_performance` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:report-complete-or-refused, http:report-currency-grouping, http:vendor-seat-isolation |
+| reports | `reports.product_performance` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:report-currency-grouping, http:vendor-seat-isolation |
 | reports | `reports.sales_by_channel` | yes (invoke) | yes | yes | viewer | - | - | app, compat-check, http:report-currency-grouping, http:vendor-seat-isolation |
-| reports | `reports.sales_summary` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, http:report-complete-or-refused, http:report-currency-grouping, http:report-currency-legacy-app, http:report-exact-aggregation, http:vendor-seat-isolation |
+| reports | `reports.sales_summary` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, http:report-currency-grouping, http:report-currency-legacy-app, http:report-engine-vendor-incomplete, http:report-exact-aggregation, http:vendor-seat-isolation |
 | storefront | `storefront.content.get` | yes (invoke) | yes | yes | viewer | - | - | compat-check |
 | storefront | `storefront.content.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, qa-fixtures, http:apple-fm-contract |
 | subscription | `subscription.cancel` | yes (`POST subscription/cancel`) | yes | proposal | owner | AI: approval, runs as the approving person | - | http:subscription-lifecycle |

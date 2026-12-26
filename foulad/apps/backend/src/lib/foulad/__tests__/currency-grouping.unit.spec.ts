@@ -165,7 +165,7 @@ describe("helpers", () => {
     expect(averageMoney("10", 3, "bhd")).toBe("3.333")
     expect(averageMoney("10", 0, "bhd")).toBeNull()
   })
-  it("groups case-insensitively in a stable order", () => {
-    expect(groupByCurrency([{ c: "USD" }, { c: "bhd" }, { c: "usd" }], (r) => r.c).map((g) => [g.currency_code, g.rows.length])).toEqual([["bhd", 1], ["usd", 2]])
+  it("groups case-insensitively, keeping the first-seen spelling (published codes are never re-cased), in a stable order", () => {
+    expect(groupByCurrency([{ c: "USD" }, { c: "bhd" }, { c: "usd" }], (r) => r.c).map((g) => [g.currency_code, g.rows.length])).toEqual([["bhd", 1], ["USD", 2]])
   })
 })

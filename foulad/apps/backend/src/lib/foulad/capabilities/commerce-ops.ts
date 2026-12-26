@@ -303,6 +303,9 @@ defineCapability({
   },
 })
 
+/** Businesses compared in one call; more makes the comparison incomplete (`completeness_reason: business_list_cap`). */
+const COMPARE_BUSINESS_CAP = 100
+
 defineCapability({
   name: "reports.compare_businesses",
   title: "Compare business performance",
@@ -315,7 +318,10 @@ defineCapability({
   handler: async (ctx, input) => {
     const { from, to } = range(input)
     const svc = ctx.container.resolve(TENANT_MODULE)
-    const tenants = await svc.listTenants(ctx.actor.platformAdmin ? {} : { id: Object.keys(ctx.actor.memberships) }, { take: 100 })
+    // One more than the cap tells whether the list is whole; businesses beyond the cap make the whole comparison incomplete (never a silent cut).
+    const found = await svc.listTenants(ctx.actor.platformAdmin ? {} : { id: Object.keys(ctx.actor.memberships) }, { take: COMPARE_BUSINESS_CAP + 1, order: { id: "ASC" } })
+    const listTruncated = found.length > COMPARE_BUSINESS_CAP
+    const tenants = found.slice(0, COMPARE_BUSINESS_CAP)
     const out: any[] = []
     for (const t of tenants) {
       if (!hasRole(ctx.actor, t.id, "viewer") || !hasScope(ctx.actor, "reports:read")) continue
@@ -339,7 +345,10 @@ defineCapability({
     const sorted = comparable ? out.sort((a, b) => Number(b.revenue) - Number(a.revenue)) : out.sort((a, b) => b.orders - a.orders)
     return {
       period: { from, to }, businesses: sorted, sorted_by: comparable ? "revenue" : "orders",
-      totals_by_currency: [...totalsBy.values()].sort((a, b) => currencyKey(a.currency_code).localeCompare(currencyKey(b.currency_code))).map((a) => ({ currency_code: a.currency_code, businesses: a.businesses, orders: a.orders, revenue: a.incomplete ? null : a.revenue.format(a.currency_code), ...(a.incomplete ? { completeness: "incomplete" } : {}) })),
+      totals_by_currency: [...totalsBy.values()].sort((a, b) => currencyKey(a.currency_code).localeCompare(currencyKey(b.currency_code))).map((a) => ({ currency_code: a.currency_code, businesses: a.businesses, orders: a.orders, revenue: a.incomplete || listTruncated ? null : a.revenue.format(a.currency_code), ...(a.incomplete || listTruncated ? { completeness: "incomplete" } : {}) })),
+      completeness: (listTruncated ? "incomplete" : "complete") as "complete" | "incomplete",
+      truncated: listTruncated,
+      ...(listTruncated ? { completeness_reason: "business_list_cap", businesses_listed: COMPARE_BUSINESS_CAP } : {}),
       note: "Revenue is not currency-converted between businesses; totals are per currency and never added across currencies.",
     }
   },
