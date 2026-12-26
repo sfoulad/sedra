@@ -1,4 +1,5 @@
 import { defineSkill } from "../engine"
+import { reportIncomplete } from "../../currency-totals"
 import { fact } from "../advice"
 import { mkadvice, mkbreach, mknotice } from "../marketing-kit"
 import type { Breach } from "../types"
@@ -33,7 +34,7 @@ export default defineSkill({
   async evaluate(ctx) {
     const days = Number(ctx.params.window_days)
     const [pl, pf]: any[] = await Promise.all([ctx.tryCall("promotions.list", {}), ctx.tryCall("promotions.performance", { from: new Date(ctx.now.getTime() - days * dayMs).toISOString(), to: ctx.now.toISOString() })])
-    if (!pl.ok || !pf.ok || !Array.isArray(pl.data)) return { breaches: [], decision: { available: false } }
+    if (!pl.ok || !pf.ok || !Array.isArray(pl.data) || reportIncomplete(pf.data)) return { breaches: [], decision: { available: false } }
     const used = new Set<string>((pf.data?.promotions ?? []).filter((x: any) => x.code && Number(x.orders) > 0).map((x: any) => String(x.code)))
     const breaches: Breach[] = []
     for (const p of pl.data) {

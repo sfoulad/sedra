@@ -29,4 +29,12 @@ describe("admin overview sales for older builds", () => {
     mockState.rows = [row("bhd", "10.101")]
     expect((await call({})).sales.by_business).toEqual(mockState.rows)
   })
+  it("withholds an incomplete block from every client, grouped header or not (null is never shown as zero)", async () => {
+    mockState.rows = [{ ...row("bhd", "1"), gross: null, refunded: null, completeness: "incomplete" }]
+    for (const headers of [{}, { "x-sedra-currency-reports": "grouped" }] as Record<string, string>[]) {
+      const r = await call(headers)
+      expect(r.sales).toBeUndefined()
+      expect(r.sales_incomplete).toBe(true)
+    }
+  })
 })

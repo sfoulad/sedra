@@ -18,7 +18,7 @@ import { businessRoles, channelsFor, operatorOf } from "../architecture"
 import { addDomain, checkDomain, instructionsWithProvider, servingContext, servingFor } from "../website"
 import { isApex, normalizeHostname, wwwOf } from "../custom-domain-policy"
 import { domainView } from "../domain-status"
-import { allOrderIds } from "./intelligence"
+import { readOrdersConsistently } from "./intelligence"
 import { periodRange } from "./intelligence"
 import { decimalsOf } from "../offline-payments"
 import { mediaUsage } from "../media-library"
@@ -318,25 +318,33 @@ defineCapability({
   handler: async (ctx, i) => {
     const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
     const r = periodRange(i.period, t.timezone ?? "Asia/Bahrain", i.from, i.to)
-    const ids = await allOrderIds(ctx, { from: r.from.toISOString(), to: r.to.toISOString(), environment: "production" })
-    const by = new Map<string, any>()
-    const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
-    for (let k = 0; k < ids.length; k += 200) {
-      const { data } = await q.graph({ entity: "order", fields: ["id", "status", "currency_code", "items.adjustments.code", "items.adjustments.amount", "shipping_methods.adjustments.code", "shipping_methods.adjustments.amount"], filters: { id: ids.slice(k, k + 200) } })
-      for (const o of data as any[]) {
-        if (o.status === "canceled") continue
-        const adj = [...(o.items ?? []).flatMap((x: any) => x.adjustments ?? []), ...(o.shipping_methods ?? []).flatMap((x: any) => x.adjustments ?? [])]
-        const seen = new Set<string>()
-        for (const a of adj) {
-          const key = `${a.code ?? "automatic"}:${o.currency_code}`
-          const row = by.get(key) ?? { code: a.code ?? null, currency_code: o.currency_code, orders: 0, discount_total: new Sum() }
-          row.discount_total.add(a.amount)
-          if (!seen.has(key)) { row.orders++; seen.add(key) }
-          by.set(key, row)
+    const { ids, data: by } = await readOrdersConsistently(ctx, { from: r.from.toISOString(), to: r.to.toISOString(), environment: "production" }, async (ids) => {
+      const by = new Map<string, any>()
+      const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
+      for (let k = 0; k < ids.length; k += 200) {
+        const { data } = await q.graph({ entity: "order", fields: ["id", "status", "currency_code", "items.adjustments.code", "items.adjustments.amount", "shipping_methods.adjustments.code", "shipping_methods.adjustments.amount"], filters: { id: ids.slice(k, k + 200) } })
+        for (const o of data as any[]) {
+          if (o.status === "canceled") continue
+          const adj = [...(o.items ?? []).flatMap((x: any) => x.adjustments ?? []), ...(o.shipping_methods ?? []).flatMap((x: any) => x.adjustments ?? [])]
+          const seen = new Set<string>()
+          for (const a of adj) {
+            const key = `${a.code ?? "automatic"}:${o.currency_code}`
+            const row = by.get(key) ?? { code: a.code ?? null, currency_code: o.currency_code, orders: 0, discount_total: new Sum() }
+            row.discount_total.add(a.amount)
+            if (!seen.has(key)) { row.orders++; seen.add(key) }
+            by.set(key, row)
+          }
         }
       }
+      return by
+    })
+    const rows = [...by.values()].map((x) => ({ ...x, discount_total: x.discount_total.format(x.currency_code), ...(x.discount_total.invalid ? { invalid_amounts: x.discount_total.invalid } : {}) }))
+    const period = { label: r.label, from: r.from, to: r.to }
+    // An unreadable amount: no discount total is given as final.
+    if (rows.some((x: any) => x.invalid_amounts)) {
+      return { period, promotions: [], partial_promotions: rows.map(({ discount_total, ...x }: any) => ({ ...x, partial_discount_total: discount_total })), orders_considered: ids.length, completeness: "incomplete", completeness_reason: "invalid_amounts", truncated: true }
     }
-    return { period: { label: r.label, from: r.from, to: r.to }, promotions: [...by.values()].map((x) => ({ ...x, discount_total: x.discount_total.format(x.currency_code), ...(x.discount_total.invalid ? { invalid_amounts: x.discount_total.invalid } : {}) })), orders_considered: ids.length, completeness: "complete" }
+    return { period, promotions: rows, orders_considered: ids.length, completeness: "complete" }
   },
 })
 

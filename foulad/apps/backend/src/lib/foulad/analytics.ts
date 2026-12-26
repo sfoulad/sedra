@@ -14,6 +14,10 @@ export type Interval = "day" | "week" | "month" | "quarter" | "year"
 const pg = (c: Container) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 const LATEST_SUMMARY = `(select distinct on (order_id) order_id, totals from order_summary where deleted_at is null order by order_id, version desc)`
 const money = (key: string) => `coalesce((s.totals->'${key}'->>'value')::numeric, 0)`
+/** An order without engine totals is never omitted or counted as 0: the money of every row it falls in is withheld. */
+const MISSING = `count(*) filter (where s.totals->'raw_current_order_total'->>'value' is null)::int as missing_totals`
+const complete = (rows: any[], keys: string[]) => rows.map(({ missing_totals, ...r }: any) =>
+  Number(missing_totals) > 0 ? { ...r, ...Object.fromEntries(keys.map((k) => [k, null])), completeness: "incomplete" } : { ...r, completeness: "complete" })
 const VALID_ORDER = `o.deleted_at is null and o.is_draft_order = false and o.status <> 'canceled'`
 const TENANT_LINK = `join foulad_tenant_foulad_tenant_sales_channel_sales_channel l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null`
 /** Test businesses (QA fixtures) never appear in platform analytics. */
@@ -31,15 +35,16 @@ export async function salesSeries(c: Container, o: { from: Date; to: Date; inter
             count(*)::int as orders,
             sum(${money("raw_current_order_total")})::text as gross,
             sum(${money("raw_refunded_total")})::text as refunded,
-            sum(${money("raw_current_order_total")} - ${money("raw_refunded_total")})::text as net
+            sum(${money("raw_current_order_total")} - ${money("raw_refunded_total")})::text as net,
+            ${MISSING}
        from "order" o
-       join ${LATEST_SUMMARY} s on s.order_id = o.id
+       left join ${LATEST_SUMMARY} s on s.order_id = o.id
        ${TENANT_LINK}
       where ${VALID_ORDER} and ${o.tenantId ? "true" : NOT_TEST} and o.created_at >= ? and o.created_at < ? ${tenantFilter}
       group by 1, 2 order by 1, 2`,
     bindings
   )
-  return rows.map((r: any) => ({ bucket: new Date(r.bucket).toISOString(), currency_code: r.currency_code, orders: r.orders, gross: r.gross, refunded: r.refunded, net: r.net }))
+  return complete(rows, ["gross", "refunded", "net"]).map((r: any) => ({ bucket: new Date(r.bucket).toISOString(), currency_code: r.currency_code, orders: r.orders, gross: r.gross, refunded: r.refunded, net: r.net, completeness: r.completeness }))
 }
 
 export async function salesByBusiness(c: Container, o: { from: Date; to: Date }) {
@@ -48,7 +53,7 @@ export async function salesByBusiness(c: Container, o: { from: Date; to: Date })
             count(*)::int as orders,
             sum(${money("raw_current_order_total")})::text as gross,
             sum(${money("raw_refunded_total")})::text as refunded,
-            count(*) filter (where s.totals->'raw_current_order_total'->>'value' is null)::int as missing_totals
+            ${MISSING}
        from "order" o
        left join ${LATEST_SUMMARY} s on s.order_id = o.id
        ${TENANT_LINK}
@@ -58,9 +63,7 @@ export async function salesByBusiness(c: Container, o: { from: Date; to: Date })
       order by o.currency_code, sum(${money("raw_current_order_total")}) desc`,
     [o.from.toISOString(), o.to.toISOString()]
   )
-  // An order without engine totals is never omitted or counted as 0: the business's money fields are withheld.
-  return rows.map(({ missing_totals, ...r }: any) =>
-    Number(missing_totals) > 0 ? { ...r, gross: null, refunded: null, completeness: "incomplete" } : { ...r, completeness: "complete" })
+  return complete(rows, ["gross", "refunded"])
 }
 
 /** Finance view with strictly separated ledgers. */
@@ -72,9 +75,10 @@ export async function financeSummary(c: Container, o: { from: Date; to: Date }) 
             sum(${money("raw_current_order_total")})::text as gross,
             sum(${money("raw_paid_total")})::text as paid,
             sum(${money("raw_refunded_total")})::text as refunded,
-            sum(${money("raw_pending_difference")})::text as outstanding
+            sum(${money("raw_pending_difference")})::text as outstanding,
+            ${MISSING}
        from "order" o
-       join ${LATEST_SUMMARY} s on s.order_id = o.id
+       left join ${LATEST_SUMMARY} s on s.order_id = o.id
       where ${VALID_ORDER} and ${NOT_TEST} and o.created_at >= ? and o.created_at < ?
       group by 1`,
     range
@@ -90,11 +94,13 @@ export async function financeSummary(c: Container, o: { from: Date; to: Date }) 
       group by 1, 2`,
     range
   )
+  const byCurrency = complete(sales.rows, ["gross", "paid", "refunded", "outstanding"])
   return {
     period: { from: range[0], to: range[1] },
     merchant_sales: {
       description: "Gross merchandise value of merchant orders. Belongs to the merchants; NOT Sedra revenue.",
-      by_currency: sales.rows,
+      by_currency: byCurrency,
+      completeness: byCurrency.some((r: any) => r.completeness === "incomplete") ? "incomplete" : "complete",
     },
     marketplace: {
       description: "Marketplace vendor shares. Commission belongs to the marketplace operator; payable is owed to vendors (reported, not transferred).",

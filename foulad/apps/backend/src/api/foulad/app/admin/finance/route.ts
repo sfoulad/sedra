@@ -1,4 +1,5 @@
 import { appRoute } from "../../_route"
+import { clientReadsCompleteness, incompleteReportRefusal } from "../../../../../lib/foulad/app-client"
 import { periodOf } from "../../../../../lib/foulad/paging"
 import { financeSummary } from "../../../../../lib/foulad/analytics"
 import { adminFinanceReports, parseFilters } from "../../../../../lib/foulad/reporting"
@@ -12,6 +13,7 @@ import { adminFinanceReports, parseFilters } from "../../../../../lib/foulad/rep
  */
 export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
   const legacy = await financeSummary(req.scope, periodOf(req.query, 30))
+  if (legacy.merchant_sales.completeness === "incomplete" && !clientReadsCompleteness(req.headers as any)) throw incompleteReportRefusal()
   const f = await parseFilters(req.scope, req.query as any)
   return { ...legacy, reports: await adminFinanceReports(req.scope, f) }
 })

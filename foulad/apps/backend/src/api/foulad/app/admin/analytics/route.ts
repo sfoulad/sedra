@@ -1,4 +1,5 @@
 import { appRoute } from "../../_route"
+import { clientReadsCompleteness, incompleteReportRefusal } from "../../../../../lib/foulad/app-client"
 import { FouladError } from "../../../../../lib/foulad/errors"
 import { resolveTenant } from "../../../../../lib/foulad/pipeline"
 import { periodOf } from "../../../../../lib/foulad/paging"
@@ -26,6 +27,8 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
     tenantId ? Promise.resolve(undefined) : salesByBusiness(req.scope, period),
     parseFilters(req.scope, q).then((f) => salesReport(req.scope, f)),
   ])
+  // Incomplete rows have null money, which a build without the completeness token cannot read.
+  if (!clientReadsCompleteness(req.headers as any) && [...series, ...(by_business ?? [])].some((r: any) => r.completeness === "incomplete")) throw incompleteReportRefusal()
   return {
     period: { from: period.from.toISOString(), to: period.to.toISOString(), interval },
     note: "Merchant sales (GMV), not Sedra revenue. Canceled and draft orders excluded. Buckets are UTC.",

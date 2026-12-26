@@ -285,6 +285,12 @@ export function briefingFigures(w: { today: ReturnType<typeof briefingWindow>; y
  */
 export const LEGACY_APP_REPORTS = new Set(["reports.sales_summary", "reports.compare_businesses", "marketplace.payouts.summary", "marketplace.vendors.list", "reports.daily_briefing"])
 
+/**
+ * Reports whose incomplete form a build without the `completeness` token would show as a final answer (an empty list as
+ * "nothing sold" or "no discounts used") or cannot decode (null money). Refused for such a build, whatever the kill switch.
+ */
+export const INCOMPLETE_REFUSED_REPORTS = new Set(["reports.product_performance", "promotions.performance", "finance.offline_summary"])
+
 /** Older builds show one admin-overview row per business: true when a business has rows in more than one currency. */
 export const hasMixedBusiness = (rows: Array<{ tenant_id: string; currency_code: string }>): boolean =>
   new Set(rows.map((r) => `${r.tenant_id}|${currencyKey(r.currency_code)}`)).size > new Set(rows.map((r) => r.tenant_id)).size

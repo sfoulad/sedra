@@ -30,6 +30,7 @@ export default defineSkill({
     const from = new Date(ctx.now.getTime() - 30 * dayMs).toISOString(), to = ctx.now.toISOString()
     const [p, s]: any[] = await Promise.all([ctx.tryCall("promotions.performance", { from, to }), ctx.call("reports.sales_summary", { from, to })])
     if (!p.ok) return { breaches: [], decision: { judged: false, reason: "promotions_unavailable" } }
+    if (reportIncomplete(p.data)) return { breaches: [], decision: { judged: false, reason: "incomplete_report" } }
     const rows = (p.data?.promotions ?? p.data?.codes ?? p.data ?? []) as any[]
     const codes = rows.map((c) => ({ code: c.code ?? c.id, amount: Number(c.discount_total ?? 0) })).filter((c) => c.amount > 0)
     const discount = codes.reduce((a, c) => a + c.amount, 0)

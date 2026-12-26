@@ -789,9 +789,16 @@ async function buildSubscriptionsReport(c: C, f: Filters) {
     if (oe <= os) continue
     recognized.set(cc_(i.currency_code), add(recognized.get(cc_(i.currency_code)), MathBN.div(MathBN.mult(i.total, oe - os), +e - +s)))
   }
-  const { rows: ledger } = await pg(c).raw(
+  const { rows: stored } = await pg(c).raw(
     `select currency_code, kind, sum(amount::numeric)::text as amount from foulad_billing_ledger where deleted_at is null and mode = ? and occurred_at >= ? and occurred_at < ? ${f.tenantId ? "and tenant_id = ?" : ""} group by 1, 2`,
     [mode, f.from.toISOString(), f.to.toISOString(), ...(f.tenantId ? [f.tenantId] : [])])
+  // One row per currency and kind: the same code stored in two cases must not add an overpayment to two refund rows.
+  const merged = new Map<string, any>()
+  for (const l of stored) {
+    const k = `${cc_(l.currency_code)}|${l.kind}`
+    merged.set(k, { currency_code: cc_(l.currency_code), kind: l.kind, amount: add(merged.get(k)?.amount, l.amount) })
+  }
+  const ledger = [...merged.values()]
   const collected = new Map<string, any>()
   // Ledger amounts are signed (refunds are stored negative, an overpayment receipt positive and reversed by its refund), so cash collected is their sum.
   for (const l of ledger) collected.set(cc_(l.currency_code), add(collected.get(cc_(l.currency_code)), l.amount))

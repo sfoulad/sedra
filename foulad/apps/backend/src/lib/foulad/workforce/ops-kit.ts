@@ -129,7 +129,7 @@ export const statsOf = (v: Velocity, variantId: string) => dailyStats(v.daily.ge
 /** Units sold per product over `days` (reports.product_performance). `complete` is false when the list or the order scan was truncated: absence then proves nothing. */
 export async function loadProductSales(ctx: any, days: number): Promise<{ units: Map<string, number>; complete: boolean } | null> {
   const r: any = await ctx.tryCall("reports.product_performance", { from: new Date(ctx.now.getTime() - days * dayMs).toISOString(), to: ctx.now.toISOString(), sort: "units", limit: 100 })
-  if (!r.ok) return null
+  if (!r.ok || r.data?.completeness === "incomplete") return null
   const products: any[] = r.data?.products ?? []
   const units = new Map<string, number>()
   for (const p of products) if (p.product_id) units.set(p.product_id, (units.get(p.product_id) ?? 0) + Number(p.units ?? 0))
