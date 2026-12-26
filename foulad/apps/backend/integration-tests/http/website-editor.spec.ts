@@ -26,7 +26,12 @@ medusaIntegrationTestRunner({
   testSuite: ({ api, getContainer }) => {
     describe("Website editor and design", () => {
       const ctx: Record<string, any> = {}
-      const H = (token: string) => ({ headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
+      // The app routes rate-limit per client IP and endpoint (60/min for edit, process-local) and the pipeline per actor (30 writes/min).
+      // The whole file runs in one process, so every test presents its own client address (the right-most x-forwarded-for entry,
+      // exactly what Core reads behind its proxy) and its own actors; no production limit is touched.
+      let testIp = "203.0.113.1"; let ipSeq = 0
+      beforeEach(() => { testIp = `203.0.113.${(++ipSeq % 250) + 1}` })
+      const H = (token: string) => ({ headers: { authorization: `Bearer ${token}`, "x-forwarded-for": testIp }, validateStatus: () => true })
       const P = (t: string) => `/sedra/app/businesses/${t}/website`
       const app = (path: string, body: any, who = "owner", t = "editco") => api.post(`${P(t)}/${path}`, body, H(ctx[`tok_${who}`]))
       const agent = (cap: string, input: any, extra: any = {}, t = "editco", who: any = ctx.AI) => api.post(`/sedra/agent/invoke/${cap}`, { tenant: t, input, idempotency_key: crypto.randomUUID(), ...extra }, who)
@@ -221,7 +226,7 @@ medusaIntegrationTestRunner({
 
       it("prototype-pollution keys never pollute the server and never reach the draft; constructor keys are refused", async () => {
         const id = (await secs())[0].id
-        const json = { ...H(ctx.tok_owner), headers: { authorization: `Bearer ${ctx.tok_owner}`, "content-type": "application/json" } }
+        const json = { ...H(ctx.tok_owner), headers: { authorization: `Bearer ${ctx.tok_owner}`, "x-forwarded-for": testIp, "content-type": "application/json" } }
         const aiJson = { ...ctx.AI, headers: { ...ctx.AI.headers, "content-type": "application/json" } }
         // __proto__ as an own JSON key: dropped by the schema parser (safe by construction), never merged into the section
         const raw = `{"if_revision":"${await rev()}","operations":[{"op":"section.update","id":"${id}","fields":{"__proto__":{"polluted":"yes"}}}]}`
