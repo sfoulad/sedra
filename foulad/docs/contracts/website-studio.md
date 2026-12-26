@@ -177,7 +177,8 @@ entry of `changes` has a stable `id` (`theme`, `token:<name>`, `setting:<key>`, 
 `section_order:<home|page/slug>`, `page:<slug>`), `before`, `after` and a `summary` in English and Arabic.
 
 - Accept: call `website.diff` with the reviewed `draft_revision` as `if_revision`. Nothing is written.
-- Discard one change: `website.discard_draft` with `change_id` and `if_revision`. Only the draft changes.
+- Discard one change: `website.discard_draft` with `change_id` and `if_revision`. Only the draft changes. The studio view
+  may not call it (shell allowlist): its button asks the assistant, which makes the call.
 - Refine: `website.update_draft` with `if_revision`.
 - Earlier versions are compared only; restoring one is `website.rollback` (a person approves).
 - Approve and publish: send the compared `draft_revision` as `if_revision` to `website.publish`; the approved run is

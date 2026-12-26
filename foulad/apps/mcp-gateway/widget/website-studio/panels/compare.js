@@ -16,8 +16,6 @@
     send: { en: "Ask the assistant", ar: "اطلب من المساعد" }, wish: { en: "What should be different?", ar: "ما الذي تريد تغييره؟" },
     added: { en: "Added", ar: "مضاف" }, removed: { en: "Removed", ar: "محذوف" }, changed: { en: "Changed", ar: "معدَّل" }, reordered: { en: "Moved", ar: "مُعاد ترتيبه" },
     stale: { en: "The draft was changed somewhere else. Nothing was done. Review the changes again.", ar: "تغيّرت المسودة من مكان آخر. لم يُنفَّذ شيء. راجع التغييرات مرة أخرى." },
-    discarded: { en: "Discarded in the draft. Nothing was published.", ar: "أُلغي التغيير في المسودة. لم يُنشر شيء." },
-    waiting: { en: "Waiting for approval in the Sedra app. Nothing changed yet.", ar: "بانتظار الموافقة في تطبيق سيدرا. لم يتغير شيء بعد." },
     sent: { en: "Sent to the assistant.", ar: "أُرسل إلى المساعد." },
     note: { en: "Accepting keeps a change in the draft. Nothing here publishes.", ar: "القبول يُبقي التغيير في المسودة. لا يُنشر شيء من هنا." },
     position: { en: "Slider position", ar: "موضع شريط المقارنة" },
@@ -153,13 +151,13 @@
     }).catch(failed)
   }
 
+  // The view may not discard (the shell's allowlist): it checks the revision, then asks the assistant, which makes the call.
   function discard(change, button) {
     button.disabled = true
-    studio.call("website_discard_draft", { change_id: change.id, if_revision: state.diff.draft_revision }).then(function (d) {
-      // Where policy asks a person first, the call only creates an approval request: nothing is discarded yet.
-      var waiting = !(d && d.draft_revision)
-      return studio.refresh().then(function () { studio.notify(t(waiting ? "waiting" : "discarded")) })
-    }).catch(failed)
+    var revision = state.diff.draft_revision
+    studio.call("website_diff", { if_revision: revision }).then(function () {
+      return studio.sendMessage("Discard one website draft change: call website_discard_draft with change_id " + change.id + " and if_revision " + revision + ". Do not publish.")
+    }).then(function () { button.disabled = false; studio.notify(t("sent")) }).catch(function (e) { button.disabled = false; return failed(e) })
   }
 
   function refine(change, row) {

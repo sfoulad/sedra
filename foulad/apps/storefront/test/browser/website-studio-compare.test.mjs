@@ -38,7 +38,10 @@ async function open({ locale = "en-US" } = {}) {
   const calls = []
   const messages = []
   const state = { draft: copy(DRAFT), revision: 1 }
-  const render = async (source, lang) => {
+  // The harness serves one site at a time, so the two sides render one after the other.
+  let queue = Promise.resolve()
+  const render = (source, lang) => (queue = queue.then(() => draw(source, lang)))
+  const draw = async (source, lang) => {
     const sf = await storefront()
     sf.backend.site = { ...BASE, mode: source === "draft" ? "preview" : "published", config: (source === "draft" ? state.draft : PUBLISHED).config }
     return (await sf.get(`/?lang=${lang}${source === "draft" ? "&preview=rp_abc123-token0000" : ""}`)).html
@@ -122,22 +125,22 @@ test("published and draft side by side and as a slider, phone and desktop, with 
   await h.close()
 })
 
-test("accept writes nothing, discard undoes one change, refine asks the assistant", async () => {
+test("accept writes nothing; discard and refine ask the assistant", async () => {
   const h = await open()
   await h.ui.locator('[data-change="token:colors.accent"] [data-action="accept"]').click()
   await h.ui.locator('[data-change="token:colors.accent"] [data-action="accept"][aria-pressed="true"]').waitFor()
   assert.equal(h.state.revision, 1)
   await h.ui.locator('[data-change="section:home:sec_new"] [data-action="discard"]').click()
-  await h.ui.locator('[data-change="section:home:sec_new"]').waitFor({ state: "detached" })
-  assert.equal(await h.ui.locator("[data-change]").count(), 2)
-  assert.doesNotMatch((await h.sides()).after.text, /Our story/)
-  assert.deepEqual(h.calls.find((c) => c.name === "website_discard_draft").args.if_revision, "r1")
+  await h.ui.locator(".status", { hasText: "assistant" }).waitFor()
+  assert.match(h.messages[0].content[0].text, /website_discard_draft with change_id section:home:sec_new and if_revision r1/)
+  assert.equal(names(h).includes("website_discard_draft"), false)
+  assert.equal(h.state.revision, 1)
   const hero = `section:home:${PUBLISHED.config.home.sections[0].id}`
   await h.ui.locator(`[data-change="${hero}"] [data-action="refine"]`).click()
   await h.ui.locator("textarea").fill("Shorter title")
   await h.ui.locator('[data-action="send"]').click()
   await h.ui.locator("textarea").waitFor({ state: "detached" })
-  assert.match(h.messages[0].content[0].text, /Shorter title[\s\S]*do not publish/)
+  assert.match(h.messages[1].content[0].text, /Shorter title[\s\S]*do not publish/)
   await h.close()
 })
 
@@ -151,6 +154,7 @@ test("a stale accept or discard is refused and nothing is lost", async () => {
   assert.equal(h.state.draft.config.branding.colors.accent, "#7a1f1f")
   assert.equal(h.state.draft.config.announcement.en, "From the phone")
   await h.ui.locator('[data-change="setting:announcement"]').waitFor()
+  assert.equal(h.messages.length, 0)
   await h.close()
 })
 
