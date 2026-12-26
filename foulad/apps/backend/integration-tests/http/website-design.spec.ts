@@ -15,7 +15,7 @@ medusaIntegrationTestRunner({
   testSuite: ({ api, getContainer }) => {
     describe("website design controls (draft only)", () => {
       const ctx: Record<string, any> = {}
-      const invoke = (cap: string, input: any = {}) => api.post(`/sedra/app/invoke/${cap}`, { tenant: "designco", input, idempotency_key: `it-${Math.random().toString(36).slice(2)}-${Date.now()}` }, { headers: { authorization: `Bearer ${ctx.tok}` }, validateStatus: () => true })
+      const invoke = (cap: string, input: any = {}) => api.post(`/sedra/app/invoke/${cap}`, { tenant: "qa-design", input, idempotency_key: `it-${Math.random().toString(36).slice(2)}-${Date.now()}` }, { headers: { authorization: `Bearer ${ctx.tok}` }, validateStatus: () => true })
       const site = async () => (await getSite(getContainer(), ctx.id)) as any
       const revision = async () => {
         const r = await invoke("website.design.get")
@@ -25,12 +25,16 @@ medusaIntegrationTestRunner({
 
       it("changes only the design, keeps content, refuses stale and unreadable changes, and never publishes", async () => {
         const c = getContainer()
-        const a: any = await provisionTenant(c, { handle: "designco", name: "Design Co", industry: "cafe" })
-        const { result } = await createUsersWorkflow(c).run({ input: { users: [{ email: "owner@designco.test" }] } as any })
+        const a: any = await provisionTenant(c, { handle: "qa-design", name: "Design Co", industry: "cafe" })
+        const { result } = await createUsersWorkflow(c).run({ input: { users: [{ email: "owner@qa-design.test" }] } as any })
         await (c.resolve(TENANT_MODULE) as any).createTenantMembers([{ tenant_id: a.tenant.id, actor_type: "user", actor_id: result[0].id, role: "owner" }])
         Object.assign(ctx, { id: a.tenant.id, tok: (await issueSession(c, result[0].id, "email")).access_token })
         await createStarterDraft(c, ctx.id, "cafe")
         const before = await site()
+        // Off by default: refused until the synthetic business is listed.
+        delete process.env.WEBSITE_STUDIO_QA_BUSINESSES
+        expect((await invoke("website.design.get")).status).toBe(403)
+        process.env.WEBSITE_STUDIO_QA_BUSINESSES = "qa-design"
         const first = await revision()
 
         const ok = await invoke("website.design.update", { if_revision: first, palette: "services", font_arabic: "Cairo", button_style: "pill" })
@@ -59,8 +63,8 @@ medusaIntegrationTestRunner({
 
       it("refuses a template that would draw dark buttons on a dark page, and leaves the draft alone", async () => {
         const c = getContainer()
-        const a: any = await provisionTenant(c, { handle: "designco", name: "Design Co", industry: "cafe" })
-        const { result } = await createUsersWorkflow(c).run({ input: { users: [{ email: "owner@designco.test" }] } as any })
+        const a: any = await provisionTenant(c, { handle: "qa-design", name: "Design Co", industry: "cafe" })
+        const { result } = await createUsersWorkflow(c).run({ input: { users: [{ email: "owner@qa-design.test" }] } as any })
         await (c.resolve(TENANT_MODULE) as any).createTenantMembers([{ tenant_id: a.tenant.id, actor_type: "user", actor_id: result[0].id, role: "owner" }])
         Object.assign(ctx, { id: a.tenant.id, tok: (await issueSession(c, result[0].id, "email")).access_token })
         await createStarterDraft(c, ctx.id, "cafe")

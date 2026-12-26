@@ -4,12 +4,19 @@ import { FouladError } from "../errors"
 import { draftRevision, getSite, updateDraft } from "../website"
 import { brandingContrastIssues } from "../apple-fm/contract"
 import { designCatalogue, designInput, designIssues, designPatch, type DesignInput } from "../website-design"
+import { studioEnabled } from "../website-studio-access"
 import { changedBy, draftOutcome, effectiveAssistedBy } from "./website"
 
 /** Website design controls (assistants and the app): approved tokens only, DRAFT only, revision-checked. */
 
+/** Part of Website Studio: off by default (website-studio-access.ts). */
+async function assertStudio(ctx: any) {
+  if (!(await studioEnabled(ctx.container, ctx.tenantId!))) throw new FouladError("forbidden", "Website Studio is not switched on for this business.", { reason: "website_studio_disabled" })
+}
+
 /** Validates one design change against the current draft; writes nothing. */
 async function outcome(ctx: any, i: z.infer<typeof designInput>) {
+  await assertStudio(ctx)
   const { if_revision, ...change } = i
   if (!Object.keys(change).length) throw new FouladError("invalid_input", "Choose at least one design setting")
   const site = await getSite(ctx.container, ctx.tenantId!)
@@ -34,6 +41,7 @@ defineCapability({
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({}).strict(),
   handler: async (ctx) => {
+    await assertStudio(ctx)
     const s = await getSite(ctx.container, ctx.tenantId!)
     const d = s.draft as any
     const { store_name: _n, logo_url: _l, logo_dark: _d, favicon_url: _f, ...tokens } = d.branding

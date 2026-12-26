@@ -2,7 +2,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { APP_ONLY_TOOLS, STUDIO_TOOLS, STUDIO_URI, readWidget, sessionAssets, sha256Hex, withWidgetMeta } from "../src/widgets.ts"
+import { APP_ONLY_TOOLS, STUDIO_TOOLS, STUDIO_URI, readWidget, sessionAssets, sha256Hex, studioOffered, withWidgetMeta } from "../src/widgets.ts"
 import { STUDIO_ASSETS } from "../src/studio-widget-asset.ts"
 import { assetSource, buildStudio } from "../scripts/build-studio-widget.mjs"
 
@@ -21,6 +21,13 @@ test("the studio is served only to a client that declared MCP Apps, even with WI
   assert.deepEqual(uris("negotiated", {}), [])
   assert.deepEqual(uris("always", {}), ["ui://sedra/card-v1.html"])
   assert.deepEqual(uris("off", UI), [])
+})
+
+test("off by default: offered only when Core marks the view tool usable for this credential", () => {
+  assert.equal(studioOffered(undefined), false)
+  assert.equal(studioOffered([{ name: "website.get", usable: true }]), false)
+  assert.equal(studioOffered([{ name: "website.preview_render", usable: false }]), false)
+  assert.equal(studioOffered([{ name: "website.preview_render", usable: true }]), true)
 })
 
 test("website tools open the studio; the render tool is for the view only", () => {
@@ -46,6 +53,7 @@ test("the shell's tool allowlist has no publishing, order or payment tool", () =
   const list = /var STUDIO_CALLS = (\[[^\]]*\])/.exec(html)[1] + /var WRITES = (\{[^}]*\})/.exec(html)[1]
   assert.doesNotMatch(list, /publish|rollback|schedule|orders|payments|refund|inventory|bookings|domains/)
   assert.match(list, /website_preview_render/)
+  assert.doesNotMatch(list, /discard|apply_template|media_replace/)
 })
 
 test("design panel is in the shared view: allowlisted draft tools only, revision sent, English and Arabic", () => {

@@ -1202,7 +1202,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-186 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+187 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1383,6 +1383,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SETUP_TENANT_ID` | Accounting (ERP) | script | unset | owner (Railway variable, redeploy) | Accounting setup migration script: tenant. |
 | `TAP_API_URL` | Payments | config | unset | owner (Railway variable, redeploy) | Tap API base URL override. |
 | `VITE_BACKEND_URL` | Platform | config | unset | owner (Railway variable, redeploy) | Admin build backend URL. |
+| `WEBSITE_STUDIO_QA_BUSINESSES` | Website | config | unset | owner (Railway variable, redeploy) | Website Studio allowlist of synthetic test businesses (handles or ids). Unset: off for everyone. |
 
 ## 10. Preserved from retired draft PR #203
 
