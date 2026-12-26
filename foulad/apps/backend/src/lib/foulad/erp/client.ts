@@ -1,4 +1,5 @@
 import crypto from "node:crypto"
+import { ADDED_REPORTS, isAddedReport, parseReportFilters } from "./report-catalog"
 
 /**
  * Signed client for the private ERP gateway (sfoulad/sedra-erp gateway/sedra_erp_gateway.py and
@@ -479,15 +480,18 @@ export async function feedEvents(cfg: ErpGatewayConfig, business: string, after:
 }
 
 /** The read-only reports ERP computes from a business's own ledger (sedra-erp endpoint/sedra_erp/reports.py REPORTS). */
-export const ERP_REPORTS = ["trial_balance", "profit_and_loss", "balance_sheet", "receivables", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow", "inventory_valuation", "budget_vs_actual", "cost_center_pl", "bank_reconciliation", "fixed_assets", "payment_plans", "receivables_ageing", "payables", "commitments", "customer_payment_behaviour", "product_profitability", "customer_profitability", "readiness", "vat_return", "closed_periods"] as const
+export const ERP_REPORTS = ["trial_balance", "profit_and_loss", "balance_sheet", "receivables", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow", "inventory_valuation", "budget_vs_actual", "cost_center_pl", "bank_reconciliation", "fixed_assets", "payment_plans", "receivables_ageing", "payables", "commitments", "customer_payment_behaviour", "product_profitability", "customer_profitability", "readiness", "vat_return", "closed_periods", ...ADDED_REPORTS] as const
 export type ErpReportName = (typeof ERP_REPORTS)[number]
 /** Reports for which ERP requires from_date (reports.py NEEDS_FROM). */
-export const ERP_REPORTS_NEEDING_FROM: readonly ErpReportName[] = ["budget_vs_actual", "cost_center_pl", "profit_and_loss", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow", "customer_payment_behaviour", "product_profitability", "customer_profitability", "vat_return"]
-export type ErpReportRequest = { report: ErpReportName; to_date: string; from_date?: string; account?: string; party_id?: string; statement_balance?: string | number }
+export const ERP_REPORTS_NEEDING_FROM: readonly ErpReportName[] = ["budget_vs_actual", "cost_center_pl", "profit_and_loss", "vat", "general_ledger", "customer_statement", "supplier_statement", "cash_flow", "customer_payment_behaviour", "product_profitability", "customer_profitability", "vat_return", "expenses"]
+/** `filters`: the per-report filters of the added reports (report-catalog.ts), already typed; the original reports take none. */
+export type ErpReportRequest = { report: ErpReportName; to_date: string; from_date?: string; account?: string; party_id?: string; statement_balance?: string | number; filters?: Record<string, string | number> }
 export type ErpReportResult =
   | { kind: "ok"; report: Record<string, unknown> }
   | { kind: "invalid"; detail: string | null; status: 422 }
   | { kind: "not_found"; status: 404 }
+  /** Added reports only: this ERP deployment does not have the report (404, an older ERP's 422 "report:") or its migration is not ready (503 migration_not_ready). Not an error and not a retry: "not available yet". */
+  | { kind: "not_available"; reason: "report_unknown" | "migration_not_ready"; status: number }
   | { kind: "retryable" | "permanent"; reason: string; status: number | null }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -501,8 +505,11 @@ export function erpReportBody(r: ErpReportRequest): Buffer | { invalid: string }
   if (r.statement_balance !== undefined && r.report !== "bank_reconciliation") return { invalid: "statement_balance" }
   if (r.account !== undefined && r.report !== "general_ledger") return { invalid: "account" }
   if (r.party_id !== undefined && r.report !== "customer_statement" && r.report !== "supplier_statement") return { invalid: "party_id" }
+  const f = parseReportFilters(r.report, r.filters ?? {})
+  if (!f.ok) return { invalid: f.field }
   const body: Record<string, unknown> = { report: r.report, to_date: r.to_date }
   for (const k of ["from_date", "account", "party_id", "statement_balance"] as const) if (r[k] !== undefined) body[k] = r[k]
+  Object.assign(body, f.value)
   return Buffer.from(JSON.stringify(body), "utf8")
 }
 
@@ -514,6 +521,12 @@ export async function erpReport(cfg: ErpGatewayConfig, business: string, req: Er
   if (t.kind !== "response") return t
   const m = unwrap(t.body)
   if (t.status === 200 && m?.ok === true && m.report === req.report) return { kind: "ok", report: m }
+  if (isAddedReport(req.report)) {
+    // ERP answers 503 migration_not_ready until a capability's schema exists; an ERP without the report answers 404 (route) or 422 "report: ..." / "body: unexpected shape" when it also got filters (reports.validate checks keys first). Never a crash, never an endless retry.
+    if (t.status === 404) return { kind: "not_available", reason: "report_unknown", status: 404 }
+    if (t.status === 503 && (m?.error === "migration_not_ready" || m?.code === "migration_not_ready")) return { kind: "not_available", reason: "migration_not_ready", status: 503 }
+    if (t.status === 422 && typeof m?.detail === "string" && (m.detail.startsWith("report:") || m.detail.startsWith("body: unexpected shape"))) return { kind: "not_available", reason: "report_unknown", status: 422 }
+  }
   if (t.status === 422) return { kind: "invalid", detail: typeof m?.detail === "string" ? m.detail.slice(0, 200) : null, status: 422 }
   if (t.status === 404) return { kind: "not_found", status: 404 }
   if (t.status === 401 || t.status === 408 || t.status === 429 || t.status >= 500) return { kind: "retryable", reason: `http_${t.status}`, status: t.status }

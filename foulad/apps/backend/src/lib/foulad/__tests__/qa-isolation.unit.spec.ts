@@ -98,7 +98,7 @@ describe("platform statistics", () => {
     let recentSql = ""
     const pg = { raw: async (q: string) => (/order by a\.created_at desc/.test(q) ? ((recentSql = q), { rows: [{ id: "a3", tenant_id: "t_real", channel: "app", qa: false }] }) : { rows: [] }) }
     const scope = { resolve: (k: string) => ({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, [DEVICE_MODULE]: devices, [APP_ACCESS_MODULE]: access, [ContainerRegistrationKeys.PG_CONNECTION]: pg } as any)[k] }
-    const r: any = await (overview as any)({ scope, query: {} })
+    const r: any = await (overview as any)({ scope, query: {}, headers: {} })
     expect(r.businesses).toMatchObject({ total: 1, test_businesses: 1 })
     expect(r.ai_and_integrations).toMatchObject({ active: 1, revoked: 1, test_credentials: 1 })
     expect(r.devices).toMatchObject({ total: 1, test_devices: 1 })

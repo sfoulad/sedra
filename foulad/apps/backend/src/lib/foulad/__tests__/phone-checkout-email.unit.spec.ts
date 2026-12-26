@@ -17,12 +17,13 @@ const SECRET = "s".repeat(32)
 const OLD_EMAIL = "previous.owner@example.com"
 const now = () => Math.floor(Date.now() / 1000)
 
-function world(o: { accountCreated?: Date; cacheDown?: boolean } = {}) {
+function world(o: { accountCreated?: Date; cacheDown?: boolean; sessions?: string[] } = {}) {
   const carts: Record<string, any> = { cart_1: { id: "cart_1", email: OLD_EMAIL, customer_id: "cus_1" } } // Medusa copied the account email at attach
   const cache = new Map<string, any>()
   const pis = [{ id: "pi_p", provider: "sedra_phone", entity_id: "fb", auth_identity_id: "ai_phone", customer_id: "cus_1", user_metadata: {}, created_at: new Date() }]
   const container = {
     resolve: (k: string) => ({
+      [ContainerRegistrationKeys.QUERY]: { graph: async () => ({ data: [{ id: "cart_1", payment_collection: { payment_sessions: (o.sessions ?? []).map((status) => ({ status })) } }] }) },
       [Modules.CART]: { listCarts: async (f: any) => [carts[f.id]].filter(Boolean), updateCarts: jest.fn(async (id: string, u: any) => Object.assign(carts[id], u)) },
       [Modules.CUSTOMER]: { listCustomers: async () => [{ id: "cus_1", email: OLD_EMAIL, created_at: o.accountCreated ?? new Date(Date.now() - 30 * 864e5) }] },
       [Modules.CACHE]: o.cacheDown
@@ -169,5 +170,65 @@ describe("re-review follow-ups", () => {
     const r = await run(phoneCheckoutEmailGuard("cart"), w, phone, { params: { id: "cart_1" } })
     expect(r.next).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringMatching(/shared cache unavailable/) }))
     await expect(assertCartEmailAllowed(w.container, "cart_1")).rejects.toThrow(/shared cache unavailable/)
+  })
+})
+
+describe("receipt email, every session", () => {
+  const PLACEHOLDER = "phone.0123456789abcdef.abc123@customers.sedra.invalid"
+  it("a cart with the placeholder or no email cannot pay or complete, also by webhook", async () => {
+    for (const email of [PLACEHOLDER, ` ${PLACEHOLDER.toUpperCase()}`, "", null]) {
+      const w = world()
+      w.carts.cart_1.email = email
+      for (const source of ["cart", "payment_collection"] as const) {
+        const r = await run(phoneCheckoutEmailGuard(source), w, strong, { params: { id: source === "cart" ? "cart_1" : "paycol_1" }, aiId: "ai_code" })
+        expect([r.res.statusCode, r.res.body.code, r.next.mock.calls.length]).toEqual([400, "checkout_email_required", 0])
+      }
+      await expect(assertCartEmailAllowed(w.container, "cart_1")).rejects.toThrow(/checkout_email_required/)
+    }
+  })
+  it("the placeholder is refused on cart create and update; a real address is accepted", async () => {
+    const w = world()
+    const r = await run(markSessionEmail(), w, strong, { params: { id: "cart_1" }, body: { email: PLACEHOLDER }, aiId: "ai_code" })
+    expect([r.res.statusCode, r.next.mock.calls.length]).toEqual([400, 0])
+    expect((await run(markSessionEmail(), w, strong, { body: { email: "me@example.com" }, aiId: "ai_code" })).next).toHaveBeenCalled()
+  })
+  it("a payment collection without a cart is unaffected", async () => {
+    const w = world()
+    w.carts.cart_1.email = PLACEHOLDER
+    expect((await run(phoneCheckoutEmailGuard("payment_collection"), w, strong, { params: { id: "paycol_nocart" }, aiId: "ai_code" })).next).toHaveBeenCalled()
+  })
+})
+
+describe("receipt email after a payment was started, and on cart transfer", () => {
+  const PLACEHOLDER = "phone.0123456789abcdef.abc123@customers.sedra.invalid"
+  it("completion is not refused (no order would be left for held money); a new payment session still is", async () => {
+    for (const status of ["authorized", "captured", "pending"]) {
+      for (const email of [PLACEHOLDER, null]) {
+        const w = world({ sessions: [status] })
+        w.carts.cart_1.email = email
+        await expect(assertCartEmailAllowed(w.container, "cart_1")).resolves.toBeUndefined()
+        expect((await run(phoneCheckoutEmailGuard("cart"), w, strong, { params: { id: "cart_1" }, aiId: "ai_code" })).next).toHaveBeenCalled()
+        expect((await run(phoneCheckoutEmailGuard("payment_collection"), w, strong, { params: { id: "paycol_1" }, aiId: "ai_code" })).res.statusCode).toBe(400)
+      }
+    }
+    const failed = world({ sessions: ["error", "canceled"] })
+    failed.carts.cart_1.email = PLACEHOLDER
+    await expect(assertCartEmailAllowed(failed.container, "cart_1")).rejects.toThrow(/checkout_email_required/)
+  })
+  it("the older-email privacy rule still refuses a paid restricted cart", async () => {
+    const w = world({ sessions: ["captured"] })
+    await run(phoneCheckoutEmailGuard("cart"), w, phone, { params: { id: "cart_1" } })
+    w.carts.cart_1.email = OLD_EMAIL
+    await expect(assertCartEmailAllowed(w.container, "cart_1")).rejects.toThrow(/checkout_email_required/)
+  })
+  it("attaching a cart to a placeholder account keeps the cart's own email", async () => {
+    const w = world()
+    w.carts.cart_1.email = "guest.typed@example.com"
+    const r = await run(phoneCartTransfer(), w, strong, { params: { id: "cart_1" }, aiId: "ai_code", route: () => { w.carts.cart_1.email = PLACEHOLDER; return { body: { cart: { ...w.carts.cart_1 } } } } })
+    expect([w.carts.cart_1.email, r.res.body.cart.email]).toEqual(["guest.typed@example.com", "guest.typed@example.com"])
+  })
+  it("an existing cart's email cannot be cleared", async () => {
+    const r = await run(markSessionEmail(), world(), strong, { params: { id: "cart_1" }, body: { email: null }, aiId: "ai_code" })
+    expect([r.res.statusCode, r.next.mock.calls.length]).toEqual([400, 0])
   })
 })

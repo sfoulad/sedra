@@ -16,6 +16,7 @@ import { rateLimit } from "./rate-limit"
 import { activeModules, cachedEntitlements, moduleOfCapability } from "./business-modules"
 import { stableHash } from "./keys"
 import { policyGate } from "./business-policy-gate"
+import { assertAssistantSearchInput, minimiseForAssistant } from "./assistant-minimise"
 import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
 import { reopenNotificationActions, resolveNotificationActions } from "./notification-meta"
 import { CHANGES_REQUESTED, REQUESTED_CHANGES_MAX, claimChangesRequested, claimLapsedRevisions, finishLapsed } from "./approval-revisions"
@@ -37,7 +38,7 @@ export type InvokeResult = {
   data?: unknown
   approval_id?: string
   error?: ReturnType<FouladError["toJSON"]>
-  meta: { audit_id?: string; request_id: string; untrusted_content?: boolean; notice?: string; policy_warnings?: unknown[] }
+  meta: { audit_id?: string; request_id: string; untrusted_content?: boolean; notice?: string; policy_warnings?: unknown[]; legacy_currency_view?: true }
 }
 
 const UNTRUSTED_NOTICE =
@@ -77,7 +78,7 @@ export async function invoke(
   container: Container,
   actor: Actor,
   req: InvokeRequest,
-  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number } } = { channel: "rest" }
+  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number }; rateBucket?: { name: string; perMinute: number } } = { channel: "rest" }
 ): Promise<InvokeResult> {
   const started = Date.now()
   // ADR 0015: credentials and the MCP channel act with merchant permissions only, never platform powers.
@@ -123,7 +124,9 @@ export async function invoke(
     if (!hasScope(actor, cap.scope)) {
       return await fail(new FouladError("forbidden", `Missing scope ${cap.scope}`), "denied")
     }
-    const rl = cap.rateBucket ? rateLimit(`${actor.type}:${actor.id}:bucket:${cap.rateBucket.name}`, cap.rateBucket.perMinute) : rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
+    // A caller-supplied bucket (opts.rateBucket) is for Core's own aggregators that fan out into several reads (knowledge search).
+    const bucket = opts.rateBucket ?? cap.rateBucket
+    const rl = bucket ? rateLimit(`${actor.type}:${actor.id}:bucket:${bucket.name}`, bucket.perMinute) : rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
     if (!rl.allowed) {
       return await fail(new FouladError("rate_limited", "Rate limit exceeded", { retry_after_ms: rl.retryAfterMs }), "denied")
     }
@@ -209,6 +212,7 @@ export async function invoke(
       return await fail(new FouladError("invalid_input", "Input failed validation", { ...z.treeifyError(parsed.error), ...(reason ? { reason } : {}) }), "denied")
     }
     const input = parsed.data
+    assertAssistantSearchInput(cap.name, actor, input)
     const ctx: CapabilityContext = { container, actor, tenantId, vendorId, channel: opts.channel, requestId, idempotencyKey: req.idempotency_key ?? (opts.approvedExecution ? `approval:${opts.approvedExecution.approvalId}` : null), approvedExecution: opts.approvedExecution ?? null }
     // Business policies (for example "maximum discount 15%"): assistants are blocked, people are warned. The gate runs after
     // authorization, tenancy, plan and input validation and, for real writes, after the idempotency-key check and the replay
@@ -233,7 +237,7 @@ export async function invoke(
       const untrusted = untrustedFor()
       const preview = cap.preview ? await cap.preview(ctx, input) : { would_invoke: cap.name, input }
       const audit_id = await audit(container, { ...base, tenant_id: tenantId, capability: cap.name, action_class: cap.action, status: "dry_run", input_redacted: redactDeep(input), result_summary: redactDeep(preview), duration_ms: Date.now() - started })
-      return { ok: true, status: "dry_run", capability: cap.name, tenant_id: tenantId, data: { preview }, meta: { audit_id, request_id: requestId, ...untrusted } }
+      return { ok: true, status: "dry_run", capability: cap.name, tenant_id: tenantId, data: { preview: minimiseForAssistant(cap.name, actor, preview) }, meta: { audit_id, request_id: requestId, ...untrusted } }
     }
 
     const gov = container.resolve(AGENT_GOVERNANCE_MODULE)
@@ -295,7 +299,7 @@ export async function invoke(
         capability: cap.name,
         tenant_id: tenantId,
         approval_id: approval.id,
-        data: { preview, message: asProposal
+        data: { preview: minimiseForAssistant(cap.name, actor, preview), message: asProposal
           ? "Proposed only. Nothing was recorded. An authorized person must review and approve it in the Sedra app; it is then recorded under their name."
           : "A human with manager or owner role must approve this in the Sedra app before it runs." },
         meta: { audit_id, request_id: requestId, ...(gate?.warnings.length ? { policy_warnings: gate.warnings } : {}) },
@@ -316,7 +320,9 @@ export async function invoke(
       idempotency_key: req.idempotency_key ?? null,
       duration_ms: Date.now() - started,
     })
-    const result: InvokeResult = { ok: true, status: "success", capability: cap.name, tenant_id: tenantId, data, meta: { audit_id, request_id: requestId, ...untrustedFor() } }
+    // A run a person approved returns to that person; what an assistant reads later (approvals.list) is minimised there.
+    const shown = opts.approvedExecution ? data : minimiseForAssistant(cap.name, actor, data)
+    const result: InvokeResult = { ok: true, status: "success", capability: cap.name, tenant_id: tenantId, data: shown, meta: { audit_id, request_id: requestId, ...untrustedFor() } }
     if (requestHash) {
       await gov.createIdempotencyRecords({ actor_id: `${actor.type}:${actor.id}`, key: req.idempotency_key!, capability: cap.name, request_hash: requestHash, response: result as any })
     }
