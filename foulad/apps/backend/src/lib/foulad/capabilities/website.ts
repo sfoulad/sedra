@@ -11,6 +11,7 @@ import { editingContract } from "../apple-fm/contract"
 import { studioContract } from "../website-studio"
 import { PREVIEW_PATH, renderPage } from "../website-preview"
 import { jwtSecretOf } from "../qa-context"
+import { studioEnabled } from "../website-studio-access"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
@@ -165,6 +166,7 @@ defineCapability({
   action: "read", scope: "storefront:read", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ source: z.enum(["draft", "published"]).default("draft"), path: z.string().max(90).regex(PREVIEW_PATH).default("/"), locale: z.enum(["en", "ar"]).default("en") }).strict(),
   handler: async (ctx, i) => {
+    if (!(await studioEnabled(ctx.container, ctx.tenantId!))) throw new FouladError("forbidden", "Website Studio is not switched on for this business. Use website.preview_link.", { reason: "website_studio_disabled" })
     const s = await getSite(ctx.container, ctx.tenantId!)
     const page = await renderPage({ address: s.address ?? null, published: !!s.published, secret: jwtSecretOf(ctx.container), tenantId: ctx.tenantId!, source: i.source, path: i.path, locale: i.locale })
     return { source: i.source, path: i.path, locale: i.locale, ...page }

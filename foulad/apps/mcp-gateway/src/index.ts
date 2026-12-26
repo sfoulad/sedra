@@ -21,7 +21,7 @@ const LISTED_TOOLS_KEY = "sedra:listed_tools"
 import { authorizeHandler } from "./authorize"
 import { WIDGET_ASSETS } from "./widget-assets"
 import { STUDIO_ASSETS } from "./studio-widget-asset"
-import { APP_ONLY_TOOLS, challengeResponse, readWidget, sessionAssets, widgetMode, widgetResources, withWidgetMeta } from "./widgets"
+import { APP_ONLY_TOOLS, challengeResponse, readWidget, sessionAssets, studioOffered, widgetMode, widgetResources, withWidgetMeta } from "./widgets"
 import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
 
@@ -198,9 +198,11 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
   }
 
   /** The views of this session: the stored initialize request holds the client's declared capabilities. */
-  private async widgets() {
+  private async widgets(extra: Extra) {
     const init: any = await this.getInitializeRequest().catch(() => undefined)
-    return sessionAssets(widgetMode(this.env.WIDGETS), init?.params?.capabilities, WIDGET_ASSETS, STUDIO_ASSETS)
+    const cat = await this.auth(extra).then((a) => this.catalog(a)).catch(() => null)
+    // Website Studio is off unless Core says this credential's businesses have it.
+    return sessionAssets(widgetMode(this.env.WIDGETS), init?.params?.capabilities, WIDGET_ASSETS, studioOffered(cat?.capabilities) ? STUDIO_ASSETS : [])
   }
 
   async init() {
@@ -221,7 +223,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
       const tools = [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any[]
       // MCP Apps: only for a client that declared the extension (or WIDGETS=always); otherwise the list is unchanged.
-      const assets = await this.widgets()
+      const assets = await this.widgets(extra)
       // A tool that exists only for a view is not listed to a session without that view.
       const listed = tools.filter((t) => !APP_ONLY_TOOLS[t.name] || assets.some((v) => v.uri === APP_ONLY_TOOLS[t.name]))
       return { tools: listed.map((t) => withWidgetMeta(t, assets)) } as any
@@ -247,7 +249,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       }
 
       // A view's own tool called by a client without the view: answered in text, with the way to see the page.
-      if (APP_ONLY_TOOLS[name] && !(await this.widgets()).some((v) => v.uri === APP_ONLY_TOOLS[name])) return toToolResult(GATEWAY_ERRORS.view_only(), false)
+      if (APP_ONLY_TOOLS[name] && !(await this.widgets(extra)).some((v) => v.uri === APP_ONLY_TOOLS[name])) return toToolResult(GATEWAY_ERRORS.view_only(), false)
 
       const cat = await this.catalog(a)
       // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
@@ -271,7 +273,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
         { uri: "sedra://guide", name: "How to work with Sedra", mimeType: "text/markdown", description: "Rules for operating a Sedra business through an AI assistant." },
         { uri: "sedra://whoami", name: "Current identity", mimeType: "application/json" },
         ...((await workspace(extra)) ? [WORKSPACE_RESOURCE] : []),
-        ...widgetResources(await this.widgets()),
+        ...widgetResources(await this.widgets(extra)),
       ],
     }))
 
@@ -282,7 +284,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const a = await this.auth(extra)
       // A widget holds no business data; it is served only to an authenticated session that is entitled to widgets.
       if (uri.startsWith("ui://")) {
-        const w = readWidget(uri, await this.widgets(), this.env.WIDGET_DOMAIN)
+        const w = readWidget(uri, await this.widgets(extra), this.env.WIDGET_DOMAIN)
         if (w) return w
       }
       const cat = await this.catalog(a)
