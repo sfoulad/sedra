@@ -560,6 +560,10 @@ behind the owner's approval.
   so Railway deploys a `foulad/main` commit only after its GitHub checks (`foulad-ci` and the other workflows on that
   commit) pass. `foulad-ci` always runs in full on the push to `foulad/main` (never skipped because the PR was green on an
   older base), so that run is the final integration check of the merged tree.
+  Pushes to `foulad/main` share one CI queue: the run in progress is never cancelled, and while it runs GitHub keeps only the
+  newest waiting run (older waiting runs are cancelled, their Railway deployments never deploy; the newest commit contains them).
+  So the latest release candidate is always validated in full before it deploys, and nothing already running is interrupted.
+  Do not set `cancel-in-progress` for pushes: with a merge every few minutes and a run of about an hour, no run would ever finish.
 - A red nightly or `foulad/main` `foulad-ci` run, and a failed production acceptance, open or update one GitHub issue.
 
 ### What a cloud development session can do without `RAILWAY_TOKEN` and `CLOUDFLARE_API_TOKEN`
