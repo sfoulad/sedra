@@ -5,8 +5,8 @@ import { appActor } from "../../../../../lib/foulad/app-auth"
 import { withRequestContext } from "../../../../../lib/foulad/authz"
 import { applyActAs } from "../../../../../lib/foulad/act-as"
 import { invoke, resolveTenant } from "../../../../../lib/foulad/pipeline"
-import { LEGACY_CURRENCY_REPORTS_FALLBACK, clientReadsCompleteness, clientReadsCurrencyReports } from "../../../../../lib/foulad/app-client"
-import { LEGACY_APP_REPORTS, groupedClientWithoutCompleteness, legacyAppReport } from "../../../../../lib/foulad/currency-reports"
+import { LEGACY_CURRENCY_REPORTS_FALLBACK, clientReadsCompleteness, clientReadsCurrencyReports, incompleteReportRefusal } from "../../../../../lib/foulad/app-client"
+import { INCOMPLETE_REFUSED_REPORTS, LEGACY_APP_REPORTS, groupedClientWithoutCompleteness, legacyAppReport } from "../../../../../lib/foulad/currency-reports"
 import { getCapability } from "../../../../../lib/foulad/registry"
 import { sendError, statusFor } from "../../../../../lib/foulad/http"
 import { FouladError } from "../../../../../lib/foulad/errors"
@@ -30,6 +30,12 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     // multi-currency figure shown as a total. This layer only reshapes a read that already succeeded: it must never turn
     // it into a failure other than its own deliberate app_update_required.
     const capability = String(req.params.capability)
+    if (r.ok && INCOMPLETE_REFUSED_REPORTS.has(capability) && (r.data as any)?.completeness === "incomplete" && !clientReadsCompleteness(req.headers as any)) {
+      let tenantId: string | null = null
+      if (typeof b.tenant === "string") { try { tenantId = (await resolveTenant(req.scope, b.tenant))?.id ?? null } catch { tenantId = null } }
+      await audit(req.scope, actor, tenantId, "app.legacy_currency_view_refused", "read", { capability, reason: "app_update_required", client_sends_grouped: clientReadsCurrencyReports(req.headers as any), client_sends_completeness: false }, { refused: true })
+      throw incompleteReportRefusal()
+    }
     if (LEGACY_CURRENCY_REPORTS_FALLBACK && r.ok && r.data && LEGACY_APP_REPORTS.has(capability) && !clientReadsCompleteness(req.headers as any)) {
       const grouped = clientReadsCurrencyReports(req.headers as any)
       // Only the vendor list needs the business's default currency, and only a tenant reference given as a string can be resolved.

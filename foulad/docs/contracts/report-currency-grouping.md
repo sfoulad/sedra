@@ -211,6 +211,11 @@ A report total is either EXACT over the whole period or it is declared INCOMPLET
 - **Platform routes.** Analytics series, `by_business` and finance `merchant_sales` rows carry `completeness`; incomplete rows have null
   money. The admin overview omits `sales` and sets `sales_incomplete: true` for every client.
 
+- **Refused when incomplete (422).** For a client that does not send `X-Sedra-Currency-Reports: grouped, completeness`, an incomplete
+  `reports.product_performance`, `promotions.performance` or `finance.offline_summary` (app invoke route), and an incomplete
+  `GET /admin/analytics` or `GET /admin/finance`, answer 422 `unprocessable`, `details.reason: app_update_required`, with no figures.
+  This does not depend on `LEGACY_CURRENCY_REPORTS_FALLBACK`. MCP and agent routes return the incomplete result with its flags.
+
 ## Exact decimals and currency codes (R3 follow-up)
 
 - Average order value (business overview, app dashboard, sales summary), percent changes (briefing, overview comparison) and offline reversal sums are exact
