@@ -14,7 +14,7 @@ UNVERIFIED could not be confirmed from an official page in this audit and must n
 | Declared capabilities | `tools.listChanged`, `resources`, `prompts`; no `extensions`, no tasks, no elicitation, no subscriptions | `newServer()` in `index.ts` |
 | Unused dependency | `@modelcontextprotocol/server` 2.4.0 is declared but imported nowhere. Its bundle references `2026-07-28`, so it is the likely route to a modern implementation (UNVERIFIED: not exercised) | `grep` of `src/` and `test/`; `dist` of the package |
 | Tools | 2 gateway tools plus one per merchant capability usable by the credential, built by `toMcpTool` | `src/tools.ts` |
-| Results | `content[0].text` is compact JSON; `structuredContent` is the full Core envelope for every status; `isError = !ok`; no `outputSchema` | `toToolResult` |
+| Results | `content[0].text` is compact JSON; `structuredContent` is the full Core envelope for every status; `isError = !ok`; `outputSchema` on every tool (#465) | `toToolResult` |
 | Catalogue cache | 60 s per credential inside the session object; `list_changed` sent when the usable set changes | `catalog()` |
 | Auth | OAuth 2.1, PKCE S256, DCR and CIMD, RFC 9728 metadata, RFC 8707 audience per resource; see `mcp-authorization.md` | `index.ts` |
 
@@ -73,7 +73,7 @@ names UNVERIFIED), so the gateway keeps results compact and capped.
 - Optional or experimental protocol features are never required. Every Sedra operation is reachable with `tools/list` and `tools/call` only.
 - Backward compatibility: field names, tool names and the envelope are additive only (`sedra-api-contracts`). `mcp-tools-baseline.json` is re-recorded deliberately by its owner when `tools/list` changes.
 - Annotations are derived from Core metadata, never from the client. Authorization never depends on the client name: verified-client status changes only the consent display.
-- A tool is listed only if the credential can use it (scope, role, not human-only, not platform-only). Core re-authorizes every call.
+- A tool is listed only if the credential can use it (scope, role, not human-only, not platform-only, and, since #469, not a capability that needs a business permission machines never hold). Core re-authorizes every call. A call to a human-only capability by name gets Core's `forbidden` refusal ("reserved for signed-in humans"), not `not_found`.
 
 ## 5. Deferred, with reasons
 
@@ -106,7 +106,7 @@ names UNVERIFIED), so the gateway keeps results compact and capped.
   `data.message`; the person decides in the Sedra app, and `approvals_list` shows the queue.
 - Results are never silently truncated. A result over 256 KiB is refused with `result_too_large` and a hint to narrow
   the request (filters, limit, cursor); pagination (cursor, `has_more`) is owned by Core.
-- Measured on the current registry (308 tools): `tools/list` is 579 KB, of which the output schema adds 127 KB (about 0.4 KB
+- Measured on the registry at the time of the audit (308 tools; #469 later stopped listing 10 Helpdesk tools that every AI connection was refused, so the live count is lower and `mcp-coverage.md` is the generated source): `tools/list` is 579 KB, of which the output schema adds 127 KB (about 0.4 KB
   per tool). 40 of 163 writes have no real preview: they keep the `dry_run` argument and their description says it only validates
   (never executes); the server instructions say to dry-run "on tools that offer a preview".
 - Untrusted content: capabilities that return business- or customer-authored text are flagged; the notice is in the text
@@ -121,3 +121,13 @@ names UNVERIFIED), so the gateway keeps results compact and capped.
 - Gateway: `test/tool-quality.test.mjs` (hints, dry_run, output schema validated with the SDK's JSON Schema validator for
   every status, size cap, error shapes, tenant argument) next to `tool-annotations.test.mjs` and
   `tool-list-changed.test.mjs`.
+
+## 8. Status on foulad/main (after #465, #467, #469)
+
+Fixed on main:
+- `idempotentHint` meaning, `outputSchema`/`structuredContent`, `dry_run` honesty and standard error shapes (#465; the `dry_run` argument stays on every write, only the description says where a preview exists).
+- Human-only capabilities are never listed and a call by name is refused with Core's `forbidden` shape (#465).
+- Revocation: a disconnected connection is refused on the next `initialize`, `tools/list`, `resources/list`, `resources/read`, `prompts/list` and `prompts/get` (#467; resources and prompts previously could lag up to 60 s). `tools/call` is re-authorized by Core on every call. Measured by code reading and the gateway test harness, not against a live deployment.
+- Tools every AI connection always refused are no longer listed; the registry, catalogue, tool list and docs are reconciled by a generated table in `mcp-coverage.md` (#469).
+
+Still open (unchanged from the sections above): dual-era (`2026-07-28`) support, elicitation, tasks, subscriptions, typed per-capability output schemas, deep links, description trimming, and the items under section 5. Refresh-token reuse detection (SEC-01) is a proposal in PR #471 (not merged), not implemented.
