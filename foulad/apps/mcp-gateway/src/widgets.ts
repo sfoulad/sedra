@@ -35,6 +35,9 @@ export const STUDIO_TOOLS: Record<string, { uri: string; invoking: string; invok
 }
 export const APP_ONLY_TOOLS: Record<string, string> = { website_preview_render: STUDIO_URI }
 
+/** Core offers the view's tool only to a credential whose businesses have the Studio switched on (default: none). */
+export const studioOffered = (caps: Array<{ name: string; usable?: boolean }> | undefined) => !!caps?.some((c) => APP_ONLY_TOOLS[c.name.replace(/\./g, "_")] && c.usable === true)
+
 export const widgetMode = (v: string | undefined): WidgetMode => (v === "always" || v === "off" ? v : "negotiated")
 
 /** The client declared MCP Apps with the HTML profile we serve (clientCapabilities.extensions["io.modelcontextprotocol/ui"].mimeTypes). */
