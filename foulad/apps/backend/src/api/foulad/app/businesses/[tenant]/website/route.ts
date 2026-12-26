@@ -11,7 +11,7 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
   const s = await ensureAddress(req.scope, t.id)
   return {
     website: {
-      theme: themeOf(s.theme_id), draft: s.draft, draft_revision: draftRevision(s.draft), draft_changed_by: s.draft_changed_by ?? null, published_version: s.published_version, published_at: s.published_at, has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published),
+      theme: themeOf(s.theme_id), draft: s.draft, draft_revision: draftRevision(s.draft, s.theme_id), draft_changed_by: s.draft_changed_by ?? null, published_version: s.published_version, published_at: s.published_at, has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published),
       // Additive: the free sedra.one address and the canonical public URL (primary custom domain when active).
       address: s.address, address_url: s.address ? addressUrl(s.address) : null, url: await websiteUrl(req.scope, t.id),
       // Additive: published_state (live | unpublished | never_published), unpublished_at, unpublished_by.

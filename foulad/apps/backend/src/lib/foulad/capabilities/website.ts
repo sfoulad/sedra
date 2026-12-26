@@ -3,7 +3,7 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { availabilityView } from "../website-availability"
 import { domainView } from "../domain-status"
-import { getSite, servingContext, servingFor, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
+import { getSite, servingContext, servingFor, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, compareDraft, discardChange, discardChangePreview, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
 import { ASSISTED_BY, isAiAssisted, type AssistedBy } from "../apple-fm/shapes"
 import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
@@ -11,7 +11,7 @@ import { editingContract } from "../apple-fm/contract"
 import { studioContract } from "../website-studio"
 import { PREVIEW_PATH, renderPage } from "../website-preview"
 import { jwtSecretOf } from "../qa-context"
-import { studioEnabled } from "../website-studio-access"
+import { assertStudio, studioEnabled } from "../website-studio-access"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
@@ -40,7 +40,7 @@ defineCapability({
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true, input: z.object({}).strict(),
   handler: async (ctx) => {
     const s = await ensureAddress(ctx.container, ctx.tenantId!)
-    return { theme: themeOf(s.theme_id), draft: s.draft, draft_revision: draftRevision(s.draft), draft_changed_by: s.draft_changed_by ?? null, has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published), published_version: s.published_version, published_at: s.published_at, address: s.address, address_url: s.address ? addressUrl(s.address) : null, url: await websiteUrl(ctx.container, ctx.tenantId!), ...availabilityView(s) }
+    return { theme: themeOf(s.theme_id), draft: s.draft, draft_revision: draftRevision(s.draft, s.theme_id), draft_changed_by: s.draft_changed_by ?? null, has_unpublished_changes: JSON.stringify(s.draft) !== JSON.stringify(s.published), published_version: s.published_version, published_at: s.published_at, address: s.address, address_url: s.address ? addressUrl(s.address) : null, url: await websiteUrl(ctx.container, ctx.tenantId!), ...availabilityView(s) }
   },
 })
 
@@ -74,16 +74,18 @@ defineCapability({
 
 defineCapability({
   name: "website.publish", title: "Publish the website",
-  description: "Publishes the current draft as a new version visible to customers (an offline website comes back online with it). AI assistants only create an approval request; a person approves it in the Sedra app.",
+  description: "Publishes the current draft as a new version visible to customers (an offline website comes back online with it). AI assistants only create an approval request; a person approves it in the Sedra app. Send the draft_revision you compared as if_revision: the request and its approval then publish exactly that draft, and are refused (409 revision_conflict) once it changed (configuration or theme). if_revision needs Website Studio.",
   action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
-  input: z.object({ note: z.string().max(200).optional() }).strict(),
-  preview: async (ctx) => {
+  input: z.object({ note: z.string().max(200).optional(), if_revision: z.string().max(32).optional() }).strict(),
+  preview: async (ctx, i) => {
     const s = await getSite(ctx.container, ctx.tenantId!)
+    if (i.if_revision) await assertStudio(ctx.container, ctx.tenantId!)
+    if (i.if_revision && i.if_revision !== draftRevision(s.draft, s.theme_id)) throw new FouladError("conflict", "The website draft changed since you compared it. Compare again.", { reason: "revision_conflict", current_revision: draftRevision(s.draft, s.theme_id) })
     // Additive: publishing an offline website also brings it back online.
     return { next_version: (s.published_version ?? 0) + 1, theme_id: s.theme_id, brings_website_online: !!(s.published && s.unpublished_at) }
   },
   handler: async (ctx, i) => {
-    const r = await publish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i.note)
+    const r = await publish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i.note, true, undefined, i.if_revision)
     return { published_version: r.version }
   },
 })
@@ -211,23 +213,33 @@ defineCapability({
 defineCapability({
   name: "website.diff",
   title: "What changed in the draft",
-  description: "Differences between the website draft and the published website: settings changed (branding, navigation, SEO, …), home sections added, removed, changed or reordered, and pages added, removed or changed. Includes who last changed the draft.",
+  description: "Before and after: the website draft against the published website (or an earlier published version with against_version). Returns the structural summary (settings changed, home sections added, removed, changed or reordered, pages added, removed or changed) and changes: one entry per change with an id, area (theme, token, setting, section, section_order, page), kind, page (null is home), section_id, before, after, can_discard and a plain-language summary (en, ar). include_config adds both full configurations for rendering side by side. To accept changes, call with the if_revision you reviewed (409 revision_conflict when the draft moved on); accepting writes nothing. To undo one change use website.discard_draft with change_id. Includes who last changed the draft. changes, include_config, against_version and if_revision need Website Studio.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
-  input: z.object({}).strict(),
-  handler: async (ctx) => {
-    const s = await getSite(ctx.container, ctx.tenantId!)
-    return { ...diffDraft(s.draft, s.published), draft_changed_by: s.draft_changed_by ?? null, draft_revision: draftRevision(s.draft), published_version: s.published_version }
-  },
+  input: z.object({ against_version: z.number().int().min(1).optional(), include_config: z.boolean().optional(), if_revision: z.string().max(32).optional() }).strict(),
+  handler: async (ctx, i) => compareDraft(ctx.container, ctx.tenantId!, i),
 })
+
+/** One change is undone only against the draft the caller reviewed. */
+const needsRevision = (i: { change_id?: string; if_revision?: string }) => {
+  if (i.change_id && !i.if_revision) throw new FouladError("invalid_input", "Send the draft_revision you reviewed as if_revision", { reason: "revision_required" })
+}
 
 defineCapability({
   name: "website.discard_draft",
   title: "Discard draft changes",
-  description: "Throws away unpublished draft changes and goes back to the published website. Supports dry_run.",
-  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
-  input: z.object({}).strict(),
-  preview: async (ctx) => { const s = await getSite(ctx.container, ctx.tenantId!); return diffDraft(s.draft, s.published) },
-  handler: async (ctx) => discardDraft(ctx.container, ctx.tenantId!, changedBy(ctx)),
+  description: "Throws away unpublished draft changes and goes back to the published website. With change_id (from website.diff) only that one change is undone and every other change stays; if_revision is then required. Nothing is published. With if_revision a draft that moved on is refused (409 revision_conflict). change_id and if_revision need Website Studio. Supports dry_run.",
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ change_id: z.string().max(200).optional(), if_revision: z.string().max(32).optional() }).strict(),
+  preview: async (ctx, i) => {
+    needsRevision(i)
+    if (i.change_id) return discardChangePreview(ctx.container, ctx.tenantId!, i.change_id, i.if_revision!)
+    const s = await getSite(ctx.container, ctx.tenantId!)
+    return diffDraft(s.draft, s.published)
+  },
+  handler: async (ctx, i) => {
+    needsRevision(i)
+    return i.change_id ? discardChange(ctx.container, ctx.tenantId!, i.change_id, i.if_revision!, changedBy(ctx)) : discardDraft(ctx.container, ctx.tenantId!, changedBy(ctx), i.if_revision)
+  },
 })
 
 /* ------------------------------------------------------------------ Theme Store v1 (D4) */
@@ -276,7 +288,7 @@ defineCapability({
   input: z.object({ run_at: z.string().datetime({ offset: true }), if_revision: z.string().max(32), note: z.string().max(200).optional() }).strict(),
   preview: async (ctx, i) => {
     const s = await getSite(ctx.container, ctx.tenantId!)
-    return { run_at: i.run_at, theme_id: s.theme_id, revision_matches: i.if_revision === draftRevision(s.draft), diff: diffDraft(s.draft, s.published) }
+    return { run_at: i.run_at, theme_id: s.theme_id, revision_matches: i.if_revision === draftRevision(s.draft, s.theme_id), diff: diffDraft(s.draft, s.published) }
   },
   handler: async (ctx, i) => schedulePublish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i),
 })

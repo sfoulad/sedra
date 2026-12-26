@@ -170,6 +170,24 @@ Open questions for Apple are listed in the PR description of the Core change.
 - `website.apply_template` returns `warnings` as an array of strings (theme compatibility sentences). `website.update_draft`
   and `website.validate_draft` return `warnings` as `{pointer, code, message}` objects.
 
+## Before and after (additive)
+
+`website.diff` compares the draft with the published website, or with an earlier version (`against_version`). Each
+entry of `changes` has a stable `id` (`theme`, `token:<name>`, `setting:<key>`, `section:<home|page/slug>:<id>`,
+`section_order:<home|page/slug>`, `page:<slug>`), `before`, `after` and a `summary` in English and Arabic.
+
+- Accept: call `website.diff` with the reviewed `draft_revision` as `if_revision`. Nothing is written.
+- Discard one change: `website.discard_draft` with `change_id` and `if_revision`. Only the draft changes. The studio view
+  may not call it (shell allowlist): its button asks the assistant, which makes the call.
+- Refine: `website.update_draft` with `if_revision`.
+- Earlier versions are compared only; restoring one is `website.rollback` (a person approves).
+- Approve and publish: send the compared `draft_revision` as `if_revision` to `website.publish`; the approved run is
+  refused once the draft changed.
+- `draft_revision` covers the draft configuration and its theme: a theme-only switch is a new revision.
+- All of the above needs Website Studio for the business (off by default; 403 `website_studio_disabled`). Without it
+  `website.diff` returns only the structural summary.
+- A stale revision is refused with 409 `revision_conflict`; publishing is never part of comparing.
+
 ## Tests
 
 `apps/storefront/test/sedra-theme.test.mjs` (goldens EN and AR, ids and paths resolve, hidden sections, presets, contrast,

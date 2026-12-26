@@ -169,7 +169,7 @@ export async function createStarterDraft(c: C, tenantId: string, industry?: stri
     if (site.draft_changed_by) return { created: false, reason: "draft_already_edited" }
     const p = await professionalDraft(c, tenantId, { theme_id: DEFAULT_THEME_ID, industry: industry ?? undefined })
     // if_revision: the revision read above, so an edit that lands while the draft is being built is never lost (409, reported as a failure).
-    await updateDraft(c, tenantId, p.draft as any, p.theme_id, draftRevision(site.draft), { type: "system", id: "onboarding", name: null, channel: "onboarding", assisted_by: "template" })
+    await updateDraft(c, tenantId, p.draft as any, p.theme_id, draftRevision(site.draft, site.theme_id), { type: "system", id: "onboarding", name: null, channel: "onboarding", assisted_by: "template" })
     return { created: true, theme_id: p.theme_id, sections: p.draft.home.sections.map((x: any) => x.type) }
   } catch (e: any) {
     try { c.resolve("logger")?.warn?.(`[sedra] starter website draft failed for ${tenantId}: ${e?.message ?? e}`) } catch { /* logging is best effort */ }

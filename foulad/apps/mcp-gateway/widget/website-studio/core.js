@@ -32,6 +32,7 @@
  *                               returns Promise of { iframe, doc, size }
  *   studio.notify(text, kind)   status line ("info" | "error")
  *   studio.openLink(url)        asks the host to open an https link
+ *   studio.sendMessage(text)    puts the person's request into the conversation (ui/message), for the assistant to act on
  * Text from Sedra goes into the DOM with textContent only, never innerHTML.
  */
 ;(function () {
@@ -122,6 +123,12 @@
           if (e.reason !== "revision_conflict") throw e
           return studio.refresh().then(function () { throw e })
         })
+    },
+    sendMessage: function (text) {
+      return request("ui/message", { role: "user", content: [{ type: "text", text: String(text) }] }).then(function (r) {
+        if (r.isError) throw { code: "host_error", message: "The assistant did not accept the message" }
+        return r
+      })
     },
     openLink: function (url) {
       if (!/^https:\/\//.test(url)) return Promise.reject({ code: "invalid_input", message: "Only https links" })

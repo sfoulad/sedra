@@ -7,6 +7,7 @@ import { createStarterDraft } from "../../src/lib/foulad/website-templates"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { WEBSITE_MODULE } from "../../src/modules/website"
 
+const revisionOf = (s: any) => draftRevision(s.draft, s.theme_id)
 jest.setTimeout(300 * 1000)
 
 /**
@@ -72,7 +73,7 @@ medusaIntegrationTestRunner({
         const c = getContainer()
         expect(await createStarterDraft(c, ctx.t.id, "cafe")).toMatchObject({ created: true })
         expect(await createStarterDraft(c, ctx.t.id, "cafe")).toEqual({ created: false, reason: "draft_already_edited" })
-        const before = draftRevision((await getSite(c, ctx.t.id) as any).draft)
+        const before = revisionOf(await getSite(c, ctx.t.id) as any)
         const edit = await invoke("website.update_draft", { patch: { announcement: { en: "Open late" } }, if_revision: before })
         expect(edit.status).toBe(200)
         expect(await createStarterDraft(c, ctx.t.id, "cafe")).toMatchObject({ created: false })
@@ -118,7 +119,7 @@ medusaIntegrationTestRunner({
         expect(sc.data.data.studio).toMatchObject({ studio_version: 1, status: "proposed", addressing: { id_attribute: "data-sedra-id" }, theme_switching: { capability: "website.apply_template" } })
         const gs = await invoke("website.generation_schema", { target: "site", theme_id: "sedra", industry: "cafe" })
         expect(gs.data.data.preset).toMatchObject({ id: "cafe", art: "cafe" })
-        const rev = draftRevision((await getSite(getContainer(), ctx.t.id) as any).draft)
+        const rev = revisionOf(await getSite(getContainer(), ctx.t.id) as any)
         const secs = (await getSite(getContainer(), ctx.t.id) as any).draft.home.sections
         const hid = secs.map((x: any, i: number) => (i === 1 ? { ...x, hidden: true } : x))
         const up = await invoke("website.update_draft", { patch: { home: { sections: hid } }, if_revision: rev })
