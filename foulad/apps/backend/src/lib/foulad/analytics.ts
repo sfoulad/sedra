@@ -47,9 +47,10 @@ export async function salesByBusiness(c: Container, o: { from: Date; to: Date })
     `select l.foulad_tenant_id as tenant_id, t.handle, t.name, o.currency_code,
             count(*)::int as orders,
             sum(${money("raw_current_order_total")})::text as gross,
-            sum(${money("raw_refunded_total")})::text as refunded
+            sum(${money("raw_refunded_total")})::text as refunded,
+            count(*) filter (where s.totals->'raw_current_order_total'->>'value' is null)::int as missing_totals
        from "order" o
-       join ${LATEST_SUMMARY} s on s.order_id = o.id
+       left join ${LATEST_SUMMARY} s on s.order_id = o.id
        ${TENANT_LINK}
        join foulad_tenant t on t.id = l.foulad_tenant_id
       where ${VALID_ORDER} and ${NOT_TEST} and o.created_at >= ? and o.created_at < ?
@@ -57,7 +58,9 @@ export async function salesByBusiness(c: Container, o: { from: Date; to: Date })
       order by o.currency_code, sum(${money("raw_current_order_total")}) desc`,
     [o.from.toISOString(), o.to.toISOString()]
   )
-  return rows
+  // An order without engine totals is never omitted or counted as 0: the business's money fields are withheld.
+  return rows.map(({ missing_totals, ...r }: any) =>
+    Number(missing_totals) > 0 ? { ...r, gross: null, refunded: null, completeness: "incomplete" } : { ...r, completeness: "complete" })
 }
 
 /** Finance view with strictly separated ledgers. */

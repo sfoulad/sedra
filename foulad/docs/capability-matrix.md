@@ -1202,7 +1202,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-187 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+188 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1367,6 +1367,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SEDRA_REGISTRY_EDGE` | Onboarding | kill_switch | on when EDGE_API_KEY is set | owner (Railway variable, redeploy) | Edge registry lookups on when EDGE_API_KEY is set; the value disabled turns them off. |
 | `SEDRA_REPORT_MAX_ORDERS` | Reporting | config | unset | owner (Railway variable, redeploy) | Report row ceiling (default 20,000). |
 | `SEDRA_REPORT_PAUSE_MS` | Reporting | config | unset | owner (Railway variable, redeploy) | Pause between report pages. |
+| `SEDRA_REPORT_ROW_CAP` | Reporting | config | unset | owner (Railway variable, redeploy) | Orders read per currency for a vendor seat report (default 1,000); more declares the report incomplete (null totals). Business reports aggregate in SQL and ignore it. |
 | `SEDRA_RETENTION_HOLD` | Retention | activation | no hold (unset) | owner (Railway variable, redeploy) | Pauses closures and purge platform-wide (a legal or security hold). |
 | `SEDRA_SECRETS_KEY` | Platform | secret | unset | owner (Railway variable, redeploy) | Key that encrypts stored provider credentials. |
 | `SEDRA_SECRETS_KEY_ID` | Platform | config | unset | owner (Railway variable, redeploy) | Id of the active secrets key. |
