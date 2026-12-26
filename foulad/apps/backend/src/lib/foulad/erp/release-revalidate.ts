@@ -1,11 +1,11 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { addMoney, compareMoney, subMoney } from "../finance/money"
-import { DELIVERY_SKU, ORDER_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, invoicedEventId } from "./events"
+import { DELIVERY_SKU, invoicedEventId } from "./events"
 import { creditWithinInvoice, returnedValue, type CreditLine } from "./external-refund-event"
 import { remainingCancelCorrection } from "./cancel-correction"
 import { priorCredits } from "./credit-state"
 import { filedPeriodOf } from "./outbox"
-import { cancelCap, returnCredit } from "./return-cap"
+import { cancelCap, invoicedOrderOf, returnCredit } from "./return-cap"
 
 /**
  * Release-time revalidation of a held financial event. The release planner of #400 (planRelease) calls it for every row
@@ -51,8 +51,7 @@ export async function revalidateForRelease(c: any, tenantId: string, event: any,
 
   const { rows: inv } = await db.raw(`select status from foulad_erp_outbox where tenant_id = ? and event_id = ? and deleted_at is null limit 1`, [tenantId, invoicedEventId(event.order_id)])
   if (!inv?.[0] || ["failed_permanent", "skipped"].includes(inv[0].status)) return { ok: false, reason: "invoice_missing", detail: "invoice_missing" }
-  const query = c.resolve(ContainerRegistrationKeys.QUERY)
-  const { data: [order] } = await query.graph({ entity: "order", fields: [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA], filters: { id: event.order_id } })
+  const order = await invoicedOrderOf(c, event.order_id)
   // Tenant: the invoice row above is looked up by (tenant, event id), so an order of another tenant has no invoice row here and was refused already.
   if (!order) return { ok: false, reason: "order_not_found", detail: "order_not_found" }
 
