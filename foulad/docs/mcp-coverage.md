@@ -19,11 +19,11 @@ Computed from the same code the Core capability catalog and the MCP gateway use 
 | Registered capabilities | 349 | 349 | `defineCapability` |
 | Release flag on | 349 | 349 | `registry.ts` isCapabilityEnabled |
 | Offered (not platform-only) | 346 | 346 | `merchant-only.ts` offeredTo |
-| Usable by the connection | 296 | 112 | `merchant-only.ts` usableBy |
+| Usable by the connection | 296 | 111 | `merchant-only.ts` usableBy |
 | of which approval or proposal only | 62 | 0 | `registry.ts` requires_approval |
-| Not usable | 50 | 234 | classified in the table below |
+| Not usable | 50 | 235 | classified in the table below |
 | Gateway session tools (not capabilities) | 2 | 2 | `mcp-gateway/src/index.ts` GATEWAY_TOOLS |
-| Exposed MCP tools | 298 | 114 | usable capabilities + session tools |
+| Exposed MCP tools | 298 | 113 | usable capabilities + session tools |
 
 Listed but always refused (kept only because they are in the published tool baseline, so hiding them is a breaking change and an owner decision): `customers.notes.update`. They are counted as usable and exposed above, and classified as intentionally prohibited below.
 
@@ -36,11 +36,11 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | Class | Assistant | Read only |
 | --- | --- | --- |
 | Read-only | 147 | 111 |
-| Direct execution permitted | 86 | 1 |
+| Direct execution permitted | 86 | 0 |
 | Human approval required | 57 | 0 |
 | Available but currently disabled | 5 | 0 |
 | Missing implementation | 0 | 0 |
-| Intentionally prohibited | 51 | 234 |
+| Intentionally prohibited | 51 | 235 |
 
 | Domain | Fully supported | Read-only | Direct | Approval | Disabled | Missing | Prohibited |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -103,7 +103,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `ai.device_usage.summary` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. |
 | `ai.routing_policy` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. |
 | `approvals.list` | Read-only | Read-only | - |
-| `approvals.revise` | Direct execution permitted | Direct execution permitted | - |
+| `approvals.revise` | Direct execution permitted | Intentionally prohibited | - |
 | `billing.get` | Read-only | Intentionally prohibited | - |
 | `bookings.approve` | Direct execution permitted | Intentionally prohibited | - |
 | `bookings.assign` | Direct execution permitted | Intentionally prohibited | - |
@@ -182,7 +182,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `customers.history` | Read-only | Intentionally prohibited | - |
 | `customers.kind.set` | Direct execution permitted | Intentionally prohibited | - |
 | `customers.list` | Read-only | Read-only | - |
-| `customers.notes.update` | Intentionally prohibited | Intentionally prohibited | people permission customers.manage (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Still listed as a tool because it is in the published MCP baseline (removal is a breaking change); every call is refused. Hiding it is an owner decision. |
+| `customers.notes.update` | Intentionally prohibited | Intentionally prohibited | people permission customers.notes (permissions.ts hasPermission: machines never hold it; no machineAccess or humanApproval); Still listed as a tool because it is in the published MCP baseline (removal is a breaking change); every call is refused. Hiding it is an owner decision. |
 | `customers.relationship.set` | Human approval required | Intentionally prohibited | - |
 | `customers.search` | Read-only | Read-only | - |
 | `delivery.options.create` | Direct execution permitted | Intentionally prohibited | part needs approval: adding an enabled delivery option |
@@ -452,7 +452,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | ai | `ai.device_usage.summary` | yes (`GET ai/device-usage`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | ai | `ai.routing_policy` | yes (`GET ai/routing`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | approvals | `approvals.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:approval-uncertain-visibility, http:approvals-request-changes, http:customer-relationship-controls, http:qa-approvals-isolation |
-| approvals | `approvals.revise` | yes (invoke) | yes | yes | viewer | dry_run + idempotency | - | http:approvals-request-changes |
+| approvals | `approvals.revise` | yes (invoke) | yes | yes | viewer | dry_run + idempotency | - | http:approvals-request-changes, http:mcp-read-only-connections |
 | billing | `billing.get` | yes (`GET billing`, `GET billing/invoices/[id]`, `GET billing/invoices`) | yes | yes | manager | - | - | payments |
 | bookings | `bookings.approve` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
 | bookings | `bookings.assign` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
@@ -525,14 +525,14 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | catalog | `catalog.variants.update` | yes (invoke) | yes | yes | operator | AI: approval for price changes; dry_run + idempotency | - | core, merchant-ai, http:variant-identifiers |
 | checkout | `checkout.settings.get` | yes (`GET checkout-settings`, `GET vat`) | yes | yes | viewer | - | - | - |
 | checkout | `checkout.settings.set` | yes (`POST checkout-settings`) | yes | proposal | manager | AI: approval, runs as the approving person | - | - |
-| customers | `customers.business.create` | yes (`POST customers`) | yes | yes | manager | dry_run + idempotency | - | qa-fixtures, http:customer-classification, http:knowledge-search |
-| customers | `customers.contact.update` | yes (invoke) | yes | proposal | manager + customers.manage (default manager) | AI: approval, runs as the approving person | - | http:customer-contact-edit, http:customer-relationship-controls |
+| customers | `customers.business.create` | yes (`POST customers`) | yes | yes | manager | dry_run + idempotency | - | qa-fixtures, http:customer-classification, http:knowledge-search, http:mcp-read-only-connections |
+| customers | `customers.contact.update` | yes (invoke) | yes | proposal | manager + customers.manage (default manager) | AI: approval, runs as the approving person | - | http:customer-contact-edit, http:customer-relationship-controls, http:mcp-read-only-connections |
 | customers | `customers.get` | yes (`GET customers/[id]`) | yes | yes | viewer | - | - | merchant-ai, http:customer-block-enforcement, http:customer-classification, http:customer-relationship-controls |
 | customers | `customers.history` | yes (`GET customers/[id]/history`) | yes | yes | manager | - | - | http:customer-block-enforcement, http:customer-relationship-controls |
-| customers | `customers.kind.set` | yes (`PUT customers/[id]/kind`, `POST customers/[id]/kind`) | yes | yes | manager | dry_run + idempotency | - | http:customer-classification, http:customer-relationship-controls |
+| customers | `customers.kind.set` | yes (`PUT customers/[id]/kind`, `POST customers/[id]/kind`) | yes | yes | manager | dry_run + idempotency | - | http:customer-classification, http:customer-relationship-controls, http:mcp-read-only-connections |
 | customers | `customers.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, qa-fixtures, http:customer-classification |
-| customers | `customers.notes.update` | yes (`PATCH customers/[id]`, `POST customers/[id]`) | yes | no (people only) | operator + customers.manage (default manager) | dry_run + idempotency | Still listed as a tool for baseline compatibility (removing a published tool is a breaking change; hiding it is an owner decision), but every assistant call is refused with 403 missing_permission: they hold no people permissions | merchant-ai, http:customer-relationship-controls |
-| customers | `customers.relationship.set` | yes (`POST customers/[id]/relationship`) | yes | proposal | manager + customers.manage (default manager) | AI: approval, runs as the approving person | - | http:customer-block-enforcement, http:customer-relationship-controls |
+| customers | `customers.notes.update` | yes (`PATCH customers/[id]`, `POST customers/[id]`) | yes | no (people only) | operator + customers.notes (default manager) | dry_run + idempotency | Still listed as a tool for baseline compatibility (removing a published tool is a breaking change; hiding it is an owner decision), but every assistant call is refused with 403 missing_permission: they hold no people permissions | merchant-ai, http:customer-relationship-controls, http:mcp-read-only-connections |
+| customers | `customers.relationship.set` | yes (`POST customers/[id]/relationship`) | yes | proposal | manager + customers.manage (default manager) | AI: approval, runs as the approving person | - | http:customer-block-enforcement, http:customer-relationship-controls, http:mcp-read-only-connections |
 | customers | `customers.search` | yes (`GET customers`) | yes | yes | viewer | - | - | merchant-ai |
 | delivery | `delivery.options.create` | yes (invoke) | yes | yes | manager | AI: approval for adding an enabled delivery option; dry_run + idempotency | - | core, merchant-ai |
 | delivery | `delivery.options.delete` | yes (invoke) | yes | yes | manager | AI: approval for removing a paid option while a cheaper one stays; dry_run + idempotency | - | core, merchant-ai |
@@ -756,7 +756,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | website | `website.discard_draft` | yes (`POST website/draft/discard`) | yes | yes | manager | dry_run + idempotency | - | - |
 | website | `website.generation_schema` | yes (invoke) | yes | yes | viewer | - | - | http:sedra-default-theme |
 | website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai, storefront-render, website-editing |
-| website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey, storefront-render, website-editing |
+| website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey, storefront-render, website-editing, http:mcp-read-only-connections |
 | website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai, storefront-render, website-editing, http:apple-fm-contract |
 | website | `website.republish` | yes (`POST website/republish`) | yes | approval | manager | AI: approval | - | http:website-unpublish |
 | website | `website.rollback` | yes (`POST website/rollback`) | yes | approval | manager | AI: approval | - | merchant-ai, storefront-render |

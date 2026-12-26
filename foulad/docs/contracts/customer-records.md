@@ -7,6 +7,8 @@ Answers Apple's request (issue 39, Build 51, item 3). Additive; the route alread
 
 - **Permission key**: `customers.manage`, default manager; the owner can grant or withdraw it per person. Without it: 403
   `forbidden`, `details.reason: permission_required`, `details.permission: customers.manage`. Owners always hold it.
+- **Notes**: permission `customers.notes`, which follows `customers.manage` unless granted or withdrawn on its own.
+- **AI and API credentials**: record changes need the `customers:write` scope; `customers:read` only reads.
 - **Notes**: `notes` (up to 4000 characters or null). Private to the business.
 - **Marketing consent**: the customer gives it in their own account preferences. Staff cannot give it: `marketing_consent: true`
   is refused (400, request validation) and through the capability pipeline 403 `forbidden`, `reason: consent_customer_only`. Staff can
