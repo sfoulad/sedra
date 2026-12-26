@@ -190,6 +190,7 @@ export const ENV: Record<string, EnvInfo> = {
   SEDRA_LOCAL_MEDIA: e("Media", "config", "Local development media stand-in."),
   FOULAD_MEDIA_BASE_URL: e("Media", "config", "Media public base URL."),
   MEDIA_PUBLIC_URL: e("Media", "config", "Media public URL."),
+  WEBSITE_STUDIO_QA_BUSINESSES: e("Website", "config", "Website Studio allowlist of synthetic test businesses (handles or ids). Unset: off for everyone."),
   MEDIA_INGEST_URL: e("Media", "config", "Media ingest Worker URL."),
   MEDIA_INGEST_TOKEN: e("Media", "credential", "Media ingest token."),
   MEDIA_FROM: e("Media", "script", "Media host migration source."),

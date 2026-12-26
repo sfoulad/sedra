@@ -9,6 +9,9 @@ import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
 import { editingContract } from "../apple-fm/contract"
 import { studioContract } from "../website-studio"
+import { PREVIEW_PATH, renderPage } from "../website-preview"
+import { jwtSecretOf } from "../qa-context"
+import { studioEnabled } from "../website-studio-access"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
@@ -147,12 +150,26 @@ defineCapability({
   name: "website.preview_link",
   title: "Preview the website draft",
   description: "Creates a private 24-hour link that shows the unpublished draft exactly as customers would see it. Share it with the owner to review before publishing. With theme_id it shows that theme built from the business's real products and categories, without changing the draft; only the Sedra theme or the website's own theme can be previewed (theme_retired otherwise).",
-  action: "write", scope: "storefront:read", minRole: "manager", tenantScoped: true,
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({ theme_id: z.string().max(40).optional(), theme_version: z.number().int().min(1).optional() }).strict(),
   handler: async (ctx, i) => {
     const t = await createPreviewToken(ctx.container, ctx.tenantId!, { theme_id: i.theme_id, theme_version: i.theme_version })
     const base = (await websiteUrl(ctx.container, ctx.tenantId!)) ?? null
     return { preview_url: base ? `${base.replace(/\/$/, "")}/?preview=${t.preview_token}` : null, expires_at: t.expires_at }
+  },
+})
+
+defineCapability({
+  name: "website.preview_render",
+  title: "Render a website page for preview",
+  description: "For the Website Studio view: the HTML of one page (home or /pages/{slug}), draft or published, in English or Arabic, exactly as the public storefront renders it. Nothing is changed, published or ordered, and shared preview links stay valid. When the page cannot be rendered, html is null with a reason; use website.preview_link instead.",
+  action: "read", scope: "storefront:read", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ source: z.enum(["draft", "published"]).default("draft"), path: z.string().max(90).regex(PREVIEW_PATH).default("/"), locale: z.enum(["en", "ar"]).default("en") }).strict(),
+  handler: async (ctx, i) => {
+    if (!(await studioEnabled(ctx.container, ctx.tenantId!))) throw new FouladError("forbidden", "Website Studio is not switched on for this business. Use website.preview_link.", { reason: "website_studio_disabled" })
+    const s = await getSite(ctx.container, ctx.tenantId!)
+    const page = await renderPage({ address: s.address ?? null, published: !!s.published, secret: jwtSecretOf(ctx.container), tenantId: ctx.tenantId!, source: i.source, path: i.path, locale: i.locale })
+    return { source: i.source, path: i.path, locale: i.locale, ...page }
   },
 })
 
