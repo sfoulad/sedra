@@ -18,6 +18,7 @@ import { stableHash } from "./keys"
 import { policyGate } from "./business-policy-gate"
 import { assertAssistantSearchInput, minimiseForAssistant } from "./assistant-minimise"
 import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
+import { listTruncationMeta } from "./currency-reports"
 import { reopenNotificationActions, resolveNotificationActions } from "./notification-meta"
 import { CHANGES_REQUESTED, REQUESTED_CHANGES_MAX, claimChangesRequested, claimLapsedRevisions, finishLapsed } from "./approval-revisions"
 
@@ -38,7 +39,7 @@ export type InvokeResult = {
   data?: unknown
   approval_id?: string
   error?: ReturnType<FouladError["toJSON"]>
-  meta: { audit_id?: string; request_id: string; untrusted_content?: boolean; notice?: string; policy_warnings?: unknown[]; legacy_currency_view?: true }
+  meta: { audit_id?: string; request_id: string; untrusted_content?: boolean; notice?: string; policy_warnings?: unknown[]; legacy_currency_view?: true; list_truncated?: true; list_cap?: number }
 }
 
 const UNTRUSTED_NOTICE =
@@ -331,7 +332,7 @@ export async function invoke(
     })
     // A run a person approved returns to that person; what an assistant reads later (approvals.list) is minimised there.
     const shown = opts.approvedExecution ? data : minimiseForAssistant(cap.name, actor, data)
-    const result: InvokeResult = { ok: true, status: "success", capability: cap.name, tenant_id: tenantId, data: shown, meta: { audit_id, request_id: requestId, ...untrustedFor() } }
+    const result: InvokeResult = { ok: true, status: "success", capability: cap.name, tenant_id: tenantId, data: shown, meta: { audit_id, request_id: requestId, ...untrustedFor(), ...listTruncationMeta(cap.name, shown) } }
     if (requestHash) {
       await gov.createIdempotencyRecords({ actor_id: `${actor.type}:${actor.id}`, key: req.idempotency_key!, capability: cap.name, request_hash: requestHash, response: result as any })
     }

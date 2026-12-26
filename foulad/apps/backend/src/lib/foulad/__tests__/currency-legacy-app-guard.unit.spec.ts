@@ -70,7 +70,7 @@ describe("legacy layer never turns a successful read into a server error", () =>
 describe("the opt-in header", () => {
   it.each([
     ["grouped", true], ["GROUPED", true], ["  Grouped  ", true], [["grouped"], true], [["grouped", "legacy"], true],
-    ["legacy", false], ["", false], ["   ", false], ["grouped, grouped", false], ["groupedx", false], [["legacy", "grouped"], false], [undefined, false],
+    ["legacy", false], ["", false], ["   ", false], ["grouped, grouped", false], ["grouped, completeness", true], ["grouped,completeness", true], ["completeness", false], ["completeness, grouped", false], ["groupedx", false], [["legacy", "grouped"], false], [undefined, false],
   ])("%j -> grouped view %s", async (value, grouped) => {
     mockState.data = mixedSummary()
     const headers: any = value === undefined ? {} : { "x-sedra-currency-reports": value }

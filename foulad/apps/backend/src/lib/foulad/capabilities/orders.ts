@@ -33,11 +33,11 @@ export function orderView(o: any) {
   }
 }
 
-export async function listTenantOrders(ctx: any, filters: Record<string, any>, take = 50, skip = 0, fields = ORDER_FIELDS) {
+export async function listTenantOrders(ctx: any, filters: Record<string, any>, take = 50, skip = 0, fields = ORDER_FIELDS, sharesIn?: Map<string, any> | null) {
   const scIds = await TenantScope.salesChannelIds(ctx.container, ctx.tenantId)
   if (!scIds.length) return { rows: [], count: 0 }
   // Marketplace vendors only see orders containing their products, and only their own lines and amounts.
-  const shares = await vendorOrderShares(ctx)
+  const shares = sharesIn !== undefined ? sharesIn : await vendorOrderShares(ctx)
   const f: Record<string, any> = { ...filters, sales_channel_id: scIds, is_draft_order: false }
   if (shares) {
     const mine = [...shares.keys()]
@@ -77,7 +77,7 @@ defineCapability({
   input: z.object({
     status: z.enum(["pending", "completed", "draft", "archived", "canceled", "requires_action"]).optional(),
     since: z.iso.datetime().optional(),
-    q: z.string().max(100).optional().describe("Order number (#1042), customer name or email. AI assistants: order number or order id only"),
+    q: z.string().max(100).optional().describe("Order number (#1042), customer name or email (viewers and operators: email and names in full; the account first name may be partial). AI assistants: order number or order id only"),
     payment_status: z.enum(["not_paid", "awaiting", "authorized", "partially_authorized", "captured", "partially_captured", "partially_refunded", "refunded", "canceled", "requires_action"]).optional(),
     fulfillment_status: z.enum(["not_fulfilled", "partially_fulfilled", "fulfilled", "partially_shipped", "shipped", "partially_delivered", "delivered", "canceled"]).optional(),
     channel: z.enum(["website", "marketplace", "vending", "manual"]).optional(),

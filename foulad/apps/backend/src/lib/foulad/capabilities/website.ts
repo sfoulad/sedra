@@ -11,6 +11,7 @@ import { editingContract } from "../apple-fm/contract"
 import { studioContract } from "../website-studio"
 import { PREVIEW_PATH, renderPage } from "../website-preview"
 import { jwtSecretOf } from "../qa-context"
+import { APPROVED_FONTS, templateIssues } from "../website-design"
 import { studioEnabled } from "../website-studio-access"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
@@ -139,7 +140,6 @@ defineCapability({
   },
 })
 
-
 defineCapability({
   name: "website.schema",
   title: "Website design schema",
@@ -151,7 +151,7 @@ defineCapability({
     const out: any = {
       format_version: 2,
       notes: ["Localized text is { en, ar }; give both for a bilingual site.", "Images are https URLs, preferably from the media library (media.search, media.import_url).", "Each section accepts optional style { background, align, spacing, width, animation } and anchor.", "branding.motion sets the overall animation level (none, subtle, expressive); visitors who prefer reduced motion never see animations."],
-      animations: SECTION_ANIMATIONS, feature_icons: FEATURE_ICONS, fonts: FONTS,
+      animations: SECTION_ANIMATIONS, feature_icons: FEATURE_ICONS, fonts: APPROVED_FONTS,
     }
     // Additive per theme (Sedra-Apple Builds 12-15 ignore them): manifest_version, name_ar, tags, limits, variants.
     if (i.part === "all" || i.part === "themes") out.themes = THEMES.map((t) => {
@@ -240,7 +240,9 @@ defineCapability({
   preview: async (ctx, i) => {
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
     const v = await templateOutcome(ctx, p)
-    return { ...p, validation: { valid: v.valid, issues: v.issues, warnings: v.warnings } }
+    // Website Studio businesses only (#516): a dark appearance that would hide buttons is an error here, not a warning.
+    const design = (await studioEnabled(ctx.container, ctx.tenantId!)) ? templateIssues(p.draft.branding) : []
+    return { ...p, validation: { valid: v.valid && !design.length, issues: [...v.issues, ...design], warnings: v.warnings } }
   },
   handler: async (ctx, i) => {
     if (i.theme_id && !themeOf(i.theme_id)) throw new FouladError("invalid_input", "Unknown theme")
@@ -251,6 +253,9 @@ defineCapability({
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
     const v = await templateOutcome(ctx, p)
     if (!v.valid) throw new FouladError("invalid_input", "The template did not pass validation", { reason: "draft_validation_failed", issues: v.issues, warnings: v.warnings })
+    // Website Studio businesses only (#516); everyone else keeps the behaviour they had.
+    const design = (await studioEnabled(ctx.container, ctx.tenantId!)) ? templateIssues(p.draft.branding) : []
+    if (design.length) throw new FouladError("invalid_input", "This design would hide buttons or text with the dark appearance. Set branding.appearance to light in the draft (website.update_draft), or use colours that stay visible.", { reason: "draft_validation_failed", issues: design })
     const r = await updateDraft(ctx.container, ctx.tenantId!, v.normalized_patch as any, p.theme_id !== before.theme_id ? p.theme_id : undefined, i.if_revision ?? draftRevision(before.draft), { ...changedBy(ctx), assisted_by: "template" })
     return { theme_id: p.theme_id, facts_used: p.facts_used, sections: p.draft.home.sections.map((x: any) => x.type), warnings: r.warnings, draft_revision: r.revision }
   },
