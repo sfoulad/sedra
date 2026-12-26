@@ -1,4 +1,5 @@
 jest.mock("../scope", () => ({ TenantScope: {}, tenantCategoryIds: jest.fn(), scopedProductIds: jest.fn(), assertScopedProduct: jest.fn(), assertScopedOrder: jest.fn(), vendorOrderShares: jest.fn() }))
+jest.mock("../erp/quotations", () => ({ ...jest.requireActual("../erp/quotations"), latestDraft: jest.fn(), getQuotation: jest.fn() }))
 import "../capabilities"
 import { getCapability, listCapabilities } from "../registry"
 
@@ -28,14 +29,17 @@ describe("approval content binding", () => {
     expect([...FIXED_BY_INPUT].filter((n) => !waits().some((c) => c.name === n) || getCapability(n)!.approvalBinding)).toEqual([])
   })
 
-  it("quotation sending is bound to the version a person saw", async () => {
+  it("quotation sending is bound to the draft that send sends, not to ERP's older answer", async () => {
     const quotations = require("../erp/quotations")
     let version = 1
-    const spy = jest.spyOn(quotations, "getQuotation").mockImplementation(async () => ({ quotation: { version } }) as any)
-    const bind = () => getCapability("finance.quotations.send")!.approvalBinding!({ container: {}, tenantId: "ten_x" } as any, { id: "q_1" })
-    const seen = await bind()
+    quotations.latestDraft.mockImplementation(async () => ({ event_id: `quo:v${version}`, version, draft: {} }) as any)
+    quotations.getQuotation.mockImplementation(async () => ({ available: true, quotation: { version: 1, grand_total: "5.000", currency: "BHD" } }) as any)
+    const cap = getCapability("finance.quotations.send")!
+    const ctx = { container: {}, tenantId: "ten_x" } as any
+    const seen = await cap.approvalBinding!(ctx, { id: "q_1" })
     version = 2
-    expect(await bind()).not.toEqual(seen)
-    spy.mockRestore()
+    expect(await cap.approvalBinding!(ctx, { id: "q_1" })).not.toEqual(seen)
+    // ERP lags behind: the preview names the version that would be sent and shows no older total as its own.
+    expect(await cap.preview!(ctx, { id: "q_1" })).toMatchObject({ version: 2, grand_total: null })
   })
 })

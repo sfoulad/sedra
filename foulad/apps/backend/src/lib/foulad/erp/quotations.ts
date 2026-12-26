@@ -280,6 +280,12 @@ async function loadRows(c: any, tenantId: string, id: string) {
   return rows
 }
 
+/** The draft `send` would send: the newest upsert, which ERP's answer may not reflect yet. Read from Core only. */
+export async function latestDraft(c: any, tenantId: string, id: string) {
+  const u = latest(upsertsOf(await loadRows(c, tenantId, id)))
+  return u ? { event_id: String(u.event_id), version: Number(u.payload?.version), draft: u.payload as any } : null
+}
+
 /** finance.quotations.get: one quotation with ERP's current state when ERP can be reached, else the stored answer. */
 export async function getQuotation(c: any, tenantId: string, id: string, deps: QuoteDeps = {}) {
   const g = await quoteGate(c, tenantId, deps)

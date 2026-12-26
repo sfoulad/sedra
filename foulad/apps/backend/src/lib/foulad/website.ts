@@ -277,12 +277,13 @@ async function assertPublishAllowed(c: C, tenantId: string, site: any) {
  * publishing always means "show this to customers". A scheduled publish never does: it is refused (409
  * website_unpublished) and the job voids the schedule, so an offline website only comes back by a person's decision.
  */
-export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string }) {
+export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string; reviewed?: boolean }) {
   const site = await getSite(c, tenantId)
   if (expected && (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id)) {
+    if (expected.reviewed) throw new FouladError("conflict", "What you reviewed has changed since this was requested. Nothing was changed; ask for a new approval.", { reason: "changed_since_request" })
     throw new FouladError("conflict", "The website draft changed after the publish was scheduled; nothing was published", { reason: "snapshot_changed" })
   }
-  if (expected && site.published && site.unpublished_at) {
+  if (expected && !expected.reviewed && site.published && site.unpublished_at) {
     throw new FouladError("conflict", "The website was taken offline after the publish was scheduled; nothing was published", { reason: "website_unpublished" })
   }
   const theme = themeOf(site.theme_id)!
@@ -834,11 +835,23 @@ export function diffDraft(draft: any, published: any) {
 }
 
 /** Reverts the draft to the published website ("discard changes"). */
-export async function discardDraft(c: C, tenantId: string, changedBy?: ChangedBy) {
+export async function discardDraft(c: C, tenantId: string, changedBy?: ChangedBy, expected?: { revision: string; theme_id: string }) {
   const site = await getSite(c, tenantId)
   if (!site.published) throw new FouladError("conflict", "The website was never published; there is nothing to go back to", { reason: "never_published" })
   const [v] = await c.resolve(WEBSITE_MODULE).listWebsiteVersions({ tenant_id: tenantId, version: site.published_version }, { take: 1 })
-  const updated = await writeSiteJson(c, site.id, { draft: site.published }, { ...(v ? { theme_id: v.theme_id, theme_version: v.theme_version } : {}), draft_changed_by: changedBy ? { ...changedBy, at: new Date().toISOString(), action: "discarded" } : null })
+  const rest = { ...(v ? { theme_id: v.theme_id, theme_version: v.theme_version } : {}), draft_changed_by: changedBy ? { ...changedBy, at: new Date().toISOString(), action: "discarded" } : null }
+  if (expected) {
+    // An approved discard: replace the draft only if it is still the reviewed one, in the same statement.
+    const changed = () => new FouladError("conflict", "What you reviewed has changed since this was requested. Nothing was changed; ask for a new approval.", { reason: "changed_since_request" })
+    if (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id) throw changed()
+    const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+    const r = await pg.raw(`update foulad_website set draft = ?::jsonb, updated_at = now() where id = ? and draft = ?::jsonb and theme_id = ? returning id`, [JSON.stringify(site.published), site.id, JSON.stringify(site.draft), site.theme_id])
+    if (!r.rows.length) throw changed()
+    const after = await writeSiteJson(c, site.id, {}, rest)
+    await require("./theme-store").voidStaleSchedule(c, after)
+    return { draft_revision: draftRevision(after.draft), published_version: site.published_version }
+  }
+  const updated = await writeSiteJson(c, site.id, { draft: site.published }, rest)
   return { draft_revision: draftRevision(updated.draft), published_version: site.published_version }
 }
 

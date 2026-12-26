@@ -2,7 +2,7 @@ import { z } from "zod"
 import { FouladError } from "../errors"
 import { defineCapability } from "../registry"
 import { requestRefund } from "../subscriptions/refunds"
-import { cancelSubscription, changeSubscription, previewChange, subscriptionView } from "../subscriptions/service"
+import { cancelSubscription, changeSubscription, changeTerms, previewChange, subscriptionView } from "../subscriptions/service"
 
 /**
  * The business's own Sedra subscription (platform billing, docs/contracts/subscriptions.md). Reading is for owners and
@@ -31,6 +31,7 @@ defineCapability({
   action: "write", scope: "payments:sensitive", minRole: "owner", tenantScoped: true, humanApproval: true,
   input: Plan,
   preview: async (ctx, i) => previewChange(ctx.container, ctx.tenantId!, i),
+  approvalBinding: (ctx, i) => changeTerms(ctx.container, ctx.tenantId!, i),
   handler: async (ctx, i) => changeSubscription(ctx.container, ctx.tenantId!, i, { key: ctx.idempotencyKey ?? undefined }),
 })
 
@@ -40,6 +41,7 @@ defineCapability({
   action: "write", scope: "payments:sensitive", minRole: "owner", tenantScoped: true, humanApproval: true,
   input: z.object({}).strict(),
   preview: async () => ({ will_do: "cancel_at_period_end", deletes_nothing: true }),
+  approvalBinding: async (ctx) => { const s = await subscriptionView(ctx.container, ctx.tenantId!); return { plan: s.plan.code, cycle: s.cycle, status: s.status, current_period_end: s.current_period_end } },
   handler: async (ctx) => cancelSubscription(ctx.container, ctx.tenantId!, { key: ctx.idempotencyKey ?? undefined }),
 })
 

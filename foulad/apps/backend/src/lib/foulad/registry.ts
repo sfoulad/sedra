@@ -20,6 +20,8 @@ export type CapabilityContext = {
   idempotencyKey?: string | null
   /** Set only by the pipeline when it executes an approved request (decideApproval); never derived from caller input. */
   approvedExecution?: { approvalId: string } | null
+  /** On an approved run of a bound action: the state that matched the reviewed one, so a handler can require it at the write. */
+  reviewedContent?: unknown
 }
 
 export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {

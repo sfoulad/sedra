@@ -258,7 +258,7 @@ export async function invoke(
     if (g.refusal) return g.refusal
     gate = g.gate
 
-    if (opts.approvedExecution && cap.approvalBinding) await assertReviewedContent(cap, ctx, input, opts.approvedExecution.approvalId)
+    if (opts.approvedExecution && cap.approvalBinding) ctx.reviewedContent = await assertReviewedContent(cap, ctx, input, opts.approvedExecution.approvalId)
 
     const asProposal = !!cap.humanApproval && actor.type !== "user"
     // Partly sensitive capabilities (e.g. a price in catalog.variants.update) need approval for API clients only.
@@ -337,10 +337,11 @@ export async function invoke(
 }
 
 /** Hash of the content a capability binds its approvals to, or undefined when there is nothing to bind. */
+// Through JSON first: stableHash alone would hash every Date as {}.
+const reviewedHash = (state: unknown) => (state === undefined ? undefined : stableHash(JSON.parse(JSON.stringify(state))))
+
 async function reviewedState(cap: Capability<any>, ctx: CapabilityContext, input: unknown): Promise<string | undefined> {
-  const state = await cap.approvalBinding?.(ctx, input)
-  // Through JSON first: stableHash alone would hash every Date as {}.
-  return state === undefined ? undefined : stableHash(JSON.parse(JSON.stringify(state)))
+  return reviewedHash(await cap.approvalBinding?.(ctx, input))
 }
 
 /**
@@ -348,12 +349,13 @@ async function reviewedState(cap: Capability<any>, ctx: CapabilityContext, input
  * refused too: it cannot be shown that the content is unchanged.
  */
 async function assertReviewedContent(cap: Capability<any>, ctx: CapabilityContext, input: unknown, approvalId: string) {
-  const now = await reviewedState(cap, ctx, input)
+  const state = await cap.approvalBinding?.(ctx, input)
+  const now = reviewedHash(state)
   if (now === undefined) return
   const [apr] = await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ id: approvalId }, { take: 1 })
   if (!apr || apr.capability !== cap.name || apr.tenant_id !== ctx.tenantId) throw new FouladError("conflict", "This approval does not match the action. Nothing was changed.", { reason: "approval_needs_renewal" })
   const was = apr.preview?.reviewed_state
-  if (was === now) return
+  if (was === now) return state
   throw !was
     ? new FouladError("conflict", "This request was made before approvals recorded what was reviewed. Nothing was changed; ask for a new approval.", { reason: "approval_needs_renewal" })
     : new FouladError("conflict", "What you reviewed has changed since this was requested. Nothing was changed; ask for a new approval.", { reason: "changed_since_request" })

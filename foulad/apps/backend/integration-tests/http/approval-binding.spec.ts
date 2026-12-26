@@ -67,6 +67,18 @@ medusaIntegrationTestRunner({
         await refusedAsChanged(id)
       })
 
+      it("website publish and schedule: a theme-only change after the request invalidates the approval", async () => {
+        const { writeSiteJson, getSite: site } = require("../../src/lib/foulad/website")
+        const before = await site(c(), t)
+        const publishId = await propose("website.publish")
+        const scheduleId = await propose("website.schedule_publish", { run_at: new Date(Date.now() + 3600_000).toISOString(), if_revision: draftRevision(before.draft) })
+        await writeSiteJson(c(), before.id, {}, { theme_id: before.theme_id === "classic" ? "sedra" : "classic" })
+        expect(draftRevision((await site(c(), t)).draft)).toBe(draftRevision(before.draft))
+        await refusedAsChanged(publishId)
+        await refusedAsChanged(scheduleId)
+        expect(await published()).toBeFalsy()
+      })
+
       it("website republish: a version published after the request needs a new approval", async () => {
         expect((await approve(await propose("website.publish"))).status).toBe("executed")
         expect((await approve(await propose("website.unpublish"))).status).toBe("executed")
@@ -156,6 +168,17 @@ medusaIntegrationTestRunner({
         expect(consent.error?.code).toBe("invalid_input")
         const channel = await call(owner(), "customers.relationship.set", { customer_id: "cus_x", communication_preferences: { email: true } })
         expect(channel.ok).toBe(false)
+      })
+
+      it("publish and discard refuse at the write when the draft differs from the reviewed one", async () => {
+        const site = require("../../src/lib/foulad/website")
+        const current = await site.getSite(c(), t)
+        const stale = { revision: "stale", theme_id: current.theme_id }
+        await expect(site.publish(c(), t, "test", undefined, true, { ...stale, reviewed: true })).rejects.toMatchObject({ details: { reason: "changed_since_request" } })
+        await site.publish(c(), t, "test")
+        await expect(site.discardDraft(c(), t, undefined, stale)).rejects.toMatchObject({ details: { reason: "changed_since_request" } })
+        const fresh = await site.getSite(c(), t)
+        await expect(site.discardDraft(c(), t, undefined, { revision: site.draftRevision(fresh.draft), theme_id: fresh.theme_id })).resolves.toBeTruthy()
       })
     })
   },

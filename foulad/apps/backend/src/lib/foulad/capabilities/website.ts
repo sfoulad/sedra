@@ -84,10 +84,11 @@ defineCapability({
   preview: async (ctx) => {
     const s = await getSite(ctx.container, ctx.tenantId!)
     // Additive: publishing an offline website also brings it back online.
-    return { next_version: (s.published_version ?? 0) + 1, theme_id: s.theme_id, brings_website_online: !!(s.published && s.unpublished_at) }
+    return { next_version: (s.published_version ?? 0) + 1, theme_id: s.theme_id, brings_website_online: !!(s.published && s.unpublished_at), diff: diffDraft(s.draft, s.published) }
   },
   handler: async (ctx, i) => {
-    const r = await publish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i.note)
+    const reviewed = ctx.reviewedContent as { revision: string; theme_id: string } | undefined
+    const r = await publish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i.note, true, reviewed && { ...reviewed, reviewed: true })
     return { published_version: r.version }
   },
 })
@@ -222,7 +223,7 @@ defineCapability({
   // Throwing away unpublished work (a person's included) is destructive: assistants ask, for the draft as it is now.
   apiClientApproval: { reason: "discarding unpublished website changes", when: async (ctx) => { const s = await getSite(ctx.container, ctx.tenantId!); return !!s.published && draftRevision(s.draft) !== draftRevision(s.published) } },
   approvalBinding: (ctx) => draftState(ctx),
-  handler: async (ctx) => discardDraft(ctx.container, ctx.tenantId!, changedBy(ctx)),
+  handler: async (ctx) => discardDraft(ctx.container, ctx.tenantId!, changedBy(ctx), ctx.reviewedContent as { revision: string; theme_id: string } | undefined),
 })
 
 /* ------------------------------------------------------------------ Theme Store v1 (D4) */

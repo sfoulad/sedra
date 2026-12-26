@@ -144,6 +144,7 @@ defineCapability({
     const v = await vendorOfTenant(ctx, input.vendor_id)
     return { vendor: v.name, current_rate: v.commission_rate, new_rate: input.commission_rate }
   },
+  approvalBinding: async (ctx, input) => { const v = await vendorOfTenant(ctx, input.vendor_id); return { name: v.name, current_rate: Number(v.commission_rate) } },
   handler: async (ctx, input) => {
     await vendorOfTenant(ctx, input.vendor_id)
     const v = await ctx.container.resolve(MARKETPLACE_MODULE).updateVendors({ id: input.vendor_id, commission_rate: input.commission_rate })
