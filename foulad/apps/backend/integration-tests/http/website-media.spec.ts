@@ -26,6 +26,9 @@ medusaIntegrationTestRunner({
       const ctx: Record<string, any> = {}
       const realNet = { ...importNet }
       const realRead = storedMedia.read
+      const realFetch = global.fetch
+      // Stored files get their production form (https on the media host) instead of the local disk's http address.
+      const ingest = { MEDIA_INGEST_URL: "https://ingest.test", MEDIA_INGEST_TOKEN: "t".repeat(32) }
       const stored: Record<string, Buffer> = {}
       const H = (token: string) => ({ headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
       const call = (name: string, input: any, o: { as?: string; tenant?: string; dry_run?: boolean } = {}) =>
@@ -65,8 +68,13 @@ medusaIntegrationTestRunner({
         await updateDraft(c, a.tenant.id, { home: { sections } })
         await publish(c, a.tenant.id, "test", "first", false)
         storedMedia.read = async (url) => stored[url]
+        Object.assign(process.env, ingest)
+        global.fetch = (async (input: any, init?: any) => (String(input).startsWith(ingest.MEDIA_INGEST_URL) ? new Response("ok") : realFetch(input, init))) as typeof fetch
       })
-      afterEach(() => { Object.assign(importNet, realNet); storedMedia.read = realRead })
+      afterEach(() => {
+        Object.assign(importNet, realNet); storedMedia.read = realRead; global.fetch = realFetch
+        for (const k of Object.keys(ingest)) delete process.env[k]
+      })
 
       it("chat file to draft: choose, preview, assign in English and Arabic; nothing is published", async () => {
         const saved = await attach("#884422")
