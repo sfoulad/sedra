@@ -32,3 +32,17 @@ Read-only tools for deep-research and company-knowledge assistants. Core capabil
 - Invoice, booking, conversation, objective and policy matching is local over a bounded recent window (no source search input exists); older records are found by id.
 - Product text search does not do word-level multi-token matching beyond what the catalog search does.
 - The mcp-tools-baseline.json (recorded against a live server) is not updated here; additions are allowed.
+
+## Business memory and workspace: gaps found and what was done
+
+Read from capabilities/memory.ts, workspace.ts and business-brief.ts (shared memory, objectives, policies, plans, decisions, recommendations, reviews, hand-off, `memory.context` with a change cursor for cross-assistant continuity).
+
+Fixed (additive):
+1. `memory.objectives` and `memory.policies` had no read-by-id (plans, entries and reviews do). Both lists now accept an optional `id` (policies by id return any status). Used by `knowledge.fetch`.
+2. `memory.entries.search` matched with plain lower-casing, so an Arabic query missed spelling variants (alef, ya, ta marbuta, diacritics, Arabic-Indic digits). It now uses the shared fold in lib/foulad/text-normalize.ts.
+
+Deferred, with reasons:
+- `memory.entries.search` loads at most 1000 entries and filters in memory; a database text index is a schema change and needs its own review.
+- Plans, decisions, recommendations and reviews are not search sources yet; each needs its own result type and link route.
+- Objective progress values are numbers (not decimal strings); changing the stored type is a contract change.
+- Business-wide ranking across sources is interleaved, not scored; relevance ranking needs a real index.

@@ -4,6 +4,8 @@ import { getCapability, isCapabilityEnabled, type CapabilityContext } from "./re
 import { FouladError } from "./errors"
 import { CUSTOMER_LOOKUP, ORDER_LOOKUP, isPerson } from "./ai-disclosure"
 import { currencyDecimals } from "./money-precision"
+import { normalizeText } from "./text-normalize"
+export { normalizeText }
 
 /**
  * Knowledge search and fetch (knowledge.search, knowledge.fetch): the standard read-only `search` / `fetch` pair that
@@ -59,21 +61,6 @@ function block(v: unknown, max: number): string {
   // Every kind of line break becomes "\n" first, so the continuation prefix in line() applies to all of them.
   const s = String(v ?? "").replace(/\r\n?|[\u2028\u2029\u000B\u000C\u0085]/g, "\n").replace(CONTROL, "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim()
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
-}
-
-/** Lower-case, Arabic-Indic digits to ASCII, diacritics and tatweel removed, alef/ya/ta-marbuta variants folded. */
-export function normalizeText(v: unknown): string {
-  return String(v ?? "")
-    .normalize("NFKC")
-    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x660))
-    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x6f0))
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
-    .replace(/[أإآٱ]/g, "ا")
-    .replace(/ى/g, "ي")
-    .replace(/ة/g, "ه")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim()
 }
 
 const tokens = (q: string) => normalizeText(q).split(/[\s,.;:!?()"'\u060C\u061B\u061F]+/).filter(Boolean).slice(0, 8)
@@ -415,7 +402,7 @@ const FETCH: Record<KnowledgeType, Fetcher> = {
   objective: {
     capability: "memory.objectives.list", area: "objectives",
     load: async (ctx, raw) => {
-      const o = ((await call(ctx, "memory.objectives.list", { limit: 100 })).objectives ?? []).find((x: any) => x.id === raw)
+      const o = ((await call(ctx, "memory.objectives.list", { id: raw, limit: 1 })).objectives ?? []).find((x: any) => x.id === raw)
       if (!o) throw new SourceError("not_found", null)
       return { title: o.title, updated_at: o.last_measured_at ?? null, extra: { status: o.status }, body: lines(line("Objective", o.title), line("Status", o.status), line("Description", o.description), line("Baseline", o.baseline_value), line("Target", o.target_value), line("Current", o.current_value), line("Unit", o.unit), line("Period start", o.period_start), line("Period end", o.period_end)) }
     },
@@ -423,7 +410,7 @@ const FETCH: Record<KnowledgeType, Fetcher> = {
   policy: {
     capability: "memory.policies.list", area: "policies",
     load: async (ctx, raw) => {
-      const p = ((await call(ctx, "memory.policies.list", { limit: 200, status: ["proposed", "active", "rejected", "revoked", "superseded"] })).policies ?? []).find((x: any) => x.id === raw)
+      const p = ((await call(ctx, "memory.policies.list", { id: raw, limit: 1 })).policies ?? []).find((x: any) => x.id === raw)
       if (!p) throw new SourceError("not_found", null)
       return { title: p.title, updated_at: p.updated_at, extra: { status: p.status }, body: lines(line("Policy", p.title), line("Statement", p.statement), line("Rule type", p.rule_type), line("Enforcement", p.enforcement), line("Status", p.status)) }
     },
