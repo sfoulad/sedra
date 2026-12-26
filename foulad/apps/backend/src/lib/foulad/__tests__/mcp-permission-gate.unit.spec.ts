@@ -25,7 +25,195 @@ const caps = listCapabilities()
 const writes = caps.filter((c) => c.action !== "read")
 const forMachines = caps.filter((c) => !c.humanOnly && !c.platformOnly)
 
+/**
+ * Reviewed approval class of every write offered to credentials. Written by hand, never generated: no environment
+ * variable or doc regeneration changes it. A capability that gains, loses or changes an approval requirement, and every
+ * new write, fails here until someone edits this table in a reviewed change.
+ */
+const words = (s: string) => s.trim().split(/\s+/)
+const APPROVAL_CLASSES = {
+  sensitive: words(`
+    accounting.retry_failed
+    bookings.cancel_request
+    campaigns.schedule
+    catalog.prices.bulk_update
+    catalog.products.delete
+    catalog.variants.delete
+    marketplace.vendors.set_commission
+    orders.refund
+    promotions.delete
+    website.publish
+    website.republish
+    website.rollback
+    website.schedule_publish
+    website.unpublish
+  `),
+  approval: words(`
+    accounting.opening_balances.capture
+    accounting.setup_configure
+    checkout.settings.set
+    customers.contact.update
+    customers.relationship.set
+    finance.assets.acquire
+    finance.bank.allocate
+    finance.bank.allocation.correct
+    finance.bank.allocation.reverse
+    finance.bank.clear
+    finance.bank_accounts.upsert
+    finance.bank_statements.import
+    finance.budgets.set
+    finance.cost_centers.upsert
+    finance.departments.upsert
+    finance.expenses.create
+    finance.expenses.delete
+    finance.expenses.update
+    finance.opening_receivables.import
+    finance.purchase_orders.cancel
+    finance.purchase_orders.create
+    finance.purchase_orders.open
+    finance.purchase_orders.receive
+    finance.purchase_orders.update
+    finance.purchases.advance
+    finance.purchases.advance_allocate
+    finance.purchases.invoice
+    finance.purchases.pay
+    finance.purchases.refund
+    finance.purchases.return
+    finance.purchases.suppliers.upsert
+    finance.vat.close_period
+    finance.vat.record_payment
+    memory.decisions.decide
+    memory.entries.confirm
+    memory.objectives.set_status
+    memory.plans.decide
+    memory.policies.decide
+    memory.recommendations.respond
+    memory.reviews.complete
+    memory.settings.set
+    orders.cancel
+    orders.customer_requests.decide
+    payments.confirm
+    payments.offline_methods.set
+    payments.paid_session.complete
+    payments.record
+    payments.refund_external_confirm
+    payments.refund_record
+    payments.refund_record_external
+    payments.reverse
+    subscription.cancel
+    subscription.change
+  `),
+  part: words(`
+    bookings.services.upsert
+    business.profile.update
+    calendar.preferences.set
+    campaigns.cancel
+    campaigns.retry
+    catalog.products.create
+    catalog.products.update
+    catalog.variants.create
+    catalog.variants.update
+    delivery.options.create
+    delivery.options.delete
+    delivery.options.update
+    finance.quotations.convert
+    finance.quotations.send
+    promotions.create
+    promotions.set_status
+    promotions.update
+  `),
+  direct: words(`
+    approvals.revise
+    bookings.approve
+    bookings.assign
+    bookings.check_in
+    bookings.complete
+    bookings.confirm
+    bookings.exceptions.add
+    bookings.exceptions.remove
+    bookings.hold
+    bookings.locations.upsert
+    bookings.no_show
+    bookings.note
+    bookings.reschedule
+    bookings.resources.upsert
+    bookings.schedule.set
+    bookings.staff.upsert
+    bookings.start
+    calendar.events.create
+    calendar.events.delete
+    campaigns.create
+    campaigns.opportunities.convert
+    campaigns.preview_link
+    campaigns.update
+    catalog.categories.create
+    catalog.categories.update
+    customers.business.create
+    customers.kind.set
+    customers.notes.update
+    devices.config.update
+    domains.add
+    domains.check
+    finance.quotations.lost
+    finance.quotations.save
+    inventory.levels.bulk_set
+    inventory.levels.set
+    locations.address.set
+    marketplace.vendors.set_status
+    media.delete
+    media.import_url
+    media.replace_in_draft
+    media.update
+    media.upload_url.create
+    memory.assignments.save
+    memory.decisions.propose
+    memory.entries.archive
+    memory.entries.write
+    memory.handoff.write
+    memory.objectives.save
+    memory.plans.save
+    memory.policies.save
+    memory.recommendations.propose
+    memory.reviews.prepare
+    office.assignment.report
+    orders.accept
+    orders.create
+    orders.customer_requests.update
+    orders.delivery.mark_delivered
+    orders.fulfillment.create
+    orders.note.update
+    orders.prepare
+    orders.ready
+    orders.shipment.create
+    participation.listings.submit
+    participation.listings.unpublish
+    storefront.content.update
+    support.ai.set
+    support.conversations.create
+    support.conversations.escalate
+    support.conversations.triage
+    support.conversations.update
+    support.drafts.discard
+    support.drafts.send
+    support.messages.send
+    support.messages.update
+    support.settings.set
+    website.apply_template
+    website.discard_draft
+    website.preview_link
+    website.schedule.cancel
+    website.update_draft
+  `),
+}
+
+const classOf = (c: (typeof caps)[number]) => (c.action === "sensitive" ? "sensitive" : c.humanApproval ? "approval" : c.apiClientApproval ? "part" : "direct")
+
 describe("registry consistency", () => {
+  it("every write offered to credentials keeps its reviewed approval class", () => {
+    const actual = Object.fromEntries(writes.filter((c) => !c.humanOnly && !c.platformOnly).map((c) => [c.name, classOf(c)]))
+    const reviewed = Object.fromEntries(Object.entries(APPROVAL_CLASSES).flatMap(([k, names]) => names.map((n) => [n, k])))
+    expect(actual).toEqual(reviewed)
+  })
   it("every capability has a known action, scope and minimum role", () => {
     for (const c of caps) {
       expect(["read", "write", "sensitive"]).toContain(c.action)
