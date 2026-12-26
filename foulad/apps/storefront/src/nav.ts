@@ -78,6 +78,28 @@ export function headerNav(site: any, categories: any[] | null | undefined, local
 
 const POLICY = /(terms|privacy|refund|return|shipping|deliver(y|ies)-?polic|polic(y|ies)|cookie|legal|warranty|exchange)/i
 const POLICY_AR = /(الشروط|الخصوصية|الاسترجاع|الإرجاع|الاستبدال|سياسة|السياسات|الشحن|الضمان)/
+/**
+ * The terms, privacy and refund links shown with the cart and checkout, whatever the website design holds. Only pages
+ * that exist are linked: the merchant's own footer link or page, else Sedra's platform terms and privacy (there is no
+ * platform refund page, so a store without one of its own gets no refund link).
+ */
+const LEGAL: Array<{ test: RegExp; platform?: { href: string; en: string; ar: string } }> = [
+  { test: /terms|الشروط/i, platform: { href: "https://sedra.one/terms", en: "Sedra terms", ar: "شروط سيدرا" } },
+  { test: /privacy|الخصوصية/i, platform: { href: "https://sedra.one/privacy", en: "Sedra privacy", ar: "خصوصية سيدرا" } },
+  { test: /refund|return|exchange|الاسترجاع|الإرجاع|الاستبدال/i },
+]
+export function legalLinks(site: any, locale: Locale): NavNode[] {
+  const out: NavNode[] = []
+  for (const { test, platform } of LEGAL) {
+    const link = (site?.navigation?.footer ?? []).find((n: any) => n.href && tx(locale, n.label) && (test.test(n.href) || test.test(n.label?.en ?? "") || test.test(n.label?.ar ?? "")))
+    const page = link ? null : (site?.pages ?? []).find((p: any) => p.sections?.length && (test.test(p.slug) || test.test(p.title?.en ?? "") || test.test(p.title?.ar ?? "")))
+    if (link) out.push({ label: tx(locale, link.label), href: String(link.href), children: [] })
+    else if (page) out.push({ label: tx(locale, page.title) || page.slug, href: `/pages/${page.slug}`, children: [] })
+    else if (platform) out.push({ label: platform[locale === "ar" ? "ar" : "en"], href: platform.href, children: [] })
+  }
+  return dedupe(out)
+}
+
 export type FooterLinks = { shop: NavNode[]; help: NavNode[]; policies: NavNode[] }
 
 /** Footer link groups. `shop` is the store's top-level categories (at most `shopMax`); the merchant's footer links go to Help or Policies. */
