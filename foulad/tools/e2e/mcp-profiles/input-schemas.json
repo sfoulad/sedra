@@ -2926,6 +2926,161 @@
   ],
   "additionalProperties": false
  },
+ "website.design.update": {
+  "type": "object",
+  "properties": {
+   "if_revision": {
+    "type": "string",
+    "maxLength": 32,
+    "description": "draft_revision from website.design.get or website.get"
+   },
+   "industry_preset": {
+    "type": "string",
+    "enum": [
+     "retail",
+     "cafe",
+     "beauty",
+     "services",
+     "fashion"
+    ]
+   },
+   "palette": {
+    "type": "string",
+    "enum": [
+     "retail",
+     "cafe",
+     "beauty",
+     "services",
+     "fashion"
+    ]
+   },
+   "primary": {
+    "type": "string",
+    "pattern": "^#[0-9a-fA-F]{6}$"
+   },
+   "secondary": {
+    "type": "string",
+    "pattern": "^#[0-9a-fA-F]{6}$"
+   },
+   "font_latin": {
+    "type": "string",
+    "enum": [
+     "Figtree",
+     "Inter",
+     "DM Sans",
+     "Playfair Display",
+     "Lora",
+     "Cormorant Garamond",
+     "Montserrat",
+     "Instrument Sans",
+     "Fraunces",
+     "Readex Pro"
+    ]
+   },
+   "font_arabic": {
+    "type": "string",
+    "enum": [
+     "Tajawal",
+     "IBM Plex Sans Arabic",
+     "Cairo",
+     "Noto Kufi Arabic",
+     "Amiri",
+     "Readex Pro",
+     "Noto Naskh Arabic"
+    ]
+   },
+   "heading_font": {
+    "type": "string",
+    "enum": [
+     "Figtree",
+     "Inter",
+     "DM Sans",
+     "Playfair Display",
+     "Lora",
+     "Cormorant Garamond",
+     "Montserrat",
+     "Instrument Sans",
+     "Fraunces",
+     "Readex Pro",
+     "Tajawal",
+     "IBM Plex Sans Arabic",
+     "Cairo",
+     "Noto Kufi Arabic",
+     "Amiri",
+     "Noto Naskh Arabic"
+    ]
+   },
+   "type_scale": {
+    "type": "string",
+    "enum": [
+     "compact",
+     "comfortable",
+     "large"
+    ]
+   },
+   "button_style": {
+    "type": "string",
+    "enum": [
+     "rounded",
+     "pill",
+     "square"
+    ]
+   },
+   "spacing": {
+    "type": "string",
+    "enum": [
+     "compact",
+     "comfortable",
+     "spacious"
+    ]
+   },
+   "radius": {
+    "type": "string",
+    "enum": [
+     "0px",
+     "4px",
+     "8px",
+     "12px",
+     "16px",
+     "24px"
+    ]
+   },
+   "header_style": {
+    "type": "string",
+    "enum": [
+     "solid",
+     "light",
+     "transparent"
+    ]
+   },
+   "header_sticky": {
+    "type": "boolean"
+   },
+   "motion": {
+    "type": "string",
+    "enum": [
+     "none",
+     "subtle",
+     "expressive"
+    ]
+   },
+   "appearance": {
+    "type": "string",
+    "enum": [
+     "light",
+     "dark",
+     "system"
+    ]
+   },
+   "footer_show_locations": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "if_revision"
+  ],
+  "additionalProperties": false
+ },
  "website.editor.apply": {
   "type": "object",
   "properties": {

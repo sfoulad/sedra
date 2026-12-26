@@ -12,9 +12,9 @@ for (const access of Object.keys(snap.access_levels)) {
   })
 }
 
-test("the tool counts match the generated MCP tool catalog (assistant 300, read only 113, gateway tools included)", () => {
-  assert.equal(snap.access_levels.assistant.tools.length, 300)
-  assert.equal(snap.access_levels.read_only.tools.length, 113)
+test("the tool counts match the generated MCP tool catalog (assistant 302, read only 114, gateway tools included)", () => {
+  assert.equal(snap.access_levels.assistant.tools.length, 302)
+  assert.equal(snap.access_levels.read_only.tools.length, 114)
 })
 
 test("every profile's scopes are a subset of its access level's preset (nothing silently dropped)", () => {
