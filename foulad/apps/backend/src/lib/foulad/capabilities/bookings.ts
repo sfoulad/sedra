@@ -161,6 +161,15 @@ defineCapability({
   // (price, currency, tax-inclusive, deposit, cancellation fee), to create a service customers can book at once
   // (active and online or marketplace visible), to make a hidden service visible, and to hide a paid one
   // (create-then-swap). Hidden services stay free to prepare.
+  // An existing service as it was when the person was asked.
+  approvalBinding: async (ctx, i) => {
+    if (!i.id) return undefined
+    const cur: any = await storedService(ctx, i.id)
+    if (!cur) return undefined
+    // Money terms carry their own check (price_changed, price_check in the preview).
+    const { created_at: _c, updated_at: _u, deleted_at: _d, price: _p, raw_price: _r, currency_code: _cc, tax_inclusive: _t, deposit: _dp, cancellation_policy: _cp, ...content } = cur
+    return content
+  },
   apiClientApproval: { reason: "money terms of an existing service, a visible new service, or changing a service's visibility", when: async (ctx, i) => {
     if (!i.id) return serviceVisible(i)
     const cur = await storedService(ctx, i.id)

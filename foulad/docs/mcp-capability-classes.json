@@ -1665,7 +1665,7 @@
    "assistant": {
     "class": "direct",
     "rule": "write executes directly (audited, idempotent, dry_run)",
-    "note": "part needs approval: publishing a product"
+    "note": "part needs approval: publishing a product or changing the images of a published one"
    },
    "read_only": {
     "class": "prohibited",
@@ -3060,7 +3060,8 @@
    "min_role": "manager",
    "assistant": {
     "class": "direct",
-    "rule": "write executes directly (audited, idempotent, dry_run)"
+    "rule": "write executes directly (audited, idempotent, dry_run)",
+    "note": "part needs approval: suspending or reactivating a vendor"
    },
    "read_only": {
     "class": "prohibited",
@@ -5201,7 +5202,8 @@
    "min_role": "manager",
    "assistant": {
     "class": "direct",
-    "rule": "write executes directly (audited, idempotent, dry_run)"
+    "rule": "write executes directly (audited, idempotent, dry_run)",
+    "note": "part needs approval: discarding unpublished website changes"
    },
    "read_only": {
     "class": "prohibited",

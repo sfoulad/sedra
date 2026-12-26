@@ -201,6 +201,13 @@ defineCapability({
     if (i.enabled && !cur.enabled) return true
     return !i.enabled && cur.enabled && (await hidingLeavesCheaper(ctx, i.id))
   } },
+  // The option as it was when the person was asked (fee, name, availability).
+  approvalBinding: async (ctx, i) => {
+    const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)
+    const { amount, ...content } = view(await optionOfTenant(ctx, i.id), t.default_currency_code ?? "bhd")
+    // A fee change carries its own check (price_changed); otherwise the fee is part of what was reviewed.
+    return i.amount === undefined ? { ...content, amount } : content
+  },
   preview: async (ctx, i) => {
     const o = await optionOfTenant(ctx, i.id)
     const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId)
@@ -246,6 +253,7 @@ defineCapability({
   tenantScoped: true,
   input: z.object({ id: z.string() }).strict(),
   apiClientApproval: { reason: "removing a paid option while a cheaper one stays", when: (ctx, i) => hidingLeavesCheaper(ctx, i.id) },
+  approvalBinding: async (ctx, i) => ({ name: (await optionOfTenant(ctx, i.id)).name }),
   preview: async (ctx, i) => ({ will_remove: (await optionOfTenant(ctx, i.id)).name }),
   handler: async (ctx, i) => {
     const o = await optionOfTenant(ctx, i.id)

@@ -118,9 +118,11 @@ const APPROVAL_CLASSES = {
     delivery.options.update
     finance.quotations.convert
     finance.quotations.send
+    marketplace.vendors.set_status
     promotions.create
     promotions.set_status
     promotions.update
+    website.discard_draft
   `),
   direct: words(`
     approvals.revise
@@ -159,7 +161,6 @@ const APPROVAL_CLASSES = {
     inventory.levels.bulk_set
     inventory.levels.set
     locations.address.set
-    marketplace.vendors.set_status
     media.delete
     media.import_url
     media.replace_in_draft
@@ -198,8 +199,8 @@ const APPROVAL_CLASSES = {
     support.messages.send
     support.messages.update
     support.settings.set
-    website.apply_template website.design.update
-    website.discard_draft
+    website.apply_template
+    website.design.update
     website.editor.apply
     website.preview_link
     website.schedule.cancel

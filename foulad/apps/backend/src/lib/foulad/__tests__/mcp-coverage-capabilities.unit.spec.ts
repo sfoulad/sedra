@@ -174,11 +174,14 @@ describe("call path: capability pipeline invoke() with an AI assistant's credent
     const cap = getCapability(r.name)!
     const handler = jest.spyOn(cap, "handler")
     const preview = cap.preview ? jest.spyOn(cap, "preview") : null
+    // Content binding reads real records; it has its own specs (approval-binding).
+    const binding = cap.approvalBinding ? jest.spyOn(cap, "approvalBinding") : null
     beforeEach(() => {
       handler.mockReset().mockResolvedValue({ stubbed: true })
       preview?.mockReset().mockResolvedValue({ stubbed_preview: true })
+      binding?.mockReset().mockResolvedValue(undefined)
     })
-    afterAll(() => { handler.mockRestore(); preview?.mockRestore() })
+    afterAll(() => { handler.mockRestore(); preview?.mockRestore(); binding?.mockRestore() })
     const input = INPUT[r.name]
     const call = (c: any, actor: Actor, extra: Record<string, any> = {}, opts: any = { channel: "mcp" }) =>
       invoke(c, actor, { capability: r.name, tenant: "ten_a", input, ...(r.kind === "read" ? {} : { idempotency_key: key() }), ...extra }, opts)
@@ -305,6 +308,7 @@ describe("quotation writes: people keep viewer + quotations.manage; assistants n
   const writes = ["finance.quotations.save", "finance.quotations.lost", "finance.quotations.convert", "finance.quotations.send"]
   const stub = (name: string) => {
     const cap = getCapability(name)!
+    if (cap.approvalBinding) jest.spyOn(cap, "approvalBinding").mockResolvedValue(undefined)
     return { handler: jest.spyOn(cap, "handler").mockResolvedValue({ stubbed: true }), preview: jest.spyOn(cap, "preview").mockResolvedValue({ stubbed_preview: true }) }
   }
   /** A world whose business grants quotations.manage to the viewer "user_granted" only (the owner's per-person grant). */

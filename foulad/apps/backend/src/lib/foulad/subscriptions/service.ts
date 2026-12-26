@@ -368,6 +368,13 @@ export async function previewChange(c: C, tenantId: string, input: ChangeInput, 
   return { allowed: true, action: r.action, effective: r.action === "pay" ? "requires_purchase" : effectiveOf(r.action), from_plan: loaded.state.plan_code, to_plan: input.plan_code, cycle: input.cycle, provider: input.provider ?? defaultProvider(loaded.state, loaded.ctx), charging_live: isChargingLive() }
 }
 
+/** What a person reviews before approving a package change: the change itself and the chosen package's price. */
+export async function changeTerms(c: C, tenantId: string, input: ChangeInput, now = new Date()) {
+  const preview = await previewChange(c, tenantId, input, now)
+  const { ctx } = await load(c, tenantId, now, [input.plan_code])
+  return { ...preview, price: ctx.plan(input.plan_code)?.price ?? null }
+}
+
 /* ---------------------------------------------------------------- read model */
 
 export async function subscriptionView(c: C, tenantId: string, now = new Date()) {

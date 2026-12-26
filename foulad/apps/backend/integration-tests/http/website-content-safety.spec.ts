@@ -224,8 +224,11 @@ medusaIntegrationTestRunner({
         ai = await assistant("operator")
         const external = "https://elsewhere.example/a.jpg"
         const changed = await agent("catalog.products.update", { id, thumbnail: external, images: [external] })
-        process.stdout.write(`live-product image update by an assistant: ${changed.status} ${changed.data.status ?? changed.data.error?.code}\n`)
+        // Customers see a published product's pictures at once, so an assistant's change waits for a person.
+        expect(changed.data.status).toBe("pending_approval")
         ai = owner
+        // A person may set it; the website rules below still keep it out of website content.
+        expect((await invoke("catalog.products.update", { id, thumbnail: external, images: [external] })).status).toBe(200)
         const banner = { home: { sections: [{ type: "image_banner", image_url: external }] } }
         for (const r of [await app("draft", banner), await agent("website.update_draft", { patch: banner })]) {
           expect(r.status).toBe(400)

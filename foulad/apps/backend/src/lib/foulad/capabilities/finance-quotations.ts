@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { defineCapability } from "../registry"
-import { QUOTE_STATES, convertQuotation, getQuotation, listQuotations, markQuotationLost, quotationPdfLink, saveQuotation, sendQuotation, type QuoteCtx } from "../erp/quotations"
+import { QUOTE_STATES, convertQuotation, getQuotation, latestDraft, listQuotations, markQuotationLost, quotationPdfLink, saveQuotation, sendQuotation, type QuoteCtx } from "../erp/quotations"
 
 /**
  * Quotations from the business's ERP (finance.quotations.*), Beta. ERP numbers every quotation and computes its totals and
@@ -59,11 +59,18 @@ defineCapability({
   action: "write", scope: "orders:write", ...quoteGate, tenantScoped: true, planFeature: "quotations",
   apiClientApproval: { reason: "sending a quotation releases its prices to a customer", when: () => true },
   input: z.object({ id: Id }).strict(),
+  // Bound to what send really sends (the newest saved draft); ERP's answer can still be of an older version.
+  approvalBinding: (ctx, i) => latestDraft(ctx.container, ctx.tenantId!, i.id),
   preview: async (ctx, i) => {
     const r: any = await getQuotation(ctx.container, ctx.tenantId!, i.id)
-    return { quotation_id: i.id, will: "send", available: r.available, reason: r.reason ?? null, status: r.quotation?.status ?? null, version: r.quotation?.version ?? null, grand_total: r.quotation?.grand_total ?? null, currency: r.quotation?.currency ?? null }
+    const latest = r.available ? await latestDraft(ctx.container, ctx.tenantId!, i.id) : null
+    // ERP's totals are shown only when they are of the version that would be sent.
+    const current = !latest || Number(r.quotation?.version) === latest.version
+    return { quotation_id: i.id, will: "send", available: r.available, reason: r.reason ?? null, status: r.quotation?.status ?? null, version: latest?.version ?? r.quotation?.version ?? null,
+      grand_total: current ? r.quotation?.grand_total ?? null : null, currency: current ? r.quotation?.currency ?? null : null,
+      lines: latest?.draft?.lines ?? null, valid_until: latest?.draft?.valid_until ?? null }
   },
-  handler: async (ctx, i) => sendQuotation(qctx(ctx), i.id),
+  handler: async (ctx, i) => sendQuotation(qctx(ctx), i.id, {}, ctx.reviewedContent as { event_id: string } | undefined),
 })
 
 defineCapability({

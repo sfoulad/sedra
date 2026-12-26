@@ -270,6 +270,7 @@ defineCapability({
   description: "Changes an objective's status. This is a person's decision: when an assistant calls it, it becomes a request that a manager or owner approves in the Sedra app, and it is then recorded under their name.",
   ...WRITE, minRole: "manager", humanApproval: true,
   input: z.object({ id: Id, status: z.enum(["active", "achieved", "abandoned"]), note: Note.optional(), if_version: Version.optional() }).strict(),
+  approvalBinding: async (ctx, i) => ({ version: (await one(ctx, "listBusinessObjectives", i.id)).version }),
   preview: async (ctx, i) => ({ objective: objectiveView(await one(ctx, "listBusinessObjectives", i.id)), new_status: i.status, note: i.note ?? null }),
   handler: async (ctx, i) => {
     if (!isPerson(ctx)) throw new FouladError("forbidden", "Only a person can change an objective's status", { reason: "person_required" })

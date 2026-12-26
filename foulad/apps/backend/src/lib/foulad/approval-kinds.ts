@@ -68,6 +68,8 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "finance.bank.allocation.reverse": { en: "Proposed reversal of a bank statement allocation: review and approve", ar: "عكس مقترح لمطابقة كشف الحساب: راجعه ووافق عليه" },
   "finance.bank.clear": { en: "Proposed bank clearance: review and approve", ar: "تسوية بنكية مقترحة: راجعها ووافق عليها" },
   "payments.paid_session.complete": { en: "Complete the order for a captured payment: review the payment and approve", ar: "إكمال الطلب لدفعة محصّلة: راجع الدفعة ووافق" },
+  "marketplace.vendors.set_status": { en: "Suspend or reactivate a vendor: review and approve", ar: "إيقاف بائع أو إعادة تفعيله: راجع ووافق" },
+  "website.discard_draft": { en: "Discard unpublished website changes: review and approve", ar: "تجاهل تغييرات الموقع غير المنشورة: راجع ووافق" },
   "finance.expenses.delete": { en: "Proposed expense deletion: review and approve", ar: "حذف مصروف مقترح: راجعه ووافق عليه" },
 }
 export function approvalPresentation(r: { capability: string; tenant_id: string; input?: any; preview?: any }) {

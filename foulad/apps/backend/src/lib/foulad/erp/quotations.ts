@@ -280,6 +280,12 @@ async function loadRows(c: any, tenantId: string, id: string) {
   return rows
 }
 
+/** The draft `send` would send: the newest upsert, which ERP's answer may not reflect yet. Read from Core only. */
+export async function latestDraft(c: any, tenantId: string, id: string) {
+  const u = latest(upsertsOf(await loadRows(c, tenantId, id)))
+  return u ? { event_id: String(u.event_id), version: Number(u.payload?.version), draft: u.payload as any } : null
+}
+
 /** finance.quotations.get: one quotation with ERP's current state when ERP can be reached, else the stored answer. */
 export async function getQuotation(c: any, tenantId: string, id: string, deps: QuoteDeps = {}) {
   const g = await quoteGate(c, tenantId, deps)
@@ -387,12 +393,14 @@ export async function saveQuotation(ctx: QuoteCtx, input: QuoteInput, deps: Quot
 }
 
 /** Sends nothing to the customer: "sent" is ERP's submit (the number and totals become final) and unlocks the PDF. */
-export async function sendQuotation(ctx: QuoteCtx, id: string, deps: QuoteDeps = {}) {
+/** `reviewed` (an approved send) is the draft the approver saw; a quote saved since then is not sent. */
+export async function sendQuotation(ctx: QuoteCtx, id: string, deps: QuoteDeps = {}, reviewed?: { event_id: string }) {
   const c = ctx.container, env = deps.env ?? process.env
   await writeGate(c, ctx.tenantId, deps)
   const rows = await loadRows(c, ctx.tenantId, id)
   const ups = upsertsOf(rows)
   const upsert = ups[ups.length - 1]
+  if (reviewed && String(upsert?.event_id) !== reviewed.event_id) throw new FouladError("conflict", "What you reviewed has changed since this was requested. Nothing was changed; ask for a new approval.", { reason: "changed_since_request" })
   if (!upsert || upsert.status === "failed_permanent") throw new FouladError("conflict", "The quotation draft was not accepted by ERP; fix it first", { reason: "quotation_failed", quotation_id: id })
   const erp = storedErpState(rows)
   if (rows.some((r) => r.type === "quotation.lost" && r.status !== "failed_permanent") || (erp && ["lost", "converted", "cancelled", "expired"].includes(erp.status))) throw new FouladError("conflict", "This quotation can no longer be sent", { reason: "quotation_not_sendable", quotation_id: id })

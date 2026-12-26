@@ -147,6 +147,8 @@ defineCapability({
   planFeature: "banking", action: "write", scope: "orders:write", minRole: "owner", permission: "banking.reconcile", tenantScoped: true, humanApproval: true,
   input: z.object({ allocation_id: AllocationId, reason: Reason, date: OptionalDate, version: z.number().int().min(1).max(999).optional() }).strict(),
   preview: async (ctx, i) => previewAllocation(allocCtx(ctx), "reverse", i),
+  // The allocation entry the reversal would undo (a later correction changes it, with or without a named version).
+  approvalBinding: async (ctx, i) => ({ reverses: ((await previewAllocation(allocCtx(ctx), "reverse", i)).would_enqueue.event as any).reverses }),
   handler: async (ctx, i) => recordAllocation(allocCtx(ctx), "reverse", i),
 })
 
