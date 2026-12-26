@@ -3,7 +3,7 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { availabilityView } from "../website-availability"
 import { domainView } from "../domain-status"
-import { getSite, servingContext, servingFor, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
+import { getSite, servingContext, servingFor, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, changedBy, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
 import { ASSISTED_BY, isAiAssisted, type AssistedBy } from "../apple-fm/shapes"
 import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
@@ -34,7 +34,8 @@ export async function assistedPatch(c: any, tenantId: string, i: { patch: Record
   if (!v.valid) throw new FouladError("invalid_input", "The AI draft did not pass validation", { reason: "draft_validation_failed", issues: v.issues })
   return v.normalized_patch as Record<string, unknown>
 }
-export const changedBy = (ctx: any) => ({ type: ctx.actor.type === "api_client" ? "ai_assistant" : ctx.actor.type, id: ctx.actor.id, name: ctx.actor.name ?? null, channel: ctx.channel })
+export { changedBy }
+
 /** What a person approving a publish reviewed: the draft as it was. */
 async function draftState(ctx: { container: any; tenantId: string | null }) {
   const s = await getSite(ctx.container, ctx.tenantId!)
