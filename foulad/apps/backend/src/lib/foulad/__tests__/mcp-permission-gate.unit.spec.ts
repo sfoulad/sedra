@@ -200,6 +200,7 @@ const APPROVAL_CLASSES = {
     support.settings.set
     website.apply_template
     website.discard_draft
+    website.editor.apply
     website.preview_link
     website.schedule.cancel
     website.update_draft

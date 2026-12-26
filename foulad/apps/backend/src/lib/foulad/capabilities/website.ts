@@ -3,12 +3,15 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { availabilityView } from "../website-availability"
 import { domainView } from "../domain-status"
-import { getSite, servingContext, servingFor, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
+import { getSite, servingContext, servingFor, publish, unpublish, unpublishPreview, republish, republishPreview, themeOf, updateDraft, instructionsFor, draftRevision, diffDraft, discardDraft, createPreviewToken, rollback, THEMES, changedBy, SiteConfig, Section, SECTION_ANIMATIONS, FEATURE_ICONS, validateDraft } from "../website"
 import { ASSISTED_BY, isAiAssisted, type AssistedBy } from "../apple-fm/shapes"
 import { professionalDraft } from "../website-templates"
 import { manifestOf } from "../themes"
 import { editingContract } from "../apple-fm/contract"
 import { studioContract } from "../website-studio"
+import { PREVIEW_PATH, renderPage } from "../website-preview"
+import { jwtSecretOf } from "../qa-context"
+import { studioEnabled } from "../website-studio-access"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
@@ -31,7 +34,7 @@ export async function assistedPatch(c: any, tenantId: string, i: { patch: Record
   if (!v.valid) throw new FouladError("invalid_input", "The AI draft did not pass validation", { reason: "draft_validation_failed", issues: v.issues })
   return v.normalized_patch as Record<string, unknown>
 }
-export const changedBy = (ctx: any) => ({ type: ctx.actor.type === "api_client" ? "ai_assistant" : ctx.actor.type, id: ctx.actor.id, name: ctx.actor.name ?? null, channel: ctx.channel })
+export { changedBy }
 defineCapability({
   name: "website.get", title: "Get website configuration", description: "Theme, draft configuration (branding, sections, pages, navigation, SEO) with its draft_revision, the published version, and published_state (live, unpublished = taken offline, never_published). Send draft_revision back as if_revision when editing.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true, input: z.object({}).strict(),
@@ -157,6 +160,20 @@ defineCapability({
 })
 
 defineCapability({
+  name: "website.preview_render",
+  title: "Render a website page for preview",
+  description: "For the Website Studio view: the HTML of one page (home or /pages/{slug}), draft or published, in English or Arabic, exactly as the public storefront renders it. Nothing is changed, published or ordered, and shared preview links stay valid. When the page cannot be rendered, html is null with a reason; use website.preview_link instead.",
+  action: "read", scope: "storefront:read", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  input: z.object({ source: z.enum(["draft", "published"]).default("draft"), path: z.string().max(90).regex(PREVIEW_PATH).default("/"), locale: z.enum(["en", "ar"]).default("en") }).strict(),
+  handler: async (ctx, i) => {
+    if (!(await studioEnabled(ctx.container, ctx.tenantId!))) throw new FouladError("forbidden", "Website Studio is not switched on for this business. Use website.preview_link.", { reason: "website_studio_disabled" })
+    const s = await getSite(ctx.container, ctx.tenantId!)
+    const page = await renderPage({ address: s.address ?? null, published: !!s.published, secret: jwtSecretOf(ctx.container), tenantId: ctx.tenantId!, source: i.source, path: i.path, locale: i.locale })
+    return { source: i.source, path: i.path, locale: i.locale, ...page }
+  },
+})
+
+defineCapability({
   name: "website.versions.list",
   returnsUntrustedContent: true,
   title: "Website version history",
@@ -185,8 +202,10 @@ defineCapability({
   preview: async (ctx, i) => professionalDraft(ctx.container, ctx.tenantId!, i),
   handler: async (ctx, i) => {
     if (i.theme_id && !themeOf(i.theme_id)) throw new FouladError("invalid_input", "Unknown theme")
+    // The template is built from the current draft: an edit saved while it is being built is a conflict, not overwritten.
+    const read = draftRevision((await getSite(ctx.container, ctx.tenantId!)).draft)
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
-    const r = await updateDraft(ctx.container, ctx.tenantId!, p.draft as any, p.theme_id, i.if_revision, changedBy(ctx))
+    const r = await updateDraft(ctx.container, ctx.tenantId!, p.draft as any, p.theme_id, i.if_revision ?? read, changedBy(ctx))
     return { theme_id: p.theme_id, facts_used: p.facts_used, sections: p.draft.home.sections.map((x: any) => x.type), warnings: r.warnings, draft_revision: r.revision }
   },
 })
