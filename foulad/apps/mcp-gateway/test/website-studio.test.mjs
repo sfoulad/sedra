@@ -55,3 +55,13 @@ test("the shell's tool allowlist has no publishing, order or payment tool", () =
   assert.match(list, /website_preview_render/)
   assert.doesNotMatch(list, /discard|apply_template|media_replace/)
 })
+
+test("design panel is in the shared view: allowlisted draft tools only, revision sent, English and Arabic", () => {
+  const panel = readFileSync(new URL("../widget/website-studio/panels/design.js", import.meta.url), "utf8")
+  assert.match(html, /id: "design"/)
+  const calls = [...panel.matchAll(/studio\.call\("([a-z_]+)"/g)].map((m) => m[1])
+  assert.deepEqual([...new Set(calls)].sort(), ["website_design_get", "website_design_update"])
+  assert.match(panel, /if_revision: data\.draft_revision/)
+  assert.doesNotMatch(panel, /innerHTML|publish\(|website_publish/)
+  for (const [, pair] of panel.matchAll(/\{ (en: "[^}]*) \}/g)) assert.match(pair, /ar: "[^"]*[\u0600-\u06FF]/)
+})
