@@ -64,15 +64,10 @@ const inOrder = (rows: Map<string, AreaCoverage>) => AREA_ORDER.filter((a) => ro
 export function consentCoverage(scopes: readonly Scope[], role: Role, env: NodeJS.ProcessEnv = process.env) {
   require("./capabilities") // registers the registry when this runs outside the request pipeline
   const r = reconcile(connectionActor(scopes, role), env)
-  // approvals.revise answers a person's request for changes on the assistant's OWN earlier proposal and needs the scope of
-  // that capability (platform.ts). A connection holding no write scope has no proposal to revise, so it is not presented as
-  // something it can change (the page says Read only "can't change anything").
-  const canPropose = scopes.some((s) => !s.endsWith(":read"))
   const areas = new Map<string, AreaCoverage>()
   const byScope = new Map<string, Map<string, AreaCoverage>>()
   let tools = 0
   for (const c of r.usable) {
-    if (c.name === "approvals.revise" && !canPropose) continue
     // Listed only for baseline compatibility and always refused: not something the connection can do, so not presented.
     if (LISTED_THOUGH_REFUSED.has(c.name)) continue
     tools++
