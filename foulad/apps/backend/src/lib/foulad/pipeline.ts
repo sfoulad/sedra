@@ -6,7 +6,7 @@ import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { hasPermission } from "./permissions"
 import { approvalPresentation } from "./approval-kinds"
 import { FouladError, codeForEngineErrorType } from "./errors"
-import { Actor, hasRole, hasScope, vendorScopeIn } from "./authz"
+import { Actor, hasRole, hasScope, readOnlyCredential, vendorScopeIn } from "./authz"
 import { tagActAs, actAsBlocksCapability, actAsBlocksDownload } from "./act-as-audit"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
@@ -125,6 +125,9 @@ export async function invoke(
     if (!hasScope(actor, cap.scope)) {
       return await fail(new FouladError("forbidden", `Missing scope ${cap.scope}`), "denied")
     }
+    if (cap.action !== "read" && readOnlyCredential(actor)) {
+      return await fail(new FouladError("forbidden", "Missing scope: this connection is read only", { reason: "read_only_connection" }), "denied")
+    }
     // A caller-supplied bucket (opts.rateBucket) is for Core's own aggregators that fan out into several reads (knowledge search).
     const bucket = opts.rateBucket ?? cap.rateBucket
     const rl = bucket ? rateLimit(`${actor.type}:${actor.id}:bucket:${bucket.name}`, bucket.perMinute) : rateLimit(`${actor.type}:${actor.id}:${cap.action}`, LIMITS[cap.action])
@@ -165,6 +168,11 @@ export async function invoke(
         return await fail(new FouladError("forbidden", "Administrators acting as a business cannot download financial documents or party-level reports", { reason: "act_as_financial_download" }), "denied")
       }
       const proposal = !!cap.humanApproval && actor.type !== "user" && !opts.approvedExecution
+      // Viewer is a read role: a credential seated as viewer never runs or proposes a change, whatever its scopes and
+      // even where people hold the change through a permission (those capabilities declare minRole viewer).
+      if (cap.action !== "read" && actor.type === "api_client" && !hasRole(actor, t.id, "operator")) {
+        return await fail(new FouladError("tenant_forbidden", `Not authorized for business "${req.tenant}" with role >= operator`), "denied")
+      }
       // Machines skip the permission below, so a capability with machineAccess may set a role floor just for them.
       if (cap.machineAccess && cap.machineMinRole && actor.type !== "user" && !hasRole(actor, t.id, cap.machineMinRole)) {
         return await fail(new FouladError("tenant_forbidden", `Not authorized for business "${req.tenant}" with role >= ${cap.machineMinRole}`), "denied")

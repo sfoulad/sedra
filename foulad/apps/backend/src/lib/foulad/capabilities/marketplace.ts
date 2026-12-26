@@ -1,4 +1,5 @@
 import { testActivityHiddenFrom } from "../qa-visibility"
+import { inventoryByVariant } from "../inventory-by-variant"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
 import { briefingFigures, briefingWindow, nullPayoutMoney, payoutLinesFromGroups, vendorSalesFromGroups } from "../currency-reports"
@@ -378,7 +379,7 @@ defineCapability({
 defineCapability({
   name: "reports.daily_briefing",
   title: "Daily business briefing",
-  description: "One-call morning summary: today and yesterday vs the same days last week, orders waiting to be fulfilled, low-stock items and pending approvals. Times use Asia/Bahrain.",
+  description: "One-call morning summary: today and yesterday vs the same days last week, orders waiting to be fulfilled, low-stock items (one per variant, available summed across locations) and pending approvals. Times use Asia/Bahrain.",
   action: "read",
   scope: "reports:read",
   minRole: "viewer",
@@ -403,7 +404,8 @@ defineCapability({
     const yesterdayLw = await sum(dayStart(8), dayStart(7))
     const { rows: open } = await listTenantOrders(ctx, {}, 200, 0, ["id", "display_id", "status", "fulfillment_status", "created_at"])
     const toFulfill = open.filter((o: any) => o.status !== "canceled" && ["not_fulfilled", "partially_fulfilled"].includes(o.fulfillment_status))
-    const inv = await tenantInventory(ctx, { low_stock_threshold: input.low_stock_threshold })
+    // One entry per variant, available summed across the business's locations (as reports.inventory): per-location rows listed a variant twice.
+    const inv = inventoryByVariant(await tenantInventory(ctx)).filter((v) => v.available_quantity <= input.low_stock_threshold).sort((a, b) => a.available_quantity - b.available_quantity)
     const gov = ctx.container.resolve("foulad_agent_governance")
     const pending = (await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId)) ? 0 : (await gov.listAndCountApprovalRequests({ tenant_id: ctx.tenantId!, status: "pending", ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}) }, { take: 1 }))[1]
     // Best sellers of yesterday: SQL for a business (whole window); from the read shares for a vendor seat.
@@ -418,7 +420,7 @@ defineCapability({
       today: fig.today,
       yesterday: { ...fig.yesterday, top_products: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([title, units]) => ({ title, units })) },
       to_fulfill: { count: toFulfill.length, oldest: toFulfill.slice(-3).map((o: any) => ({ id: o.id, display_id: o.display_id, created_at: o.created_at })) },
-      low_stock: inv.slice(0, 10).map((r: any) => ({ product: r.product, variant: r.variant, sku: r.sku, available: r.available_quantity })),
+      low_stock: inv.slice(0, 10).map((r: any) => ({ variant_id: r.variant_id, product: r.product, variant: r.variant, sku: r.sku, available: r.available_quantity })),
       pending_approvals: pending,
       // Compatibility name: true exactly when the figures are incomplete (see completeness).
       truncated: fig.completeness === "incomplete",
