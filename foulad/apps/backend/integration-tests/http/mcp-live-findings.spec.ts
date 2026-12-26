@@ -128,6 +128,40 @@ medusaIntegrationTestRunner({
         expect((await data(user("viewer"), "customers.search", { q: "hidden" })).counts.all).toBe(0)
       })
 
+      it("order search follows the same role rule for email and names, also through knowledge search", async () => {
+        const [cu] = await c().resolve(Modules.CUSTOMER).createCustomers([{ email: "acct.holder_x@example.com", first_name: "Yara", last_name: "Qassimi" }])
+        const [sc] = await TenantScope.salesChannelIds(c(), t)
+        const order = await c().resolve(Modules.ORDER).createOrders({
+          sales_channel_id: sc, currency_code: "bhd", customer_id: cu.id, email: "ship.to_me@example.com",
+          shipping_address: { first_name: "Norah", last_name: "Vanterpool", country_code: "bh" },
+          items: [{ title: "Water", quantity: 1, unit_price: 1 }],
+        })
+        const found = async (role: string, q: string) => (await data(user(role), "orders.list", { q })).orders.length
+        const counts = async (q: string) => [q, await found("viewer", q), await found("operator", q), await found("manager", q)]
+        for (const q of ["to_me@", "ship.to", "Nora", "anterp", "assimi", "Yara Qass"]) expect(await counts(q)).toEqual([q, 0, 0, 1])
+        for (const q of ["SHIP.to_me@example.com", "Norah Vanterpool", "vanterpool", "Yar", "Qassimi", "yara qassimi", `#${order.display_id}`]) {
+          expect(await counts(q)).toEqual([q, 1, 1, 1])
+        }
+        expect(await counts("ship.to.me@example.com")).toEqual(["ship.to.me@example.com", 0, 0, 0])
+        const viaKnowledge = async (role: string, q: string) => (await data(user(role), "knowledge.search", { query: q, types: ["order"] })).results.length
+        expect([await viaKnowledge("viewer", "anterp"), await viaKnowledge("viewer", "Vanterpool"), await viaKnowledge("manager", "anterp")]).toEqual([0, 1, 1])
+      })
+
+      it("name order does not depend on hidden parts for roles that see them masked", async () => {
+        // Fixed ids: the one that sorts first by id is the one that sorts last by full last name.
+        const made = await c().resolve(Modules.CUSTOMER).createCustomers([
+          { id: `cus_lfa${Date.now()}`, email: "one@example.com", first_name: "Sam", last_name: "Kz" },
+          { id: `cus_lfb${Date.now()}`, email: "two@example.com", first_name: "Sam", last_name: "Ka" },
+        ])
+        for (const cu of made) await link(Modules.CUSTOMER, "customer_id", cu.id)
+        const ids = async (role: string) => (await data(user(role), "customers.search", { order_by: "name" })).customers.map((x: any) => x.id)
+        const byId = made.map((x: any) => x.id).sort()
+        expect(byId[0]).toContain("cus_lfa")
+        expect(await ids("viewer")).toEqual(byId)
+        expect(await ids("operator")).toEqual(byId)
+        expect(await ids("manager")).toEqual([made[1].id, made[0].id])
+      })
+
       it("list, search and get never reach another business's customer", async () => {
         const [cu] = await c().resolve(Modules.CUSTOMER).createCustomers([{ email: "only-b@example.com", first_name: "Bravo", phone: "+97333777666" }])
         await link(Modules.CUSTOMER, "customer_id", cu.id, other)

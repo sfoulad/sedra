@@ -1,1 +1,1 @@
-- Customer list and search: viewers and operators now match email and last name only on the full value; partial matching on these stays for owners and managers. First name, company and CR number are unchanged.
+- Customer list and search, and order search: viewers and operators now match email and last name only on the full value; partial matching on these stays for owners and managers. Order search by a delivery name needs the whole name for these roles. Sorting customers by name follows what the role is shown.

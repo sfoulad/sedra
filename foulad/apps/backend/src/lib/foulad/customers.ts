@@ -127,7 +127,7 @@ export async function platformCustomer(c: C, actor: Actor, id: string) {
 
 /* ---------------------------------------------------------------- business directory (merchant or super admin) */
 
-const canSeeContact = (actor: Actor, tenantId: string) => actor.platformAdmin || ["manager", "owner"].includes((actor.memberships as any)[tenantId])
+export const canSeeContact = (actor: Actor, tenantId: string) => actor.platformAdmin || ["manager", "owner"].includes((actor.memberships as any)?.[tenantId])
 
 export async function businessCustomers(c: C, actor: Actor, tenantId: string, q: Record<string, any>) {
   const limit = Math.min(Math.max(Number(q.limit ?? 50) || 50, 1), 100)
@@ -147,7 +147,10 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
   const likeBinds = l ? cols.map((col) => (!full && (col === "c.email" || col === "c.last_name") ? whole! : l)) : []
   const binds = [tenantId, ...likeBinds]
   // Name, created and company sorts page in SQL first (so only the page is aggregated); activity sorts the aggregated set.
-  const presort = sort === "name" ? `order by lower(coalesce(r.company_name, nullif(trim(coalesce(c.first_name,'') || ' ' || coalesce(c.last_name,'')), ''), c.email)), c.id` : sort === "company" ? `order by lower(r.company_name) nulls last, c.id` : sort === "created" ? `order by c.created_at desc, c.id` : ""
+  // Name order follows what the role is shown (last initial and masked email), so positions say nothing more.
+  const lastSql = full ? "c.last_name" : "left(c.last_name, 1)"
+  const emailSql = full ? "c.email" : "regexp_replace(c.email, '^(.)[^@]*(@.*)$', '\\1***\\2')"
+  const presort = sort === "name" ? `order by lower(coalesce(r.company_name, nullif(trim(coalesce(c.first_name,'') || ' ' || coalesce(${lastSql},'')), ''), ${emailSql})), c.id` : sort === "company" ? `order by lower(r.company_name) nulls last, c.id` : sort === "created" ? `order by c.created_at desc, c.id` : ""
   const paged = presort ? `${presort} limit ${limit} offset ${off}` : ""
   const finalOrder = presort ? `order by p.ord` : `order by last_activity_at desc nulls last, p.created_at desc, p.id limit ? offset ?`
   const { rows } = await pg(c).raw(
