@@ -208,11 +208,11 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-347 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+356 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
-| (no module gate) | 253 | 30 | 57 |
+| (no module gate) | 262 | 30 | 57 |
 | (platform administration) | 3 | 0 | 1 |
 | commerce.physical | 52 | 1 | 9 |
 | devices.vending | 3 | 0 | 0 |
@@ -221,7 +221,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 8. HTTP routes
 
-943 route files under `src/api`. Counts by prefix first; the full list follows.
+961 route files under `src/api`. Counts by prefix first; the full list follows.
 
 | Prefix | Route files |
 | --- | --- |
@@ -229,7 +229,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/admin/sedra` | 3 |
 | `/foulad/address` | 4 |
 | `/foulad/agent` | 6 |
-| `/foulad/app` | 365 |
+| `/foulad/app` | 374 |
 | `/foulad/customer` | 45 |
 | `/foulad/devices` | 8 |
 | `/foulad/health` | 1 |
@@ -239,7 +239,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `/foulad/sites` | 3 |
 | `/sedra/address` | 4 |
 | `/sedra/agent` | 6 |
-| `/sedra/app` | 365 |
+| `/sedra/app` | 374 |
 | `/sedra/billing` | 1 |
 | `/sedra/catalog` | 1 |
 | `/sedra/customer` | 45 |
@@ -571,9 +571,18 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/foulad/app/businesses/:tenant/verification/submit` POST
 - `/foulad/app/businesses/:tenant/website` GET
 - `/foulad/app/businesses/:tenant/website/address` GET, POST
+- `/foulad/app/businesses/:tenant/website/changes/accept` POST
+- `/foulad/app/businesses/:tenant/website/changes/discard` POST
+- `/foulad/app/businesses/:tenant/website/compare` GET
+- `/foulad/app/businesses/:tenant/website/design` POST
+- `/foulad/app/businesses/:tenant/website/design/check` POST
 - `/foulad/app/businesses/:tenant/website/diff` GET
 - `/foulad/app/businesses/:tenant/website/draft` POST
 - `/foulad/app/businesses/:tenant/website/draft/discard` POST
+- `/foulad/app/businesses/:tenant/website/draft/history` GET
+- `/foulad/app/businesses/:tenant/website/draft/redo` POST
+- `/foulad/app/businesses/:tenant/website/draft/undo` POST
+- `/foulad/app/businesses/:tenant/website/edit` POST
 - `/foulad/app/businesses/:tenant/website/preview-token` POST
 - `/foulad/app/businesses/:tenant/website/publish` POST
 - `/foulad/app/businesses/:tenant/website/republish` POST
@@ -1007,9 +1016,18 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 - `/sedra/app/businesses/:tenant/verification/submit` 
 - `/sedra/app/businesses/:tenant/website` 
 - `/sedra/app/businesses/:tenant/website/address` 
+- `/sedra/app/businesses/:tenant/website/changes/accept` 
+- `/sedra/app/businesses/:tenant/website/changes/discard` 
+- `/sedra/app/businesses/:tenant/website/compare` 
+- `/sedra/app/businesses/:tenant/website/design` 
+- `/sedra/app/businesses/:tenant/website/design/check` 
 - `/sedra/app/businesses/:tenant/website/diff` 
 - `/sedra/app/businesses/:tenant/website/draft` 
 - `/sedra/app/businesses/:tenant/website/draft/discard` 
+- `/sedra/app/businesses/:tenant/website/draft/history` 
+- `/sedra/app/businesses/:tenant/website/draft/redo` 
+- `/sedra/app/businesses/:tenant/website/draft/undo` 
+- `/sedra/app/businesses/:tenant/website/edit` 
 - `/sedra/app/businesses/:tenant/website/preview-token` 
 - `/sedra/app/businesses/:tenant/website/publish` 
 - `/sedra/app/businesses/:tenant/website/republish` 

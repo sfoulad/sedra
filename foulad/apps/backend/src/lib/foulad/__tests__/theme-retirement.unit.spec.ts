@@ -26,7 +26,13 @@ const web = {
   listThemeFavourites: async () => [],
   listWebsiteSchedules: async () => [],
 }
-const pg = { raw: async (_sql: string, args: any[]) => { row.draft = JSON.parse(args[0]); return { rows: [] } } }
+// updateDraft writes the draft as one transaction: a compare-and-swap UPDATE ... RETURNING draft (with theme_id, theme_version when the theme changes), then the draft_changed_by update.
+const pg: any = { raw: async (sql: string, args: any[]) => {
+  if (/set draft_changed_by = \?/.test(sql)) { row.draft_changed_by = JSON.parse(args[0]); return { rows: [] } }
+  row.draft = JSON.parse(args[0])
+  if (/returning draft/i.test(sql)) { if (/theme_id = \?/.test(sql)) { row.theme_id = args[1]; row.theme_version = args[2] } return { rows: [{ draft: row.draft }] } }
+  return { rows: [] }
+}, transaction: async (fn: any) => fn(pg) }
 const tenants = { retrieveTenant: async () => ({ id: "ten_a", name: "Shop", industry: "cafe", default_currency_code: "bhd", settings: {} }) }
 const product = { listProductCategories: async () => [], listProducts: async () => [] }
 const c: any = { resolve: (k: string) => (k === WEBSITE_MODULE ? web : k === TENANT_MODULE ? tenants : k === Modules.PRODUCT ? product : k === ContainerRegistrationKeys.PG_CONNECTION ? pg : k === "logger" ? { warn: jest.fn() } : null) }
