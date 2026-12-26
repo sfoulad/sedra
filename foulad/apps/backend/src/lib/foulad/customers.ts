@@ -134,12 +134,15 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
   const off = cursorOf(q)
   const l = like(q.q)
   // Searching also matches the merchant's company name, CR and VAT number (business customers are found by company).
-  const filt = l ? "and (c.email ilike ? or c.first_name ilike ? or c.last_name ilike ? or c.phone ilike ? or r.company_name ilike ? or r.cr_number ilike ? or r.vat_number ilike ?)" : ""
+  // Phone and VAT number match only for roles that see them: otherwise a query would reveal a masked value piece by piece.
+  const full = canSeeContact(actor, tenantId)
+  const cols = ["c.email", "c.first_name", "c.last_name", "r.company_name", "r.cr_number", ...(full ? ["c.phone", "r.vat_number"] : [])]
+  const filt = l ? `and (${cols.map((col) => `${col} ilike ?`).join(" or ")})` : ""
   const kindSql = kindCondition(q.kind)
   const sort = sortOf(q.sort)
   const join = `left join foulad_customer_relationship r on r.tenant_id = lk.foulad_tenant_id and r.customer_id = c.id and r.deleted_at is null`
   const base = `from ${LINK} lk join customer c on c.id = lk.customer_id and c.deleted_at is null ${join} where lk.foulad_tenant_id = ? and lk.deleted_at is null ${filt} ${kindSql ? `and ${kindSql}` : ""}`
-  const likeBinds = l ? [l, l, l, l, l, l, l] : []
+  const likeBinds = l ? cols.map(() => l) : []
   const binds = [tenantId, ...likeBinds]
   // Name, created and company sorts page in SQL first (so only the page is aggregated); activity sorts the aggregated set.
   const presort = sort === "name" ? `order by lower(coalesce(r.company_name, nullif(trim(coalesce(c.first_name,'') || ' ' || coalesce(c.last_name,'')), ''), c.email)), c.id` : sort === "company" ? `order by lower(r.company_name) nulls last, c.id` : sort === "created" ? `order by c.created_at desc, c.id` : ""
@@ -166,7 +169,6 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
     [...binds, tenantId, tenantId, tenantId, ...(presort ? [] : [limit, off])]
   )
   const { rows: [cnt] } = await pg(c).raw(`select count(*)::int as n ${base}`, binds)
-  const full = canSeeContact(actor, tenantId)
   return {
     customers: rows.map((r: any) => ({
       id: r.id, first_name: r.first_name, last_name: full ? r.last_name : r.last_name ? `${r.last_name[0]}.` : null,

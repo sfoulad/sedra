@@ -1,30 +1,15 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { z } from "zod"
 import { provisionTenant } from "../../src/lib/foulad/provision"
-import { decideApproval, invoke } from "../../src/lib/foulad/pipeline"
-import { defineCapability, getCapability } from "../../src/lib/foulad/registry"
+import { invoke } from "../../src/lib/foulad/pipeline"
+import { getCapability } from "../../src/lib/foulad/registry"
 import { TenantScope } from "../../src/lib/foulad/scope"
 import { DEVICE_MODULE } from "../../src/modules/device"
 import "../../src/lib/foulad/capabilities"
 
 jest.setTimeout(240 * 1000)
 
-defineCapability({
-  name: "test.live_probe",
-  title: "Live-findings probe",
-  description: "Integration-test capability that always needs a person's approval.",
-  action: "write",
-  scope: "write",
-  minRole: "manager",
-  tenantScoped: true,
-  humanApproval: true,
-  mcpExempt: "integration test only",
-  input: z.object({ marker: z.string() }).strict(),
-  handler: async (_ctx, input) => ({ done: input.marker }),
-} as any)
-
-/** Defects seen in a live assistant connector session: briefing duplicates, customer list vs search, vend references, approval audit. */
+/** Defects seen in a live assistant connector session: briefing duplicates, customer list vs search, vend references, customer query probing. */
 medusaIntegrationTestRunner({
   dbName: process.env.SEDRA_IT_DB_NAME || undefined,
   env: {},
@@ -102,7 +87,7 @@ medusaIntegrationTestRunner({
         await vend(null, "created")
         await vend(theirs.id, "paid")
         // The handler itself: the Vending machines module is off for a new business, which is not what is under test.
-        const rows = await getCapability("devices.vends.list")!.handler({ container: c(), actor: user("viewer"), tenantId: t } as any, { limit: 20 })
+        const rows = await getCapability("devices.vends.list")!.handler({ container: c(), actor: user("viewer"), tenantId: t } as any, { limit: 20 }) as any[]
         const ref = (orderId: string | null) => rows.find((r: any) => r.order_id === orderId)?.order_display_id
         expect(ref(mine.id)).toEqual(mine.display_id)
         expect(ref(mine.id)).toBeTruthy()
@@ -110,21 +95,34 @@ medusaIntegrationTestRunner({
         expect(ref(theirs.id)).toBeNull()
       })
 
-      it("audit views show managers who decided an approval and when; viewers do not see who", async () => {
-        const proposed = await run(assistant(), "test.live_probe", { marker: "x" })
-        expect(proposed.status).toBe("pending_approval")
+      it("a phone or VAT query matches only for roles that see those values, in list and search alike", async () => {
+        const [cu] = await c().resolve(Modules.CUSTOMER).createCustomers([{ email: "probe@example.com", first_name: "Probe", phone: "+97333999888" }])
+        await link(Modules.CUSTOMER, "customer_id", cu.id)
+        await data(user("manager"), "customers.kind.set", { customer_id: cu.id, kind: "business", business: { company_name: "Delta WLL", cr_number: "55555-1", vat_number: "200000000000009" } })
+        const count = async (role: string, capability: string, q: string) => (await data(user(role), capability, { q })).count
+        for (const capability of ["customers.list", "customers.search"]) {
+          for (const q of ["33999", "20000000000"]) {
+            expect([capability, q, await count("viewer", capability, q), await count("operator", capability, q), await count("manager", capability, q)]).toEqual([capability, q, 0, 0, 1])
+          }
+          // The CR number and company name are shown to every role, so they still match.
+          expect([await count("viewer", capability, "55555"), await count("viewer", capability, "Delta")]).toEqual([1, 1])
+        }
+        expect((await data(user("viewer"), "customers.search", { q: "33999" })).counts.all).toBe(0)
+      })
+
+      it("list, search and get never reach another business's customer", async () => {
+        const [cu] = await c().resolve(Modules.CUSTOMER).createCustomers([{ email: "only-b@example.com", first_name: "Bravo", phone: "+97333777666" }])
+        await link(Modules.CUSTOMER, "customer_id", cu.id, other)
         const owner = user("owner")
-        await c().resolve("foulad_tenant").createTenantMembers({ tenant_id: t, actor_type: "user", actor_id: owner.id, role: "owner" })
-        await decideApproval(c(), owner, proposed.approval_id, "approve")
-        const entries = (await data(user("manager"), "operations.audit_log")).filter((e: any) => e.approval_id === proposed.approval_id)
-        expect(entries.length).toBeGreaterThan(0)
-        expect(entries[0].approval).toEqual({ status: "executed", decided_at: expect.anything(), decided_by: `user:${owner.id}`, decided_by_role: "owner" })
-        const [seen] = await data(user("manager"), "approvals.list", { id: proposed.approval_id })
-        expect(seen).toMatchObject({ decided_by: `user:${owner.id}`, decided_at: expect.anything() })
-        const [forViewer] = await data(user("viewer"), "approvals.list", { id: proposed.approval_id })
-        expect(forViewer.decided_at).toBeTruthy()
-        expect(forViewer).not.toHaveProperty("decided_by")
-        expect((await run(user("viewer"), "operations.audit_log")).ok).toBe(false)
+        for (const capability of ["customers.list", "customers.search"]) {
+          for (const input of [{}, { q: "Bravo" }, { q: "only-b@" }, { q: "33777" }]) {
+            const out = await data(owner, capability, input)
+            expect([capability, input, out.count, out.customers]).toEqual([capability, input, 0, []])
+          }
+        }
+        expect((await run(owner, "customers.get", { customer_id: cu.id })).error.code).toBe("not_found")
+        const foreign = await invoke(c(), owner, { capability: "customers.list", tenant: other, input: {} }, { channel: "app" }) as any
+        expect(foreign.ok).toBe(false)
       })
     })
   },

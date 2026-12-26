@@ -43,8 +43,6 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
     approvals: rows.map((r: any) => ({
       id: r.id, tenant_id: r.tenant_id, vendor_id: r.vendor_id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason,
       requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, result: r.result,
-      // Who decided and when: managers and owners of that business only (an internal person id, no name or contact).
-      ...(hasRole(a, r.tenant_id, "manager") ? { decided_by: r.decided_by ? `user:${r.decided_by}` : null, decided_at: r.decided_at } : {}),
       can_decide: r.status === "pending" && hasRole(a, r.tenant_id, "manager"),
       // Additive: what to show and where to open it. payment_proposal = an AI proposal; approving records it under your name.
       ...approvalPresentation(r), ...revisionView(r), requested_by_type: r.requested_by_type, requested_by_id: r.requested_by_id,

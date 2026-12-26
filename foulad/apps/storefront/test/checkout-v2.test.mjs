@@ -190,3 +190,14 @@ test("flag off: no confirmation call, no token field, no header (unchanged)", as
   await sf.post("/checkout/complete", { provider: "offline:cash_on_delivery", option_id: "so_standard" }, { cookie: "fos_cart=cart_1" })
   for (const c of completeCalls(sf)) assert.equal(header(c), undefined)
 })
+
+test("a mobile-number account has no email: Core's placeholder address on the cart is never prefilled or shown", async () => {
+  const sf = await storefront()
+  const cart = ready(sf)
+  Object.assign(cart, { email: "phone.0123456789abcdef.a1b2c3@customers.sedra.invalid", metadata: {} })
+  sf.backend.profile = { first_name: null, last_name: null, email: null }
+  const r = await sf.get("/checkout", { cookie: `fos_cart=cart_1; fos_ct=${V2_TOKEN}` })
+  assert.equal(r.status, 200)
+  assert.match(r.html, /name="email"[^>]*value=""/)
+  assert.doesNotMatch(r.html, /sedra\.invalid/)
+})
