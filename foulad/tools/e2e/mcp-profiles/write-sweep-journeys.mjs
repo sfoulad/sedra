@@ -73,6 +73,7 @@ export const JOURNEYS = [
   /* website, marketing, media */
   J("website.update_draft", () => ({ patch: { name: { en: "QA site", ar: "موقع تجريبي" } } })),
   J("website.apply_template"),
+  J("website.editor.apply", () => ({ if_revision: "synthetic", operations: [{ op: "set_footer", footer: { text: { en: "QA footer", ar: "تذييل تجريبي" } } }] })),
   J("website.preview_link"),
   J("website.themes.favourite", () => ({ theme_id: "synthetic-missing" })),
   J("website.publish", () => ({ note: "QA" })),

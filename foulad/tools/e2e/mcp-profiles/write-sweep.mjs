@@ -137,6 +137,8 @@ function wrongRefusal(cat, tenantId, name, error) {
   if (!cat.actor.scopes.includes(cap.scope)) return error?.code === "forbidden" && error.message === `Missing scope ${cap.scope}` ? null : `expected missing scope ${cap.scope}, got ${got}`
   if (cat.actor.scopes.every((s) => s.endsWith(":read"))) return error?.details?.reason === "read_only_connection" ? null : `expected read_only_connection, got ${got}`
   if (RANK[cat.actor.memberships[tenantId]] < Math.max(RANK[cap.min_role], RANK.operator)) return error?.code === "tenant_forbidden" ? null : `expected tenant_forbidden, got ${got}`
+  // Website Studio is off by default for every business, so its section editor is not offered here.
+  if (name === "website.editor.apply") return error?.details?.reason === "website_studio_disabled" ? null : `expected website_studio_disabled, got ${got}`
   return error?.code === "tenant_forbidden" || error?.details?.reason === "missing_permission" ? null : `expected a role or permission refusal, got ${got}`
 }
 

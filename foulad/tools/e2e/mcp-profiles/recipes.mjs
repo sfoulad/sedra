@@ -144,6 +144,7 @@ export const RECIPES = {
   "support.messages.send": D({ conversation_id: own("conversation_id"), text: "Acceptance internal note {{run}}", visibility: "internal" }),
 
   // website
+  "website.editor.apply": { in: {}, blocked: { kind: "fixture_seam", reason: "needs the draft revision read from website.get at the time of the call, which the real-client fixtures do not record; Website Studio is off by default, so the local write sweep checks that it is refused" } },
   "website.apply_template": D({ motion: "subtle" }, { alt: { motion: "none" } }),
   "website.discard_draft": D({}, { noAlt: true, db: { mode: "own_may_change", note: "discarding when no draft differs from the published site changes nothing" } }),
   "website.preview_link": D({ theme_id: "acc-theme" }, { alt: { theme_id: "acc-theme-2" }, db: { mode: "own_may_change", note: "a preview link may be a signed URL with no stored row" } }),
