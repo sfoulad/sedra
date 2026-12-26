@@ -199,6 +199,7 @@ const APPROVAL_CLASSES = {
     support.messages.update
     support.settings.set
     website.apply_template
+    website.design.apply
     website.discard_draft
     website.editor.apply
     website.preview_link

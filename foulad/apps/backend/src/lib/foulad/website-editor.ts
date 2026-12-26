@@ -29,12 +29,15 @@ export const EditorOperation = z.discriminatedUnion("op", [
   z.object({ op: z.literal("update"), id: sectionId, set: object }).strict(),
   z.object({ op: z.literal("set_navigation"), header: z.array(object).max(12).optional(), footer: z.array(object).max(20).optional() }).strict(),
   z.object({ op: z.literal("set_footer"), footer: object }).strict(),
+  // Added with the design controls (additive): the announcement bar, and a section's presentation style (null clears a key).
+  z.object({ op: z.literal("set_announcement"), text: object.nullable() }).strict(),
+  z.object({ op: z.literal("set_style"), id: sectionId, style: z.object({ background: z.string().max(20).nullable().optional(), align: z.string().max(20).nullable().optional(), spacing: z.string().max(20).nullable().optional(), width: z.string().max(20).nullable().optional(), animation: z.string().max(20).nullable().optional() }).strict() }).strict(),
   // Undo and redo: put back the whole values an earlier call returned in `previous`.
-  z.object({ op: z.literal("restore"), content: z.object({ home: object.optional(), pages: z.array(object).max(30).optional(), navigation: object.optional(), footer: object.optional() }).strict() }).strict(),
+  z.object({ op: z.literal("restore"), content: z.object({ announcement: object.nullable().optional(), home: object.optional(), pages: z.array(object).max(30).optional(), navigation: object.optional(), footer: object.optional() }).strict() }).strict(),
 ])
 export type EditorOperationT = z.infer<typeof EditorOperation>
 
-export const EDITED_KEYS = ["home", "pages", "navigation", "footer"] as const
+export const EDITED_KEYS = ["announcement", "home", "pages", "navigation", "footer"] as const
 
 export class EditorError extends Error {
   code: "unknown_section" | "unknown_page" | "field_not_editable"
@@ -90,6 +93,14 @@ export function applyOperations(draft: any, operations: EditorOperationT[]): any
         cfg.navigation = { header: [], footer: [], ...(cfg.navigation ?? {}), ...(o.header ? { header: clone(o.header) } : {}), ...(o.footer ? { footer: clone(o.footer) } : {}) }
         return
       }
+      case "set_announcement": { cfg.announcement = o.text === null ? null : clone(o.text); return }
+      case "set_style": {
+        const { list, i } = find(cfg, o.id, n)
+        const style: Record<string, unknown> = { ...(list[i].style ?? {}) }
+        for (const [k, v] of Object.entries(o.style)) { if (v === null) delete style[k]; else if (v !== undefined) style[k] = v }
+        if (Object.keys(style).length) list[i].style = style; else delete list[i].style
+        return
+      }
       case "set_footer": { cfg.footer = clone(o.footer); return }
       case "restore": { cfg = { ...cfg, ...clone(o.content) }; return }
     }
@@ -139,3 +150,25 @@ export const newProtocolRelativeLinks = (before: unknown, patch: unknown): strin
   const known = new Set(hrefsOf(before))
   return hrefsOf(patch).filter((h) => (/^\/[\/\\]/.test(h) || h.includes("\\")) && !known.has(h))
 }
+
+/** The operations website.editor.apply accepts, for website.schema part editor (additive). */
+export const editorContract = () => ({
+  version: 1,
+  capability: "website.editor.apply",
+  input: { if_revision: "required, from website.get draft_revision (409 revision_conflict with current_revision)", operations: "1 to 20, applied in order, all or nothing" },
+  operations: {
+    add: { fields: "section, page?, index?", note: "the new section gets a stable id" },
+    remove: { fields: "id" },
+    move: { fields: "id, index", note: "index-based: the accessible alternative to drag and drop" },
+    duplicate: { fields: "id", note: "inserted after the original with a new id; the anchor is dropped" },
+    set_hidden: { fields: "id, hidden" },
+    update: { fields: "id, set", note: "id, type and hidden cannot be set here; null clears a field" },
+    set_navigation: { fields: "header?, footer?" },
+    set_footer: { fields: "footer" },
+    set_announcement: { fields: "text ({ en, ar } or null)" },
+    set_style: { fields: "id, style { background, align, spacing, width, animation }", note: "null clears a key; values are checked by the section schema" },
+    restore: { fields: "content", note: "undo: the values an earlier call returned in previous" },
+  },
+  protected: "Legal notices cannot be removed or hidden (essential_element); sign in, cart and checkout are storefront code, not draft content.",
+  studio: "Website Studio must be on for the business (website_studio_disabled otherwise).",
+})

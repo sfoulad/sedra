@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP** (for a credential holding the capability's scope and role; an OAuth connection may hold less, see the classification below): `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = needs a people permission that assistants never hold, so it is not offered to them (a call is refused with 403 missing_permission).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals (for any AI credential that holds the capability's scope and role, for example a custom credential; the reconciliation and classification below apply an OAuth Assistant or Read only connection, which never holds `payments:sensitive` and is capped at manager): 348 merchant capabilities; 303 available to AI (69 only as approvals or proposals); 45 people only.
+Totals (for any AI credential that holds the capability's scope and role, for example a custom credential; the reconciliation and classification below apply an OAuth Assistant or Read only connection, which never holds `payments:sensitive` and is capped at manager): 350 merchant capabilities; 305 available to AI (69 only as approvals or proposals); 45 people only.
 
 ## Reconciliation: what an AI connection can use
 
@@ -16,14 +16,14 @@ Computed from the same code the Core capability catalog and the MCP gateway use 
 
 | Step | Assistant (manager) | Read only (viewer) | Rule |
 | --- | --- | --- | --- |
-| Registered capabilities | 351 | 351 | `defineCapability` |
-| Release flag on | 351 | 351 | `registry.ts` isCapabilityEnabled |
-| Offered (not platform-only) | 348 | 348 | `merchant-only.ts` offeredTo |
-| Usable by the connection | 298 | 111 | `merchant-only.ts` usableBy |
+| Registered capabilities | 353 | 353 | `defineCapability` |
+| Release flag on | 353 | 353 | `registry.ts` isCapabilityEnabled |
+| Offered (not platform-only) | 350 | 350 | `merchant-only.ts` offeredTo |
+| Usable by the connection | 300 | 112 | `merchant-only.ts` usableBy |
 | of which approval or proposal only | 62 | 0 | `registry.ts` requires_approval |
-| Not usable | 50 | 237 | classified in the table below |
+| Not usable | 50 | 238 | classified in the table below |
 | Gateway session tools (not capabilities) | 2 | 2 | `mcp-gateway/src/index.ts` GATEWAY_TOOLS |
-| Exposed MCP tools | 300 | 113 | usable capabilities + session tools |
+| Exposed MCP tools | 302 | 114 | usable capabilities + session tools |
 
 Listed but always refused (kept only because they are in the published tool baseline, so hiding them is a breaking change and an owner decision): `customers.notes.update`. They are counted as usable and exposed above, and classified as intentionally prohibited below.
 
@@ -35,12 +35,12 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 
 | Class | Assistant | Read only |
 | --- | --- | --- |
-| Read-only | 148 | 111 |
-| Direct execution permitted | 87 | 0 |
+| Read-only | 149 | 112 |
+| Direct execution permitted | 88 | 0 |
 | Human approval required | 57 | 0 |
 | Available but currently disabled | 5 | 0 |
 | Missing implementation | 0 | 0 |
-| Intentionally prohibited | 51 | 237 |
+| Intentionally prohibited | 51 | 238 |
 
 | Domain | Fully supported | Read-only | Direct | Approval | Disabled | Missing | Prohibited |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -81,7 +81,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | team | no | 0 | 0 | 0 | 0 | 0 | 8 |
 | tenant | yes | 1 | 0 | 0 | 0 | 0 | 0 |
 | tenants | yes | 1 | 0 | 0 | 0 | 0 | 0 |
-| website | no | 11 | 6 | 5 | 0 | 0 | 1 |
+| website | no | 12 | 7 | 5 | 0 | 0 | 1 |
 | workforce | no | 5 | 0 | 0 | 0 | 0 | 4 |
 
 | Capability | Assistant | Read only | Rule, flag or gate |
@@ -403,6 +403,8 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `tenant.config.get` | Read-only | Read-only | - |
 | `tenants.list` | Read-only | Read-only | - |
 | `website.apply_template` | Direct execution permitted | Intentionally prohibited | - |
+| `website.contrast_check` | Read-only | Read-only | - |
+| `website.design.apply` | Direct execution permitted | Intentionally prohibited | - |
 | `website.diff` | Read-only | Read-only | - |
 | `website.discard_draft` | Direct execution permitted | Intentionally prohibited | - |
 | `website.editor.apply` | Direct execution permitted | Intentionally prohibited | - |
@@ -754,14 +756,16 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | tenant | `tenant.config.get` | yes (invoke) | yes | yes | viewer | - | - | compat-check, mcp-merchant-only-checks, http:apple-fm-contract, http:qa-scope, http:vendor-seat-isolation |
 | tenants | `tenants.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check, mcp-merchant-only-checks, http:commercial-entitlements, http:qa-scope, http:tenant-isolation |
 | website | `website.apply_template` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, merchant-ai, http:sedra-default-theme, http:website-content-safety |
+| website | `website.contrast_check` | yes (invoke) | yes | yes | viewer | - | - | http:website-design |
+| website | `website.design.apply` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | http:website-design |
 | website | `website.diff` | yes (`GET website/diff`) | yes | yes | viewer | - | - | merchant-ai, storefront-render, website-editing |
 | website | `website.discard_draft` | yes (`POST website/draft/discard`) | yes | yes | manager | dry_run + idempotency | - | - |
-| website | `website.editor.apply` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | http:website-editor |
+| website | `website.editor.apply` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | http:website-design, http:website-editor |
 | website | `website.generation_schema` | yes (invoke) | yes | yes | viewer | - | - | http:sedra-default-theme |
 | website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai, storefront-render, website-editing |
 | website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey, storefront-render, website-editing, http:mcp-read-only-connections |
 | website | `website.preview_render` | yes (invoke) | yes | yes | manager | - | - | - |
-| website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:website-content-safety |
+| website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:website-content-safety, http:website-design |
 | website | `website.republish` | yes (`POST website/republish`) | yes | approval | manager | AI: approval | - | http:website-unpublish |
 | website | `website.rollback` | yes (`POST website/rollback`) | yes | approval | manager | AI: approval | - | merchant-ai, storefront-render |
 | website | `website.schedule_publish` | yes (`POST website/schedule`) | yes | approval | manager | AI: approval | - | - |
@@ -773,7 +777,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | website | `website.themes.get` | yes (`GET website/themes/[id]`) | yes | yes | viewer | - | - | - |
 | website | `website.themes.list` | yes (`GET website/themes`) | yes | yes | viewer | - | - | - |
 | website | `website.unpublish` | yes (`POST website/unpublish`) | yes | approval | manager | AI: approval | - | app, http:website-unpublish |
-| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:sedra-default-theme, http:website-content-safety, http:website-editor |
+| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:sedra-default-theme, http:website-content-safety, http:website-design, http:website-editor |
 | website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | app, website-editing, http:apple-fm-contract |
 | website | `website.versions.list` | yes (`GET website/versions`) | yes | yes | viewer | - | - | merchant-ai |
 | workforce | `workforce.actions.get` | yes (invoke) | yes | yes | viewer | - | - | http:living-workforce |

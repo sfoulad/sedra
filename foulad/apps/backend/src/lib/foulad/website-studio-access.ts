@@ -7,7 +7,7 @@ import { isTestBusiness } from "./test-business"
  * naming a real business there does not open it.
  */
 /** Every capability that exists only for the Studio; each refuses in its handler and is unlisted while the Studio is off. */
-export const STUDIO_CAPABILITIES: ReadonlySet<string> = new Set(["website.preview_render", "website.editor.apply"])
+export const STUDIO_CAPABILITIES: ReadonlySet<string> = new Set(["website.preview_render", "website.editor.apply", "website.design.apply", "website.contrast_check"])
 
 export const studioAllowlist = (value: string | undefined = process.env.WEBSITE_STUDIO_QA_BUSINESSES) =>
   new Set(String(value ?? "").split(",").map((x) => x.trim()).filter(Boolean))

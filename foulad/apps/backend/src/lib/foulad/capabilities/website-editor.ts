@@ -38,12 +38,12 @@ async function plan(ctx: any, i: Input) {
   return { before, after, keys, patch: v.normalized_patch as Record<string, unknown>, warnings: v.warnings, revision }
 }
 
-const view = (draft: any) => ({ home: draft.home, pages: draft.pages ?? [], navigation: draft.navigation, footer: draft.footer })
+const view = (draft: any) => ({ announcement: draft.announcement ?? null, home: draft.home, pages: draft.pages ?? [], navigation: draft.navigation, footer: draft.footer })
 
 defineCapability({
   name: "website.editor.apply",
   title: "Edit website sections in the draft",
-  description: "Applies one or more structured edits to the website DRAFT: add, remove, move, duplicate, hide or show a section (addressed by its id from website.get), update a section's fields (heading, description, layout, products, category, banner images), set the header and footer menus or the footer, or restore the values an earlier call returned in `previous` (undo). if_revision (website.get draft_revision) is required; a concurrent edit is refused with revision_conflict. Legal notices (policy links, policy pages and notice sections) cannot be removed or hidden (essential_element), and sign in, cart and checkout are not part of the draft. Nothing is published: publishing is website.publish, which a person approves.",
+  description: "Applies one or more structured edits to the website DRAFT: add, remove, move, duplicate, hide or show a section (addressed by its id from website.get), update a section's fields (heading, description, layout, products, category, banner images), set the header and footer menus, the footer, the announcement bar or a section's style, or restore the values an earlier call returned in `previous` (undo). if_revision (website.get draft_revision) is required; a concurrent edit is refused with revision_conflict. Legal notices (policy links, policy pages and notice sections) cannot be removed or hidden (essential_element), and sign in, cart and checkout are not part of the draft. Nothing is published: publishing is website.publish, which a person approves.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ if_revision: z.string().max(32), operations: z.array(EditorOperation).min(1).max(20) }).strict(),
   preview: async (ctx, i) => {
@@ -52,7 +52,7 @@ defineCapability({
   },
   handler: async (ctx, i) => {
     const p = await plan(ctx, i)
-    const previous = Object.fromEntries(p.keys.map((k) => [k, p.before[k] ?? (k === "pages" ? [] : {})]))
+    const previous = Object.fromEntries(p.keys.map((k) => [k, p.before[k] ?? (k === "pages" ? [] : k === "announcement" ? null : {})]))
     if (!p.keys.length) return { draft_revision: p.revision, changed_keys: [], previous, warnings: p.warnings, draft: view(p.before) }
     const assisted = effectiveAssistedBy(ctx.actor)
     const r = await updateDraft(ctx.container, ctx.tenantId!, p.patch, undefined, i.if_revision, { ...changedBy(ctx), ...(assisted ? { assisted_by: assisted } : {}) })

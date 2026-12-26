@@ -12,6 +12,8 @@ import { studioContract } from "../website-studio"
 import { PREVIEW_PATH, renderPage } from "../website-preview"
 import { jwtSecretOf } from "../qa-context"
 import { studioEnabled } from "../website-studio-access"
+import { designCatalog } from "../website-design"
+import { editorContract } from "../website-editor"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
@@ -116,14 +118,14 @@ defineCapability({
   },
 })
 
-const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat", "Instrument Sans", "Fraunces", "Readex Pro"], arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"] }
+export const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat", "Instrument Sans", "Fraunces", "Readex Pro"], arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"] }
 
 defineCapability({
   name: "website.schema",
   title: "Website design schema",
   description: "Everything needed to design a website without guessing: the JSON schema of the website configuration, every section type with its fields, themes with default design tokens and supported sections, fonts, animations (CSS only, respecting reduced motion), feature icons, and the editing contract (which keys AI may change in the draft, the mandatory rules that are errors, the advisory mobile-first recommendations that are warnings, media fields and every validation code). Read this before a redesign.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: false,
-  input: z.object({ part: z.enum(["all", "config", "sections", "themes", "contract", "studio"]).default("all") }).strict(),
+  input: z.object({ part: z.enum(["all", "config", "sections", "themes", "contract", "studio", "design", "editor"]).default("all") }).strict(),
   handler: async (_ctx, i) => {
     const js = (x: any) => { const o: any = z.toJSONSchema(x, { target: "draft-2020-12", io: "input" }); delete o.$schema; return o }
     const out: any = {
@@ -142,6 +144,9 @@ defineCapability({
     if (i.part === "all" || i.part === "contract") out.editing_contract = editingContract()
     // Additive (2026-12-02, proposed for Apple Build 17): stable ids, schema paths, tokens, section operations, theme switching.
     if (i.part === "all" || i.part === "studio") out.studio = studioContract()
+    // Additive (design controls): the closed design token catalogue and the section editor operations.
+    if (i.part === "all" || i.part === "design") out.design = designCatalog(FONTS, SECTION_ANIMATIONS)
+    if (i.part === "all" || i.part === "editor") out.editor = editorContract()
     return out
   },
 })
