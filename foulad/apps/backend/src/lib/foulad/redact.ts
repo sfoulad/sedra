@@ -21,6 +21,8 @@ export function redactDeep(value: any, depth = 0): any {
     const out: any = {}
     for (const [k, v] of Object.entries(value)) {
       if (SECRET_KEYS.test(k)) out[k] = "[redacted]"
+      // A temporary download link to a person's file works for anyone who holds it.
+      else if (k === "download_url") out[k] = "[redacted]"
       else if (k === "data_base64" && typeof v === "string") out[k] = `[file ${Math.round((v.length * 3) / 4)} bytes]`
       else if (/email/i.test(k) && typeof v === "string") out[k] = maskEmail(v)
       else if (/phone/i.test(k) && typeof v === "string") out[k] = maskPhone(v)

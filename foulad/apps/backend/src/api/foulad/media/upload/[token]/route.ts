@@ -1,5 +1,5 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { redeemUploadToken, ingestImage, MAX_INPUT_BYTES } from "../../../../../lib/foulad/media-library"
+import { redeemUploadToken, ingestImage, assertDeclaredType, MAX_INPUT_BYTES } from "../../../../../lib/foulad/media-library"
 import { audit } from "../../../../../lib/foulad/admin-audit"
 import { FouladError } from "../../../../../lib/foulad/errors"
 import { sendError } from "../../../../../lib/foulad/http"
@@ -25,6 +25,7 @@ export const PUT = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
     const { tenantId, actor } = redeemUploadToken(req.params.token)
     const body = await readBody(req)
+    assertDeclaredType(body, req.headers["content-type"] as string | undefined)
     const r = await ingestImage(req.scope, actor, tenantId, body, { source: actor.type === "api_client" ? "ai" : "upload" })
     await audit(req.scope, actor as any, tenantId, "media.upload", "write", { bytes: body.length, via: "upload_url" }, { asset_id: r.asset.id, deduplicated: r.deduplicated })
     res.setHeader("Cache-Control", "no-store")

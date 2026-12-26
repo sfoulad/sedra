@@ -160,7 +160,9 @@ const APPROVAL_CLASSES = {
     inventory.levels.set
     locations.address.set
     marketplace.vendors.set_status
+    media.crop
     media.delete
+    media.import_attachment
     media.import_url
     media.replace_in_draft
     media.update
@@ -201,6 +203,7 @@ const APPROVAL_CLASSES = {
     website.apply_template website.design.update
     website.discard_draft
     website.editor.apply
+    website.media.assign
     website.preview_link
     website.schedule.cancel
     website.update_draft

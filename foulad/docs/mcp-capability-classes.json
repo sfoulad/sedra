@@ -9,22 +9,22 @@
   "prohibited": "Intentionally prohibited"
  },
  "totals": {
-  "capabilities": 350,
+  "capabilities": 354,
   "assistant": {
-   "read_only": 149,
-   "direct": 88,
+   "read_only": 150,
+   "direct": 91,
    "approval": 57,
    "disabled": 5,
    "missing": 0,
    "prohibited": 51
   },
   "read_only": {
-   "read_only": 112,
+   "read_only": 113,
    "direct": 0,
    "approval": 0,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 238
+   "prohibited": 241
   }
  },
  "domains": [
@@ -231,7 +231,7 @@
   {
    "domain": "media",
    "read_only": 6,
-   "direct": 5,
+   "direct": 7,
    "approval": 0,
    "disabled": 0,
    "missing": 0,
@@ -400,8 +400,8 @@
   },
   {
    "domain": "website",
-   "read_only": 12,
-   "direct": 7,
+   "read_only": 13,
+   "direct": 8,
    "approval": 5,
    "disabled": 0,
    "missing": 0,
@@ -3069,6 +3069,21 @@
    }
   },
   {
+   "capability": "media.crop",
+   "tool": "media_crop",
+   "scope": "storefront:write",
+   "min_role": "operator",
+   "assistant": {
+    "class": "direct",
+    "rule": "write executes directly (audited, idempotent, dry_run)"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "scope storefront:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope storefront:write"
+   }
+  },
+  {
    "capability": "media.delete",
    "tool": "media_delete",
    "scope": "storefront:write",
@@ -3095,6 +3110,21 @@
    "read_only": {
     "class": "read_only",
     "rule": "registry.action=read"
+   }
+  },
+  {
+   "capability": "media.import_attachment",
+   "tool": "media_import_attachment",
+   "scope": "storefront:write",
+   "min_role": "operator",
+   "assistant": {
+    "class": "direct",
+    "rule": "write executes directly (audited, idempotent, dry_run)"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "scope storefront:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope storefront:write"
    }
   },
   {
@@ -5241,6 +5271,35 @@
   {
    "capability": "website.get",
    "tool": "website_get",
+   "scope": "storefront:read",
+   "min_role": "viewer",
+   "assistant": {
+    "class": "read_only",
+    "rule": "registry.action=read"
+   },
+   "read_only": {
+    "class": "read_only",
+    "rule": "registry.action=read"
+   }
+  },
+  {
+   "capability": "website.media.assign",
+   "tool": "website_media_assign",
+   "scope": "storefront:write",
+   "min_role": "manager",
+   "assistant": {
+    "class": "direct",
+    "rule": "write executes directly (audited, idempotent, dry_run)"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "scope storefront:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope storefront:write"
+   }
+  },
+  {
+   "capability": "website.media.slots",
+   "tool": "website_media_slots",
    "scope": "storefront:read",
    "min_role": "viewer",
    "assistant": {
