@@ -46,6 +46,11 @@ medusaIntegrationTestRunner({
         if (r.data?.data?.asset) stored[r.data.data.asset.url] = body
         return r
       }
+      const putGif = async (color: string) => {
+        const gif = await sharp(await png(color, 64, 64)).gif().toBuffer()
+        const link = await call("media.upload_url.create", {})
+        return api.put(new URL(link.data.data.upload_url).pathname, gif, { headers: { "content-type": "image/gif" }, validateStatus: () => true })
+      }
       const hero = (cfg: any) => cfg.home.sections.find((s: any) => s.type === "hero")
 
       beforeEach(async () => {
@@ -122,6 +127,10 @@ medusaIntegrationTestRunner({
         for (const r of [await call("website.media.slots", {}), await attach("#010101"), await call("media.crop", { id: "med_none", x: 0, y: 0, width: 1, height: 1 }), await call("website.media.assign", { slot: "/seo/image_url", asset_id: "med_none", if_revision: "r", merchant_selected: true })]) {
           expect(r.data.error?.details?.reason).toBe("website_studio_disabled")
         }
+        // GIF uploads keep working where the Studio is off.
+        expect((await putGif("#123456")).status).toBeLessThan(300)
+        process.env.WEBSITE_STUDIO_QA_BUSINESSES = "qa-artco"
+        expect((await putGif("#654321")).status).toBe(400)
       })
 
       it("an assistant places an image although a person's telephone, mail and outside links are elsewhere in the draft", async () => {

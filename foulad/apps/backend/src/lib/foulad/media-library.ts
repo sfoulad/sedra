@@ -11,6 +11,7 @@ import { storeObject } from "./profile"
 import { entitlementsOf } from "./business-modules"
 import { defaultMediaAllowanceMb } from "./entitlement-catalog"
 import { TenantScope } from "./scope"
+import { studioEnabled } from "./website-studio-access"
 import { draftRevision, updateDraft, type ChangedBy } from "./website"
 import { imageUrls } from "./apple-fm/resolve"
 import { contentError } from "./website-content"
@@ -69,12 +70,14 @@ function loadSharp(): typeof SharpModule {
   return sharpModule
 }
 
-export type SniffedImage = "png" | "jpeg" | "webp" | "avif"
+export type SniffedImage = "png" | "jpeg" | "webp" | "avif" | "gif" | "tiff"
 
-/** The image type by its first bytes. Only these four reach the image decoder; anything else (SVG, HTML, GIF, TIFF) is refused. */
+/** The image type by its first bytes. Only these reach the image decoder; anything else (SVG, HTML) is refused. */
 export function sniffImage(b: Buffer): SniffedImage | null {
   if (b.length > 12 && b.readUInt32BE(0) === 0x89504e47 && b.readUInt32BE(4) === 0x0d0a1a0a) return "png"
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpeg"
+  if (b.length > 6 && ["GIF87a", "GIF89a"].includes(b.toString("ascii", 0, 6))) return "gif"
+  if (b.length > 8 && [0x49492a00, 0x4d4d002a].includes(b.readUInt32BE(0))) return "tiff"
   if (b.length > 12 && b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP") return "webp"
   if (b.length > 16 && b.toString("ascii", 4, 8) === "ftyp") {
     const box = Math.min(b.readUInt32BE(0), b.length, 64)
@@ -87,21 +90,23 @@ const unsupported = () => new FouladError("invalid_input", "Use a PNG, JPEG, Web
 
 /** A declared image type (Content-Type, file metadata) must agree with the content. Generic types are ignored. */
 export function assertDeclaredType(buf: Buffer, declared: string | null | undefined) {
-  const d = String(declared ?? "").split(";")[0].trim().toLowerCase().replace("image/jpg", "image/jpeg")
+  const d = String(declared ?? "").split(";")[0].trim().toLowerCase().replace("image/jpg", "image/jpeg").replace(/^image\/tif$/, "image/tiff")
   if (!d.startsWith("image/")) return
   const real = sniffImage(buf)
   if (!real) throw unsupported()
   if (d !== `image/${real}`) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
 }
 
-export async function optimise(buf: Buffer) {
-  if (!sniffImage(buf)) throw unsupported()
+/** `studio`: a Website Studio business takes PNG, JPEG, WebP and AVIF only; every other business also keeps GIF and TIFF. */
+export async function optimise(buf: Buffer, { studio = false }: { studio?: boolean } = {}) {
+  const type = sniffImage(buf)
+  if (!type || (studio && (type === "gif" || type === "tiff"))) throw unsupported()
   const sharp = loadSharp()
   let img = sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 })
   let meta
   try { meta = await img.metadata() } catch { throw new FouladError("invalid_input", "This file is not a supported image", { reason: "unsupported_type" }) }
   // libvips reports AVIF as "heif".
-  if (!["png", "jpeg", "webp", "avif", "heif"].includes(String(meta.format))) throw unsupported()
+  if (!["png", "jpeg", "webp", "avif", "heif", "gif", "tiff"].includes(String(meta.format))) throw unsupported()
   img = sharp(buf, { limitInputPixels: 50_000_000 }).rotate()
   const resized = img.clone().resize({ width: MAX_SIDE, height: MAX_SIDE, fit: "inside", withoutEnlargement: true })
   const alpha = !!meta.hasAlpha
@@ -124,7 +129,7 @@ export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffe
     if (o.alt && !existing.alt) await svc(c).updateMediaAssets({ id: existing.id, alt: o.alt })
     return { asset: assetView({ ...existing, alt: existing.alt ?? o.alt ?? null }), deduplicated: true }
   }
-  const p = await optimise(buf)
+  const p = await optimise(buf, { studio: await studioEnabled(c, tenantId) })
   const total = p.original.body.length + p.variants.reduce((s, v) => s + v.body.length, 0)
   const allowance = await allowanceBytes(c, tenantId)
   if (allowance !== null) {

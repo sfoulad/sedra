@@ -12,7 +12,7 @@
     use: { en: "Use this image", ar: "استخدم هذه الصورة" }, done: { en: "Saved to the draft. Not published.", ar: "حُفظت في المسودة. لم تُنشر." },
     crop: { en: "Make a cropped copy", ar: "إنشاء نسخة مقصوصة" }, across: { en: "Crop position, across", ar: "موضع القص أفقياً" }, down: { en: "Crop position, down", ar: "موضع القص رأسياً" },
     upload: { en: "Add an image", ar: "إضافة صورة" }, saved: { en: "Added to your library.", ar: "أُضيفت إلى مكتبتك." },
-    elsewhere: { en: "This app cannot hand files to Sedra. Upload the image in the Sedra app, then refresh.", ar: "لا يستطيع هذا التطبيق تسليم الملفات إلى سدرة. ارفع الصورة في تطبيق سدرة ثم حدّث." },
+    elsewhere: { en: "This app cannot hand files to Sedra. Upload the image in the Sedra app, then refresh.", ar: "لا يستطيع هذا التطبيق تسليم الملفات إلى سيدرا. ارفع الصورة في تطبيق سيدرا ثم حدّث." },
     changed: { en: "Someone else changed the draft. Check the images and choose again.", ar: "غيّر شخص آخر المسودة. راجع الصور واختر من جديد." },
     reload: { en: "Refresh images", ar: "تحديث الصور" },
     hero: { en: "Main banner", ar: "الواجهة الرئيسية" }, image_banner: { en: "Image banner", ar: "لافتة صورة" }, split: { en: "Image beside text", ar: "صورة بجانب النص" }, gallery: { en: "Gallery", ar: "المعرض" }, sharing: { en: "Social sharing image", ar: "صورة المشاركة" }, phone: { en: "phone", ar: "هاتف" },

@@ -15,11 +15,19 @@ describe("artwork content checks", () => {
     const o = await optimise(b)
     expect(o.variants.map((v) => v.width)).toEqual([480, 960, 1600])
   })
-  it("refuses SVG, HTML, GIF and TIFF before decoding them", async () => {
-    const others = [SVG, Buffer.from("<!doctype html><script>x</script>"), await sharp(await img("png")).gif().toBuffer(), await sharp(await img("png")).tiff().toBuffer()]
-    for (const b of others) {
+  it("refuses SVG and HTML for every business, before decoding them", async () => {
+    for (const b of [SVG, Buffer.from("<!doctype html><script>x</script>")]) {
       expect(sniffImage(b)).toBeNull()
-      await expect(optimise(b)).rejects.toMatchObject({ details: { reason: "unsupported_type" } })
+      for (const studio of [false, true]) await expect(optimise(b, { studio })).rejects.toMatchObject({ details: { reason: "unsupported_type" } })
+    }
+  })
+  it("refuses GIF and TIFF only for a Website Studio business", async () => {
+    for (const f of ["gif", "tiff"] as const) {
+      const b = await sharp(await img("png")).toFormat(f).toBuffer()
+      expect(sniffImage(b)).toBe(f)
+      expect(() => assertDeclaredType(b, `image/${f}`)).not.toThrow()
+      expect((await optimise(b)).variants.length).toBeGreaterThan(0)
+      await expect(optimise(b, { studio: true })).rejects.toMatchObject({ details: { reason: "unsupported_type" } })
     }
   })
   it("refuses a declared image type that does not match the content", async () => {

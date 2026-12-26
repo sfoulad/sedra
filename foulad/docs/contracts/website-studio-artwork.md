@@ -47,4 +47,4 @@ Check that products, stock, bookings, checkout and sign-in are unchanged.
 
 ## Activation
 
-The four capabilities above are part of Website Studio: off unless the business is listed in `WEBSITE_STUDIO_QA_BUSINESSES` and is a synthetic test business; otherwise `forbidden` with reason `website_studio_disabled`. The upload checks apply to every business.
+The four capabilities above are part of Website Studio: off unless the business is listed in `WEBSITE_STUDIO_QA_BUSINESSES` and is a synthetic test business; otherwise `forbidden` with reason `website_studio_disabled`. The upload checks apply to every business, except that GIF and TIFF are refused only where the Studio is on.
