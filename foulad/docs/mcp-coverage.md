@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP** (for a credential holding the capability's scope and role; an OAuth connection may hold less, see the classification below): `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = needs a people permission that assistants never hold, so it is not offered to them (a call is refused with 403 missing_permission).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals (for any AI credential that holds the capability's scope and role, for example a custom credential; the reconciliation and classification below apply an OAuth Assistant or Read only connection, which never holds `payments:sensitive` and is capped at manager): 346 merchant capabilities; 301 available to AI (69 only as approvals or proposals); 45 people only.
+Totals (for any AI credential that holds the capability's scope and role, for example a custom credential; the reconciliation and classification below apply an OAuth Assistant or Read only connection, which never holds `payments:sensitive` and is capped at manager): 347 merchant capabilities; 302 available to AI (69 only as approvals or proposals); 45 people only.
 
 ## Reconciliation: what an AI connection can use
 
@@ -16,14 +16,14 @@ Computed from the same code the Core capability catalog and the MCP gateway use 
 
 | Step | Assistant (manager) | Read only (viewer) | Rule |
 | --- | --- | --- | --- |
-| Registered capabilities | 349 | 349 | `defineCapability` |
-| Release flag on | 349 | 349 | `registry.ts` isCapabilityEnabled |
-| Offered (not platform-only) | 346 | 346 | `merchant-only.ts` offeredTo |
-| Usable by the connection | 296 | 111 | `merchant-only.ts` usableBy |
+| Registered capabilities | 350 | 350 | `defineCapability` |
+| Release flag on | 350 | 350 | `registry.ts` isCapabilityEnabled |
+| Offered (not platform-only) | 347 | 347 | `merchant-only.ts` offeredTo |
+| Usable by the connection | 297 | 111 | `merchant-only.ts` usableBy |
 | of which approval or proposal only | 62 | 0 | `registry.ts` requires_approval |
-| Not usable | 50 | 235 | classified in the table below |
+| Not usable | 50 | 236 | classified in the table below |
 | Gateway session tools (not capabilities) | 2 | 2 | `mcp-gateway/src/index.ts` GATEWAY_TOOLS |
-| Exposed MCP tools | 298 | 113 | usable capabilities + session tools |
+| Exposed MCP tools | 299 | 113 | usable capabilities + session tools |
 
 Listed but always refused (kept only because they are in the published tool baseline, so hiding them is a breaking change and an owner decision): `customers.notes.update`. They are counted as usable and exposed above, and classified as intentionally prohibited below.
 
@@ -35,12 +35,12 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 
 | Class | Assistant | Read only |
 | --- | --- | --- |
-| Read-only | 147 | 111 |
+| Read-only | 148 | 111 |
 | Direct execution permitted | 86 | 0 |
 | Human approval required | 57 | 0 |
 | Available but currently disabled | 5 | 0 |
 | Missing implementation | 0 | 0 |
-| Intentionally prohibited | 51 | 235 |
+| Intentionally prohibited | 51 | 236 |
 
 | Domain | Fully supported | Read-only | Direct | Approval | Disabled | Missing | Prohibited |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -81,7 +81,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | team | no | 0 | 0 | 0 | 0 | 0 | 8 |
 | tenant | yes | 1 | 0 | 0 | 0 | 0 | 0 |
 | tenants | yes | 1 | 0 | 0 | 0 | 0 | 0 |
-| website | no | 10 | 5 | 5 | 0 | 0 | 1 |
+| website | no | 11 | 5 | 5 | 0 | 0 | 1 |
 | workforce | no | 5 | 0 | 0 | 0 | 0 | 4 |
 
 | Capability | Assistant | Read only | Rule, flag or gate |
@@ -408,6 +408,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `website.generation_schema` | Read-only | Read-only | - |
 | `website.get` | Read-only | Read-only | - |
 | `website.preview_link` | Direct execution permitted | Intentionally prohibited | - |
+| `website.preview_render` | Read-only | Intentionally prohibited | - |
 | `website.publish` | Human approval required | Intentionally prohibited | - |
 | `website.republish` | Human approval required | Intentionally prohibited | - |
 | `website.rollback` | Human approval required | Intentionally prohibited | - |
@@ -757,6 +758,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | website | `website.generation_schema` | yes (invoke) | yes | yes | viewer | - | - | http:sedra-default-theme |
 | website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai, storefront-render, website-editing |
 | website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey, storefront-render, website-editing, http:mcp-read-only-connections |
+| website | `website.preview_render` | yes (invoke) | yes | yes | manager | - | - | - |
 | website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:website-content-safety |
 | website | `website.republish` | yes (`POST website/republish`) | yes | approval | manager | AI: approval | - | http:website-unpublish |
 | website | `website.rollback` | yes (`POST website/rollback`) | yes | approval | manager | AI: approval | - | merchant-ai, storefront-render |
