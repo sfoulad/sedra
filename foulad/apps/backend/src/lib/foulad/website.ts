@@ -17,7 +17,7 @@ import { designIssues } from "./website-design"
 import { studioEnabled } from "./website-studio-access"
 import { AI_SITE_KEYS, PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
 import { aiLinkIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
-import { contentError, contentIssues, legalIssues } from "./website-content"
+import { contentError, contentIssues, ensureLegalLinks, legalFooterFullIssue, legalIssues } from "./website-content"
 import { availabilityView, publishedStateOf } from "./website-availability"
 import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, presetOf, resolveSite, sedraBranding, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
@@ -181,10 +181,22 @@ export async function writeSiteJson(c: C, siteId: string, cols: { draft?: unknow
   const [site] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: siteId }, { take: 1 })
   // A scheduled publish approved one frozen draft: editing the draft (or its theme) voids it now, not at run time.
   if (cols.draft !== undefined || "theme_id" in rest) await require("./theme-store").voidStaleSchedule(c, site)
+  // A publish approval is bound to the draft it was proposed for: editing the draft invalidates it (WS-02).
+  if (cols.draft !== undefined) await voidStalePublishApprovals(c, site)
   return site
 }
 
 
+
+/** Pending website.publish approvals whose bound revision is no longer the draft's revision expire at once (never approvable). Best effort: execution still refuses. */
+export async function voidStalePublishApprovals(c: C, site: any) {
+  try {
+    const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+    await pg.raw(`update foulad_approval_request set status = 'expired', result = ?::jsonb, updated_at = now() where tenant_id = ? and capability = 'website.publish' and status = 'pending' and deleted_at is null and coalesce(input->>'if_revision', '') <> ?`, [JSON.stringify({ reason: "draft_changed", at: new Date().toISOString() }), site.tenant_id, draftRevision(site.draft)])
+  } catch (e: any) {
+    try { c.resolve("logger")?.warn?.(`[sedra] publish approval void check failed: ${e?.message ?? e}`) } catch { /* best effort */ }
+  }
+}
 
 export async function getSite(c: C, tenantId: string) {
   const svc = c.resolve(WEBSITE_MODULE)
@@ -212,6 +224,8 @@ export function checkCompat(theme: Theme, cfg: SiteConfigT, active: Set<string>)
 
 /** Short fingerprint of a draft: clients send it back as if_revision so concurrent edits never overwrite each other. */
 export const draftRevision = (draft: unknown) => sha(JSON.stringify(draft ?? null)).slice(0, 16)
+/** Full SHA-256 of the draft (the 64-bit revision is the short form): a publish approval records both. */
+export const draftContentHash = (draft: unknown) => sha(JSON.stringify(draft ?? null))
 
 /** Replaces the draft (partial top-level keys allowed: { branding }, { home }, { pages } …). Validated; never published. */
 /** Every section and navigation item gets a stable id (kept across edits) so editors can reorder and delete safely. */
@@ -255,8 +269,10 @@ async function saveDraft(c: C, tenantId: string, patch: Record<string, unknown>,
   const merged = SiteConfig.safeParse({ ...site.draft, ...patch })
   if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", { ...(z.treeifyError(merged.error) as any), issues: issuesOf(merged.error) })
   const automated = changedBy?.type === "ai_assistant" || changedBy?.type === "api_client" || isAiAssisted(changedBy?.assisted_by)
-  const issues = await contentIssues(c, tenantId, merged.data, [site.draft, site.published])
+  // The platform's terms and privacy links are part of every draft (WS-05): added here, after the content rules ran on what was written.
+  const issues = await contentIssues(c, tenantId, merged.data, [site.draft, site.published], { automated })
   issues.push(...legalIssues(merged.data, site.published, { automated, current: site.draft }))
+  if (ensureLegalLinks(merged.data).full) issues.push(legalFooterFullIssue())
   if (issues.length) throw contentError(issues)
   withIds(merged.data)
   const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
@@ -307,22 +323,24 @@ async function assertPublishAllowed(c: C, tenantId: string, site: any) {
  * publishing always means "show this to customers". A scheduled publish never does: it is refused (409
  * website_unpublished) and the job voids the schedule, so an offline website only comes back by a person's decision.
  */
-export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string }, trusted: unknown[] = []) {
+export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string; content_sha256?: string; approval?: boolean }, trusted: unknown[] = []) {
   const site = await getSite(c, tenantId)
-  if (expected && (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id)) {
-    throw new FouladError("conflict", "The website draft changed after the publish was scheduled; nothing was published", { reason: "snapshot_changed" })
+  if (expected && (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id || (expected.content_sha256 && draftContentHash(site.draft) !== expected.content_sha256))) {
+    throw new FouladError("conflict", expected.approval ? "The website draft changed after this publish was approved. Nothing was published: review the current draft and approve a new publish." : "The website draft changed after the publish was scheduled; nothing was published", { reason: "snapshot_changed", current_revision: draftRevision(site.draft) })
   }
-  if (expected && site.published && site.unpublished_at) {
+  // An approved publish (a person at the screen) may bring an offline website back; only a scheduled publish may not.
+  if (expected && !expected.approval && site.published && site.unpublished_at) {
     throw new FouladError("conflict", "The website was taken offline after the publish was scheduled; nothing was published", { reason: "website_unpublished" })
   }
   const theme = themeOf(site.theme_id)!
   if (entCheck) await assertPublishAllowed(c, tenantId, site)
   const cfg = SiteConfig.parse(site.draft)
-  // Checked again at publish: a draft stored before these rules, or written by any other path, is held to them too.
-  const issues = [...(await contentIssues(c, tenantId, cfg, [site.published, ...trusted])), ...legalIssues(cfg, site.published)]
-  if (issues.length) throw contentError(issues, "conflict")
   const problems = checkCompat(theme, cfg, await activeModules(c, tenantId))
   if (problems.length) throw new FouladError("conflict", "The draft cannot be published", { problems })
+  // A draft stored before these rules, or written by any other path, is held to them too.
+  await assertPublishSafeguards(c, tenantId, site, cfg, trusted)
+  // Mandatory legal links are added to configurations that predate the rule (the draft follows, so draft and published stay equal).
+  if (ensureLegalLinks(cfg).added.length) await writeSiteJson(c, site.id, { draft: cfg })
   const svc = c.resolve(WEBSITE_MODULE)
   const version = (site.published_version ?? 0) + 1
   await svc.createWebsiteVersions({ tenant_id: tenantId, version, theme_id: theme.id, theme_version: theme.version, config: cfg, published_by: actor, note: note ?? null })
@@ -334,16 +352,32 @@ export async function publish(c: C, tenantId: string, actor: string, note?: stri
   return { site: updated, version }
 }
 
+/**
+ * The same safeguards for everything that goes live (publish, rollback, scheduled publish, republish): the one content rule
+ * set (safety scan, links, approved fonts, library-only images, readable colours) plus the legal notices. Refuses with 409
+ * conflict, details.reason draft_validation_failed (the shape of every website refusal).
+ * `trusted`: further configurations whose content is already accepted (for a rollback, the old version being restored);
+ * what is already on the published site is always accepted.
+ */
+export async function assertPublishSafeguards(c: C, tenantId: string, site: any, cfg: any, trusted: unknown[] = [], o: { rescanText?: boolean } = {}) {
+  // The platform links are added at publish, so the legal rules judge the configuration as it will go live.
+  const probe = JSON.parse(JSON.stringify(cfg))
+  const full = ensureLegalLinks(probe).full
+  const issues = [...(await contentIssues(c, tenantId, cfg, [site.published, ...trusted], o)), ...legalIssues(cfg, site.published)]
+  if (full) issues.push(legalFooterFullIssue())
+  if (issues.length) throw contentError(issues, "conflict")
+}
+
 export async function rollback(c: C, tenantId: string, version: number, actor: string) {
   const svc = c.resolve(WEBSITE_MODULE)
   const [v] = await svc.listWebsiteVersions({ tenant_id: tenantId, version }, { take: 1 })
   if (!v) throw new FouladError("not_found", "Version not found")
   const site = await getSite(c, tenantId)
-  const stripped = legalIssues(v.config, site.published)
-  if (stripped.length) throw contentError(stripped, "conflict")
+  // Validate the old version BEFORE it overwrites the draft: a refusal leaves the merchant's draft untouched.
+  const old = SiteConfig.parse(v.config)
+  await assertPublishSafeguards(c, tenantId, site, old, [old], { rescanText: true })
   await writeSiteJson(c, site.id, { draft: v.config }, { theme_id: v.theme_id, theme_version: v.theme_version })
-  // The restored version was published before, so its content is already accepted.
-  return publish(c, tenantId, actor, `rollback to version ${version}`, true, undefined, [v.config])
+  return publish(c, tenantId, actor, `rollback to version ${version}`, true, undefined, [old])
 }
 
 /* ------------------------------------------------------------------ availability: unpublish and republish */
@@ -409,6 +443,8 @@ export async function republish(c: C, tenantId: string, actor: string): Promise<
   const site = await getSite(c, tenantId)
   if (!site.published) throw new FouladError("conflict", "The website was never published; publish it instead", { reason: "never_published" })
   if (site.unpublished_at) await assertPublishAllowed(c, tenantId, site)
+  // The configuration that comes back online is checked like any publish (legacy content cannot return unchecked).
+  if (site.unpublished_at) await assertPublishSafeguards(c, tenantId, site, SiteConfig.parse(site.published))
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
   const r = await pg.raw(`update foulad_website set unpublished_at = null, unpublished_by = null, updated_at = now() where id = ? and unpublished_at is not null and deleted_at is null returning id`, [site.id])
   const changed = (r.rows ?? r).length > 0
@@ -923,7 +959,7 @@ export function unchangedSectionPointers(draft: any, patch: any): string[] {
  * contrast, and the mobile-first recommendations (advisory warnings for everyone). A valid result carries
  * `normalized_patch`, which the app sends unchanged to update_draft (with assisted_by); publishing stays an approval.
  */
-export async function validateDraft(c: C, tenantId: string, input: ValidateDraftInput, scope: { vendorId?: string | null } = {}) {
+export async function validateDraft(c: C, tenantId: string, input: ValidateDraftInput, scope: { vendorId?: string | null; compatAsWarnings?: boolean } = {}) {
   const target: GenerationTarget = input.target ?? "site"
   const [row] = await c.resolve(WEBSITE_MODULE).listWebsites({ tenant_id: tenantId }, { take: 1 })
   let draft: any = row?.draft ?? null
@@ -953,7 +989,8 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   if (input.theme_id && !isThemeSelectable({ theme_id: row ? themeId : DEFAULT_THEME_ID }, input.theme_id)) { issues.push({ pointer: "/theme_id", code: "theme_retired", message: "This theme is retired for new choices; new websites use the Sedra theme" }); return done(null) }
   const patch = input.patch
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) { issues.push({ pointer: "", code: "invalid_type", message: "The patch must be an object" }); return done(null) }
-  issues.push(...scanUnsafe(patch))
+  // People may type the approved business-profile tokens ({{trading_name}} ...); AI may not (closed list, WS-01).
+  issues.push(...scanUnsafe(patch, { profileTokens: !ai }))
   if (issues.length) return done(null)
   const media = await resolveMediaIds(c, tenantId, patch)
   issues.push(...media.issues)
@@ -989,7 +1026,9 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
     if (!merged.success) issues.push(...issuesOf(merged.error))
     else {
       const touched = new Set(Object.keys(normalized))
-      for (const x of compatIssues(theme, merged.data, await activeModules(c, tenantId))) (touched.has(x.pointer.split("/")[1]) ? issues : warnings).push(x)
+      for (const x of compatIssues(theme, merged.data, await activeModules(c, tenantId))) (touched.has(x.pointer.split("/")[1]) && !scope.compatAsWarnings ? issues : warnings).push(x)
+      // The legal footer links are part of every draft: an edit that would leave no room for them is refused.
+      if (normalized.navigation && ensureLegalLinks(JSON.parse(JSON.stringify(merged.data))).full) issues.push(legalFooterFullIssue())
       const ids = merged.data.home.sections.map((s) => s.id).filter(Boolean)
       if (new Set(ids).size !== ids.length) warnings.push({ pointer: "/home/sections", code: "duplicate_id", message: "Section ids repeat; the server assigns new ids to the duplicates" })
       if (merged.data.home.sections.filter((s) => s.type === "hero").length > 1) warnings.push({ pointer: "/home/sections", code: "multiple_heroes", message: "More than one hero pushes products below the first screen on mobile" })
@@ -1039,7 +1078,7 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   if (!issues.length) {
     // The same content rules update_draft and publish apply, so a dry run never accepts what they refuse.
     const next = target === "site" ? { ...(draft ?? {}), ...normalized } : normalized
-    issues.push(...(await contentIssues(c, tenantId, next, existing)))
+    issues.push(...(await contentIssues(c, tenantId, next, existing, { automated: ai })))
     if (target === "site") issues.push(...legalIssues(next, row?.published, { automated: ai, current: draft }))
     if (ai) issues.push(...(await aiLinkIssues(c, tenantId, normalized)))
     issues.push(...(await referenceIssues({ container: c, tenantId, vendorId: scope.vendorId ?? null }, normalized)))

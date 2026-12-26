@@ -292,7 +292,8 @@ await check("S6", "website: schema, get, update_draft with if_revision (stale re
   const pl = outcome(await opS.call("website_preview_link", { ...T, idempotency_key: key() })); assert(pl.applied && /https?:\/\//.test(short(pl.data)), `preview link ${pl.text}`)
   const pub = track(outcome(await opS.call("website_publish", { ...T, idempotency_key: key() })))
   assert(pub.pending && pub.approvalId, `publish must only create an approval: ${pub.text}`)
-  await opS.call("website_discard_draft", { ...T, idempotency_key: key() })
+  // Discarding is destructive: an AI connection only proposes it (security review WS-09); the pending request is tracked and cleaned up.
+  track(outcome(await opS.call("website_discard_draft", { ...T, idempotency_key: key() })))
   return `update ${u.applied ? "applied" : "refused: " + u.text.slice(0, 60)}`
 })
 

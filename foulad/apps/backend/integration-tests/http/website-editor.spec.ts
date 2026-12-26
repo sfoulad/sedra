@@ -6,6 +6,7 @@ import { provisionTenant } from "../../src/lib/foulad/provision"
 import { generateSecret } from "../../src/lib/foulad/keys"
 import { draftRevision, getSite, updateDraft } from "../../src/lib/foulad/website"
 import { TENANT_MODULE } from "../../src/modules/tenant"
+import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 
 jest.setTimeout(300 * 1000)
 
@@ -156,6 +157,39 @@ medusaIntegrationTestRunner({
         const sneaky = await run({ op: "set_navigation", header: [{ label: { en: "Sale" }, href: "//evil.example" }] })
         expect(sneaky.data.error.details.reason).toBe("link_not_allowed")
         expect((await site()).draft).toEqual(before)
+      })
+
+      it("keeps the Website Studio security rules (#510) on the editor path: tokens, legal links, approval binding, library images", async () => {
+        const c = getContainer()
+        const err = (r: any) => (r.data?.error?.details?.issues ?? []).map((x: any) => x.code)
+        const heroId = ((await site()).draft as any).home.sections[0].id
+        const text = (en: string) => ({ if_revision: "", operations: [{ op: "update", id: heroId, set: { title: { en } } }] })
+        // An AI client may not write profile tokens, and nobody may write any other template syntax.
+        for (const t of ["Welcome to {{trading_name}}", "{{unknown}}", "{{ constructor }}"]) {
+          const r = await inv(ctx.AI, { ...text(t), if_revision: await rev() })
+          expect([r.status, err(r)]).toEqual([400, expect.arrayContaining(["unsafe_template"])])
+        }
+        const person = await ownerToken(ctx.t.id)
+        const invP = (auth: any, input: any) => api.post(`/sedra/app/invoke/website.editor.apply`, { tenant: "editco", input, idempotency_key: crypto.randomUUID() }, auth)
+        const okPerson = await invP(person, { ...text("Welcome to {{trading_name}}"), if_revision: await rev() })
+        expect(okPerson.data.status).toBe("success")
+        const bad = await invP(person, { ...text("{{unknown}}"), if_revision: await rev() })
+        expect([bad.status, err(bad)]).toEqual([400, expect.arrayContaining(["unsafe_template"])])
+        // An image outside the media library is refused for everyone.
+        const img = await invP(person, { if_revision: await rev(), operations: [{ op: "add", section: { type: "image_banner", image_url: "https://attacker.example/t.png" } }] })
+        expect([img.status, err(img)]).toEqual([400, expect.arrayContaining(["url_not_in_media_library"])])
+        // The platform terms and privacy links are part of every draft, whatever the navigation edit says.
+        const nav = await invP(person, { if_revision: await rev(), operations: [{ op: "set_navigation", header: [{ label: { en: "Shop" }, href: "/products" }] }] })
+        expect(nav.data.status).toBe("success")
+        const hrefs = ((await site()).draft as any).navigation.footer.map((x: any) => x.href)
+        expect(hrefs).toEqual(expect.arrayContaining(["https://sedra.one/terms", "https://sedra.one/privacy"]))
+        // A pending publish approval is voided by an editor save (WS-02).
+        const pub = await api.post(`/sedra/agent/invoke/website.publish`, { tenant: "editco", input: {}, idempotency_key: crypto.randomUUID() }, ctx.AI)
+        expect(pub.data.status).toBe("pending_approval")
+        const ok = await invP(person, { if_revision: await rev(), operations: [{ op: "set_hidden", id: heroId, hidden: false }, { op: "update", id: heroId, set: { subtitle: { en: "Edited after the proposal" } } }] })
+        expect(ok.data.status).toBe("success")
+        const row = (await (c.resolve(AGENT_GOVERNANCE_MODULE) as any).listApprovalRequests({ id: pub.data.approval_id }, { take: 1 }))[0]
+        expect(row.status).toBe("expired")
       })
 
       it("refuses viewers, read-only scope and another business", async () => {

@@ -26,7 +26,8 @@ const web = {
   listThemeFavourites: async () => [],
   listWebsiteSchedules: async () => [],
 }
-const pg = { raw: async (_sql: string, args: any[]) => { row.draft = JSON.parse(args[0]); return { rows: [] } } }
+// Only the draft write stores anything (a draft edit also expires pending publish approvals with its own statement).
+const pg = { raw: async (sql: string, args: any[]) => { if (/update foulad_website set "?draft"? = /.test(sql)) row.draft = JSON.parse(args[0]); return { rows: [] } } }
 const tenants = { retrieveTenant: async () => ({ id: "ten_a", name: "Shop", industry: "cafe", default_currency_code: "bhd", settings: {} }) }
 const product = { listProductCategories: async () => [], listProducts: async () => [] }
 const c: any = { resolve: (k: string) => (k === WEBSITE_MODULE ? web : k === TENANT_MODULE ? tenants : k === Modules.PRODUCT ? product : k === ContainerRegistrationKeys.PG_CONNECTION ? pg : k === "logger" ? { warn: jest.fn() } : null) }

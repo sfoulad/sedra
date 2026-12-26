@@ -152,13 +152,17 @@ export async function fetchExternalImage(rawUrl: string) {
 /* ---------------------------------------------------------------- short-lived upload URLs */
 
 const signKey = () => crypto.createHmac("sha256", process.env.APP_JWT_SECRET || process.env.JWT_SECRET || "dev-only-jwt_secret").update("sedra-media-upload").digest()
-const used = new Map<string, number>()
 export function createUploadToken(tenantId: string, actor: any, ttlMs = 15 * 60_000) {
   const payload = Buffer.from(JSON.stringify({ t: tenantId, a: `${actor.type}:${actor.id}`, e: Date.now() + ttlMs, n: crypto.randomBytes(9).toString("base64url") })).toString("base64url")
   const sig = crypto.createHmac("sha256", signKey()).update(payload).digest("base64url")
   return { token: `${payload}.${sig}`, expires_at: new Date(Date.now() + ttlMs).toISOString() }
 }
-export function redeemUploadToken(token: string) {
+/**
+ * Verifies the link, then spends it ONCE in the shared store (Redis cache plus lock in production), so a second instance or a
+ * restart cannot replay it (WS-08); production without the shared store refuses. The person or assistant it was issued to must
+ * still be a team member (operator or above) of the business when it is used.
+ */
+export async function redeemUploadToken(c: C, token: string) {
   const [payload, sig] = String(token).split(".")
   if (!payload || !sig) throw new FouladError("unauthenticated", "Invalid upload link")
   const want = crypto.createHmac("sha256", signKey()).update(payload).digest()
@@ -166,10 +170,24 @@ export function redeemUploadToken(token: string) {
   if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) throw new FouladError("unauthenticated", "Invalid upload link")
   const p = JSON.parse(Buffer.from(payload, "base64url").toString())
   if (Date.now() > p.e) throw new FouladError("unauthenticated", "The upload link expired", { reason: "expired" })
-  if (used.has(p.n)) throw new FouladError("conflict", "The upload link was already used", { reason: "already_used" })
-  used.set(p.n, p.e)
-  for (const [k, e] of used) if (e < Date.now()) used.delete(k)
-  const [type, id] = String(p.a).split(":")
+  const [type, ...rest] = String(p.a).split(":")
+  const id = rest.join(":")
+  // Membership first: a revoked person's link is refused without spending it.
+  const members = await c.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: p.t, actor_type: type, actor_id: id }, { take: 1 })
+  if (!members.length || !["owner", "manager", "operator"].includes(members[0].role)) throw new FouladError("forbidden", "The upload link is no longer valid for this business", { reason: "membership_revoked" })
+  const { isProductionRuntime } = require("./runtime-env") as typeof import("./runtime-env")
+  if (isProductionRuntime() && !String(process.env.REDIS_URL ?? "").trim()) throw new FouladError("unavailable", "Uploads are temporarily unavailable. Try again shortly.", { reason: "store_unavailable" })
+  const { withLock, kvGet, kvSet, KvUnavailable } = require("./onboarding/kv") as typeof import("./onboarding/kv")
+  const key = `media-upload-nonce:${p.n}`
+  try {
+    await withLock(c, key, async () => {
+      if (await kvGet(c, key, true)) throw new FouladError("conflict", "The upload link was already used", { reason: "already_used" })
+      await kvSet(c, key, 1, Math.max(60, Math.ceil((p.e - Date.now()) / 1000) + 60), true)
+    })
+  } catch (e) {
+    if (e instanceof KvUnavailable) throw new FouladError("unavailable", "Uploads are temporarily unavailable. Try again shortly.", { reason: "store_unavailable" })
+    throw e
+  }
   return { tenantId: p.t as string, actor: { type, id } }
 }
 
@@ -217,10 +235,13 @@ export async function deleteUnusedAsset(c: C, tenantId: string, id: string) {
  * site unchanged until publish). Only image values change; the result goes through updateDraft like any other edit.
  * An edit saved in between is never overwritten: the replacement starts again on the newer draft.
  */
-export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string, changedBy: ChangedBy) {
+export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string, changedBy: ChangedBy, ifRevision?: string | null) {
   for (let attempt = 1; ; attempt++) {
     const [site] = await svc(c).listWebsites({ tenant_id: tenantId }, { take: 1 })
     if (!site) throw new FouladError("not_found", "No website yet")
+    const rev = draftRevision(site.draft)
+    // Compare-and-swap (WS-04): a caller that read the draft earlier passes its revision; a concurrent edit is never overwritten.
+    if (ifRevision && ifRevision !== rev) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: rev })
     const draft = JSON.parse(JSON.stringify(site.draft))
     const found = imageUrls(draft).filter((f) => f.url === fromUrl)
     if (!found.length) return { replaced: 0 }
@@ -230,10 +251,11 @@ export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, to
     if (owned.length) throw contentError(owned.map((f) => ({ pointer: "/" + f.path.join("/"), code: "profile_owned_key", message: `${f.path.join(".")} belongs to the business profile. Change it with business.profile.update` })))
     for (const f of found) f.path.slice(0, -1).reduce((v: any, k) => v[k], draft)[f.path[f.path.length - 1]] = toUrl
     try {
-      await updateDraft(c, tenantId, draft, undefined, draftRevision(site.draft), changedBy)
+      await updateDraft(c, tenantId, draft, undefined, rev, changedBy)
       return { replaced: found.length }
     } catch (e: any) {
-      if (e?.details?.reason !== "revision_conflict" || attempt >= 8) throw e
+      // Without if_revision a concurrent edit means start again on the newer draft; with it the caller must reread.
+      if (ifRevision || e?.details?.reason !== "revision_conflict" || attempt >= 8) throw e
     }
   }
 }

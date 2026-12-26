@@ -2,6 +2,7 @@ import { FouladError } from "./errors"
 import { scanUnsafe, toPointer, type DraftIssue } from "./apple-fm/safety"
 import { contrastRatio } from "./apple-fm/shapes"
 import { imageUrlIssues, ownLinkTest } from "./apple-fm/resolve"
+export { PROFILE_TOKENS } from "./apple-fm/safety"
 
 /**
  * Content safety and protected content of a website configuration. One rule set for every writer and every write path
@@ -12,6 +13,29 @@ import { imageUrlIssues, ownLinkTest } from "./apple-fm/resolve"
  * being edited): a text, link or image already there stays usable, so existing merchant content keeps working.
  */
 type C = any
+
+/* fonts: a closed approved list */
+
+export const FONTS = {
+  latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat", "Instrument Sans", "Fraunces", "Readex Pro"],
+  arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"],
+} as const
+
+const FONT_KEYS: Array<[string, readonly string[]]> = [["font_latin", FONTS.latin], ["heading_font", FONTS.latin], ["font_arabic", FONTS.arabic]]
+
+/** A font name is accepted only from the approved list. A value already in a trusted configuration (stored legacy values) is not blamed on an edit. */
+export function fontIssues(next: any, trusted: unknown[] = []): DraftIssue[] {
+  const out: DraftIssue[] = []
+  if (!next || typeof next !== "object") return out
+  for (const [k, list] of FONT_KEYS) {
+    const v = next[k]
+    if (v === undefined || v === null) continue
+    if (trusted.some((t: any) => t?.branding?.[k] === v)) continue
+    if (typeof v !== "string" || !list.includes(v)) out.push({ pointer: `/branding/${k}`, code: "font_not_approved", message: `"${String(v).slice(0, 40)}" is not an approved font. Use one of: ${list.join(", ")}` })
+  }
+  return out
+}
+
 
 /** Storefront areas the platform renders itself (cart, checkout, sign-in, account). */
 const PROTECTED_PATH = /^\/(cart|checkout|account|login|log-in|signin|sign-in|auth)(\/|$)/i
@@ -44,10 +68,11 @@ async function linkIssues(c: C, tenantId: string, cfg: unknown, trusted: unknown
   const issues: DraftIssue[] = []
   let own: ((h: string) => boolean) | null = null
   for (const l of links(cfg)) {
-    if (known.has(key(l))) continue
     const issue = (code: string, message: string) => issues.push({ pointer: toPointer(l.path), code, message })
-    // A browser reads "//host" and "/\host" as another website, so the shape is checked before parsing.
+    // A browser reads "//host" and "/\host" as another website, so the shape is checked before parsing, and for every link:
+    // a link that is already stored (even live) is not grandfathered, because it sends shoppers to another site.
     if (/^\/[\/\\]|\\/.test(l.href)) { issue("link_not_allowed", "Use a path that starts with a single /, or a full https address"); continue }
+    if (known.has(key(l))) continue
     let url: URL
     try { url = new URL(l.href, "https://store.invalid") } catch { issue("link_not_allowed", "This link is not a valid address"); continue }
     if (url.username || url.password) { issue("link_not_allowed", "Links with a user name or password are not allowed"); continue }
@@ -78,11 +103,16 @@ export function readabilityIssues(colors: any, trusted: unknown[] = []): DraftIs
   return out
 }
 
-export async function contentIssues(c: C, tenantId: string, cfg: unknown, trusted: unknown[]): Promise<DraftIssue[]> {
-  const accepted = trusted.reduce<Set<string>>((s, x) => strings(x, s), new Set())
-  const unsafe = scanUnsafe(cfg, { maxBytes: Infinity }).filter((x) => { const v = at(cfg, x.pointer); return !(typeof v === "string" && accepted.has(v)) })
+/**
+ * `automated`: the change comes from an AI client or an AI-assisted app write. A person may type the closed list of business
+ * profile tokens ({{trading_name}} ...); automated writers may not, and nobody may type any other template syntax.
+ */
+export async function contentIssues(c: C, tenantId: string, cfg: unknown, trusted: unknown[], o: { automated?: boolean; rescanText?: boolean } = {}): Promise<DraftIssue[]> {
+  // `rescanText`: no stored text is accepted as it is (a stored version being restored may have been written before these rules).
+  const accepted = o.rescanText ? new Set<string>() : trusted.reduce<Set<string>>((s, x) => strings(x, s), new Set())
+  const unsafe = scanUnsafe(cfg, { maxBytes: Infinity, profileTokens: !o.automated }).filter((x) => { const v = at(cfg, x.pointer); return !(typeof v === "string" && accepted.has(v)) })
   if (unsafe.length) return unsafe
-  return [...readabilityIssues((cfg as any)?.branding?.colors, trusted), ...(await imageUrlIssues(c, tenantId, cfg, trusted)), ...(await linkIssues(c, tenantId, cfg, trusted))]
+  return [...fontIssues((cfg as any)?.branding, trusted), ...readabilityIssues((cfg as any)?.branding?.colors, trusted), ...(await imageUrlIssues(c, tenantId, cfg, trusted)), ...(await linkIssues(c, tenantId, cfg, trusted))]
 }
 
 /** The legal notices a website may carry (the same categories apps/storefront/src/nav.ts links at checkout). */
@@ -90,6 +120,8 @@ const LEGAL = {
   terms: /terms|الشروط/i,
   privacy: /privacy|الخصوصية/i,
   refund: /refund|return|exchange|الاسترجاع|الإرجاع|الاستبدال/i,
+  shipping: /shipping|deliver(y|ies)-?polic|الشحن/i,
+  policy: /cookie|warranty|\blegal\b|الضمان/i,
 }
 const footerLinks = (cfg: any): any[] => cfg?.navigation?.footer ?? []
 const written = (v: any): boolean => (typeof v === "string" ? !!v.trim() : !!v && typeof v === "object" && Object.values(v).some(written))
@@ -103,13 +135,15 @@ const covers = (re: RegExp, x: any) => [x.href, x.slug, x.label?.en, x.label?.ar
  * or replaced, not removed, hidden or emptied. An AI-assisted change must also keep the published addresses (a person may move them).
  * With `current` (a draft edit) only what this edit removes is reported, so an older draft stays editable.
  */
+const isPlatformLink = (n: any) => LEGAL_LINKS.some((l) => hrefKey(l.href) === hrefKey(n?.href))
 export function legalIssues(next: any, published: any, o: { automated?: boolean; current?: any } = {}): DraftIssue[] {
   if (!published) return []
   const issues: DraftIssue[] = []
   const refuse = (pointer: string, message: string) => issues.push({ pointer, code: "protected_content", message })
   for (const [name, re] of Object.entries(LEGAL)) {
     for (const [pointer, list, what] of [["/navigation/footer", footerLinks, "footer link"], ["/pages", legalPages, "page"]] as const) {
-      const live = list(published).filter((x) => covers(re, x))
+      // The platform's own terms and privacy links are re-added to every draft and publish, so they are never the merchant's to keep.
+      const live = list(published).filter((x) => covers(re, x) && !(pointer === "/navigation/footer" && isPlatformLink(x)))
       if (!live.length || (o.current && !list(o.current).some((x) => covers(re, x)))) continue
       const kept = list(next)
       const address = (x: any) => x.href ?? x.slug
@@ -127,3 +161,33 @@ export function contentError(issues: DraftIssue[], code: "invalid_input" | "conf
   const details = { reason: "draft_validation_failed", issues: issues.slice(0, 50), ...(code === "conflict" ? { problems: issues.slice(0, 50).map((x) => `${x.message} (${x.pointer})`) } : {}) }
   return new FouladError(code, `The website content is not allowed: ${first.message}${where}`, details, { en: `Some website content is not allowed: ${first.message}${where}`, ar: `بعض محتوى الموقع غير مسموح به${where}` })
 }
+
+/* ------------------------------------------------------------------ mandatory platform legal links (terms, privacy) */
+
+/**
+ * The platform's legal pages that apply to every storefront (customers sign in and check out under them, see sign-in and
+ * account views). They are ALWAYS linked in the footer: Core adds them to a draft on every write and on publish, rollback
+ * and scheduled publish, and the storefront renders them even when a stored configuration lacks them. Refund and return
+ * policies are the merchant's own words and have no platform page yet (product gap): a policy link the live website
+ * already shows cannot be removed by a redesign (legalIssues).
+ */
+export const LEGAL_LINKS = [
+  { id: "legal_terms", kind: "terms", href: "https://sedra.one/terms", label: { en: "Terms of service", ar: "شروط الخدمة" } },
+  { id: "legal_privacy", kind: "privacy", href: "https://sedra.one/privacy", label: { en: "Privacy policy", ar: "سياسة الخصوصية" } },
+] as const
+
+const FOOTER_MAX = 20
+const hrefKey = (h: unknown) => String(h ?? "").trim().toLowerCase().replace(/\/+$/, "").replace(/^https:\/\/www\.sedra\.one/, "https://sedra.one")
+
+/** Adds the missing platform legal links to the footer (in place). Returns the ones added, or `full` when the footer has no room. */
+export function ensureLegalLinks(cfg: any): { added: string[]; full: boolean } {
+  const footer: any[] = cfg?.navigation?.footer
+  if (!Array.isArray(footer)) return { added: [], full: false }
+  const missing = LEGAL_LINKS.filter((l) => !footer.some((n) => hrefKey(n?.href) === hrefKey(l.href)))
+  if (!missing.length) return { added: [], full: false }
+  if (footer.length + missing.length > FOOTER_MAX) return { added: [], full: true }
+  for (const l of missing) footer.push({ id: l.id, label: { ...l.label }, href: l.href })
+  return { added: missing.map((l) => l.id), full: false }
+}
+export const legalFooterFullIssue = (): DraftIssue => ({ pointer: "/navigation/footer", code: "mandatory_footer_full", message: `The footer has no room for the mandatory legal links (terms, privacy); keep at most ${FOOTER_MAX - LEGAL_LINKS.length} other footer links` })
+

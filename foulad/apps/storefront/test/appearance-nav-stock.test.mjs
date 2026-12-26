@@ -198,9 +198,11 @@ test("footer: compact groups under headings; empty groups are omitted; legal det
   assert.match(f, /<h2>Shop<\/h2><ul><li><a href="\/products">All products<\/a><\/li><li><a href="\/products\?category=c_tea">Tea<\/a>/)
   assert.match(f, /class="small seller-identity"><bdi>QA Trading W\.L\.L\. · CR 12345-1<\/bdi>/)
   assert.match(f, /tel:\+97317000000[\s\S]*wa\.me\/97333000000[\s\S]*mailto:hi@x\.test[\s\S]*instagram\.com\/x/)
-  // Nothing to say -> no Policies group, no Business details, no empty social or contact lists.
+  // Nothing to say -> no Business details, no empty social or contact lists. The Policies group is never empty: the platform's terms
+  // and privacy pages are always linked, even from a configuration that lacks them (website security review WS-05).
   const g = /<footer class="site"[\s\S]*?<\/footer>/.exec((await (await sfFor(site({ home: { sections: [] } }))).get("/")).html)[0]
-  assert.doesNotMatch(g, /Policies|Business details|class="plain (contact|social)"/)
+  assert.doesNotMatch(g, /Business details|class="plain (contact|social)"/)
+  assert.match(g, /<h2>Policies<\/h2><ul><li><a href="https:\/\/sedra\.one\/terms">Terms of service<\/a><\/li><li><a href="https:\/\/sedra\.one\/privacy">Privacy policy<\/a>/)
   assert.match(g, /<h2>Shop<\/h2>/)
 })
 
@@ -289,4 +291,55 @@ test("checkout notice with customer auth v2: no Create account link and no passw
   const v1 = CN.checkoutNotice({ ...policy, customer_auth_v2: false }, "en", false)
   assert.equal(v1.register, true, "flag off: unchanged")
   assert.match(v1.message, /password/i)
+})
+
+/* ------------------------------------------------------------------ website security review (WS-05, T5, T7) */
+
+test("WS-05: an empty footer configuration still shows the platform terms and privacy links, in English and Arabic, and a redesign cannot remove the account, cart, search and checkout entry points", async () => {
+  for (const lang of ["en", "ar"]) {
+    const sf = await sfFor(site({ navigation: { header: [], footer: [] }, footer: { show_locations: false }, home: { sections: [] } }))
+    const html = (await sf.get("/", lang === "ar" ? { lang: "ar" } : undefined)).html
+    const f = /<footer class="site"[\s\S]*?<\/footer>/.exec(html)[0]
+    assert.match(f, /href="https:\/\/sedra\.one\/terms"/, lang)
+    assert.match(f, /href="https:\/\/sedra\.one\/privacy"/, lang)
+    // Header anchors that code renders, whatever the draft says: account, cart, search.
+    assert.match(html, /href="\/account\/login"/)
+    assert.match(html, /href="\/cart"/)
+    assert.match(html, /name="q" type="search"/)
+    // Checkout and the customer forms are routes of the storefront, not of the draft.
+    assert.equal((await sf.get("/cart")).status, 200)
+    assert.equal((await sf.get("/account/login")).status, 200)
+  }
+})
+
+test("WS-05: configured legal links are not duplicated, and a merchant's own terms link keeps its place", async () => {
+  const sf = await sfFor(site({ navigation: { header: [], footer: [{ label: { en: "Terms" }, href: "https://sedra.one/terms" }, { label: { en: "Returns" }, href: "/pages/returns" }] }, home: { sections: [] } }))
+  const f = /<footer class="site"[\s\S]*?<\/footer>/.exec((await sf.get("/")).html)[0]
+  assert.equal((f.match(/sedra\.one\/terms/g) ?? []).length, 1)
+  assert.match(f, /<a href="\/pages\/returns">Returns<\/a>/)
+  assert.match(f, /sedra\.one\/privacy/)
+})
+
+test("T7: a hostile stored draft renders escaped: no script, no event handler, no CSS breakout, security headers kept", async () => {
+  const evil = '<img src=x onerror=alert(1)>'
+  const sf = await sfFor(site({
+    branding: { font_latin: 'x"};body{display:none}/*', font_arabic: "Tajawal\r\n;}", colors: { primary: "#0B3D2E", accent: "#C8A24A", background: "#ffffff", surface: "#f6f6f6", text: "#111111", muted: "#555555" } },
+    announcement: { en: evil },
+    navigation: { header: [{ label: { en: evil }, href: "javascript:alert(1)" }], footer: [{ label: { en: '"><script>x</script>' }, href: "/pages/returns" }] },
+    home: { sections: [{ type: "text", title: { en: "\u202Ebidi" }, body: { en: "</script><script>alert(1)</script>" } }, { type: "image_banner", image_url: "https://m.test/a.png", alt: { en: '" onload="x' } }] },
+  }))
+  const r = await sf.get("/")
+  assert.doesNotMatch(r.html, /<script(?![^>]*ld\+json)/i)
+  assert.doesNotMatch(r.html, /<img src=x onerror/i)
+  for (const re of [/<[a-z][^>]*\sonerror=/i, /" onload="x/, /href="javascript:/i]) assert.doesNotMatch(r.html.replace(/<style>[\s\S]*?<\/style>/g, ""), re, String(re))
+  assert.doesNotMatch(r.html, /body\{display:none\}/)
+  const csp = r.headers?.get?.("content-security-policy") ?? r.res?.headers?.get?.("content-security-policy")
+  if (csp) assert.match(csp, /script-src 'none'/)
+})
+
+test("T7: a control character in a font name never reaches the stylesheet (a newline inside a CSS string would drop the font variables)", async () => {
+  const sf = await sfFor(site({ branding: { font_latin: "Inter\r\nx", font_arabic: "Tajawal" }, home: { sections: [] } }))
+  const css = /<style>([\s\S]*?)<\/style>/.exec((await sf.get("/")).html)[1]
+  assert.match(css, /--font:"Interx"/)
+  assert.doesNotMatch(css, /--font:"[^"]*[\r\n]/)
 })

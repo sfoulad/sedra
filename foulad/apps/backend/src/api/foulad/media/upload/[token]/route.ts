@@ -23,7 +23,7 @@ async function readBody(req: any): Promise<Buffer> {
 
 export const PUT = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
-    const { tenantId, actor } = redeemUploadToken(req.params.token)
+    const { tenantId, actor } = await redeemUploadToken(req.scope, req.params.token)
     const body = await readBody(req)
     const r = await ingestImage(req.scope, actor, tenantId, body, { source: actor.type === "api_client" ? "ai" : "upload" })
     await audit(req.scope, actor as any, tenantId, "media.upload", "write", { bytes: body.length, via: "upload_url" }, { asset_id: r.asset.id, deduplicated: r.deduplicated })

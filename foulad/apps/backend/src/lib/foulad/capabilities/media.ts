@@ -116,13 +116,13 @@ defineCapability({
 defineCapability({
   name: "media.replace_in_draft",
   title: "Replace an image in the website draft",
-  description: "Replaces one image URL in every website DRAFT image field that holds exactly that URL with another image from the library (the live website changes only after publishing). Managers and owners.",
+  description: "Replaces one image URL in every website DRAFT image field that holds exactly that URL with another image from the library (the live website changes only after publishing). Managers and owners. Pass if_revision (from website.get) so a concurrent edit is never overwritten.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
-  input: z.object({ from_url: z.string().url().max(2000), to_asset_id: z.string().min(3).max(64) }).strict(),
+  input: z.object({ from_url: z.string().url().max(2000), to_asset_id: z.string().min(3).max(64), if_revision: z.string().max(32).optional() }).strict(),
   handler: async (ctx, i) => {
     const [a] = await svc(ctx).listMediaAssets({ id: i.to_asset_id, tenant_id: ctx.tenantId }, { take: 1 })
     if (!a) throw new FouladError("not_found", "Image not found in this business's library")
-    return { ...(await replaceInDraft(ctx.container, ctx.tenantId!, i.from_url, a.url, changedBy(ctx))), to_url: a.url }
+    return { ...(await replaceInDraft(ctx.container, ctx.tenantId!, i.from_url, a.url, changedBy(ctx), i.if_revision)), to_url: a.url }
   },
 })
 

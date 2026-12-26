@@ -1,15 +1,14 @@
 import { z } from "zod"
 import { PRESET_IDS, SEDRA_PRESETS, sedraBranding, type PresetId } from "./themes/presets"
 import { contrast } from "./themes/contrast"
+import { FONTS } from "./website-content"
 
 /**
  * Website design controls for assistants (website.design.get / website.design.update): only approved tokens and fonts,
  * never CSS. Pure. `designIssues` is also run by website.validate_draft, so website.update_draft cannot bypass it.
  */
-export const APPROVED_FONTS = {
-  latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat", "Instrument Sans", "Fraunces", "Readex Pro"],
-  arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"],
-} as const
+/** The one closed font list (website-content.ts): this module only re-exports it. */
+export const APPROVED_FONTS = FONTS
 
 export const DESIGN_VALUES = {
   type_scale: ["compact", "comfortable", "large"],
