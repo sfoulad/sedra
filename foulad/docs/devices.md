@@ -35,3 +35,7 @@ This is verified by a test. Hardware interlocks stay on the device.
 successful vend with stock decrement and capture-after-dispense, a failed dispense
 with void and stock restore, replay rejection and telemetry. Real hardware needs
 the machine's controller specification and secure credential storage.
+
+## Vending order reference reason (`devices.vends.list`)
+
+`order_reference_reason` is null when the vend's order is visible to the business; otherwise `not_paid_yet`, `cancelled_before_payment`, or `order_not_found` (a paid-or-later vend whose order cannot be found in this business). A paid vend whose `order_id` was never stored is recovered through the cart's order link, only when that order belongs to the business.

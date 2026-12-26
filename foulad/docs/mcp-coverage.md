@@ -443,9 +443,9 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | accounting | `accounting.resolve_rounding` | yes (invoke) | yes | no (exempt) | manager + vat.manage (default manager) | dry_run + idempotency | Closing an accounting discrepancy is decided and made by an authorised person in the Sedra app; AI assistants may read open and resolved items in accounting.sync_status but never resolve them. | http:accounting-rounding-resolution |
 | accounting | `accounting.retry_failed` | yes (invoke) | yes | approval | manager | AI: approval | - | http:accounting-event-recovery, http:erp-auto-provisioning, http:living-workforce |
 | accounting | `accounting.setup_configure` | yes (`POST accounting/setup/settings`) | yes | proposal | viewer + banking.manage (default manager) | AI: approval, runs as the approving person | Release flag erp_sync; refused with 409 accounting_setup_writes_disabled until the platform enables accounting setup writes (SEDRA_ACCOUNTING_SETUP_WRITES) | http:accounting-setup |
-| accounting | `accounting.setup_status` | yes (`GET accounting/setup`) | yes | yes | manager | - | - | http:accounting-setup, http:commercial-entitlements |
+| accounting | `accounting.setup_status` | yes (`GET accounting/setup`) | yes | yes | manager | - | - | http:accounting-overall-status, http:accounting-setup, http:commercial-entitlements |
 | accounting | `accounting.supersede_blocked` | yes (invoke) | yes | no (exempt) | manager + vat.manage (default manager) | dry_run + idempotency | An accounting correction in a closed period is decided and made by a person in the Sedra app; AI assistants may read the blocked items in the bank_reconciliation report but never correct them. | http:erp-credit-note-period-closed, http:erp-supersede-atomic |
-| accounting | `accounting.sync_status` | yes (invoke) | yes | yes | manager | - | - | - |
+| accounting | `accounting.sync_status` | yes (invoke) | yes | yes | manager | - | - | http:accounting-overall-status |
 | address | `address.resolve` | yes (invoke) | yes | yes | viewer | - | - | address |
 | ai | `ai.device_tools.list` | yes (`GET ai/device-tools`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | ai | `ai.device_usage.record` | yes (`POST ai/device-usage`) | yes | no (exempt) | operator | dry_run + idempotency | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
@@ -540,7 +540,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | delivery | `delivery.options.update` | yes (invoke) | yes | yes | manager | AI: approval for fee changes, enabling an option, or hiding a paid option while a cheaper one stays; dry_run + idempotency | - | core, merchant-ai, http:delivery-option-enforcement, http:return-request-accept |
 | devices | `devices.config.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
 | devices | `devices.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check |
-| devices | `devices.vends.list` | yes (invoke) | yes | yes | viewer | - | - | http:mcp-live-findings |
+| devices | `devices.vends.list` | yes (invoke) | yes | yes | viewer | - | - | http:mcp-live-findings, http:vend-order-reference |
 | domains | `domains.add` | yes (`POST domains`) | yes | yes | owner | dry_run + idempotency | - | - |
 | domains | `domains.check` | yes (`POST domains/[id]/check`) | yes | yes | manager | dry_run + idempotency | - | - |
 | domains | `domains.list` | yes (`GET domains`) | yes | yes | viewer | - | - | merchant-ai |

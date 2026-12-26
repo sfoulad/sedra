@@ -1,3 +1,4 @@
+import { VEND_AFTER_PAYMENT, vendOrderReason } from "../vend-reference"
 import { inventoryByVariant } from "../inventory-by-variant"
 import { stockAttention } from "../catalog-extras"
 import { z } from "zod"
@@ -414,7 +415,7 @@ defineCapability({
   name: "devices.vends.list",
   returnsUntrustedContent: true,
   title: "List vending transactions",
-  description: "Lists recent vending transactions (paid, dispensed, failed, refund requested) for the business's devices. order_id and order_display_id (the order's reference number) exist once the terminal approves payment; a vend that never reached that has none.",
+  description: "Lists recent vending transactions (paid, dispensed, failed, refund requested) for the business's devices. order_id and order_display_id (the order's reference number) exist once the terminal approves payment; a vend that never reached that has none, and order_reference_reason says why (not_paid_yet, cancelled_before_payment, or order_not_found for a paid vend whose order cannot be found in this business). A paid vend whose order id was never stored is recovered through its cart.",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",
@@ -422,10 +423,22 @@ defineCapability({
   input: z.object({ status: z.enum(["created", "paid", "dispensed", "dispense_failed", "refund_requested", "refunded", "cancelled"]).optional(), limit: z.number().int().min(1).max(100).default(20) }).strict(),
   handler: async (ctx, input) => {
     const rows = await ctx.container.resolve(DEVICE_MODULE).listVendTransactions({ tenant_id: ctx.tenantId!, ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
-    const orderIds = rows.map((v: any) => v.order_id).filter(Boolean)
+    // A paid vend whose order_id was never stored (the write after order creation was lost) is recovered through the cart's order link.
+    const lost = rows.filter((v: any) => !v.order_id && v.cart_id && VEND_AFTER_PAYMENT.has(v.status))
+    const recovered = new Map<string, string>()
+    if (lost.length) {
+      const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order_cart", fields: ["order_id", "cart_id"], filters: { cart_id: lost.map((v: any) => v.cart_id) } })
+      for (const v of lost) { const l = (data as any[]).find((x) => x.cart_id === v.cart_id); if (l?.order_id) recovered.set(v.id, l.order_id) }
+    }
+    const orderIds = [...new Set([...rows.map((v: any) => v.order_id).filter(Boolean), ...recovered.values()])]
+    // Tenant-scoped (listTenantOrders): an order of another business is never read, whether stored or found through a cart link.
     const orders = orderIds.length ? (await listTenantOrders(ctx, { id: orderIds }, orderIds.length, 0, ["id", "display_id"])).rows : []
     const displayIds = new Map(orders.map((o: any) => [o.id, o.display_id]))
-    return rows.map((v: any) => ({ id: v.id, device_id: v.device_id, status: v.status, order_id: v.order_id, order_display_id: displayIds.get(v.order_id) ?? null, amount: v.amount ? Number(v.amount) : null, currency_code: v.currency_code, failure_reason: v.failure_reason, created_at: v.created_at }))
+    return rows.map((v: any) => {
+      const rec = recovered.get(v.id)
+      const orderId = v.order_id ?? (rec && displayIds.has(rec) ? rec : null)
+      return { id: v.id, device_id: v.device_id, status: v.status, order_id: orderId, order_display_id: displayIds.get(orderId) ?? null, order_reference_reason: vendOrderReason(v.status, displayIds.has(orderId)), amount: v.amount ? Number(v.amount) : null, currency_code: v.currency_code, failure_reason: v.failure_reason, created_at: v.created_at }
+    })
   },
 })
 
