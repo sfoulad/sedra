@@ -117,6 +117,22 @@ medusaIntegrationTestRunner({
         expect((await c().resolve(Modules.PRODUCT).retrieveProduct(id)).status).toBe("draft")
       })
 
+      it("a live product's images: an assistant asks, and newer pictures are not overwritten", async () => {
+        const url = (n: string) => `https://cdn.example.com/${n}.jpg`
+        const made = await ok(owner(), "catalog.products.create", { title: "Lamp", thumbnail: url("a"), images: [url("a")], variants: [{ price: 1 }] })
+        const id = made.data.id ?? made.data.product?.id
+        const pictures = async () => (await (c().resolve("product") as any).retrieveProduct(id)).thumbnail
+        await ok(owner(), "catalog.products.update", { id, status: "published" })
+        // The same pictures again change nothing, so they stay direct.
+        expect((await ok(ai(), "catalog.products.update", { id, thumbnail: url("a"), images: [url("a")] })).status).toBe("success")
+        const stale = await propose("catalog.products.update", { id, thumbnail: url("b") })
+        expect(await pictures()).toBe(url("a"))
+        await ok(owner(), "catalog.products.update", { id, thumbnail: url("c") })
+        await refusedAsChanged(stale)
+        expect(await pictures()).toBe(url("c"))
+        expect((await approve(await propose("catalog.products.update", { id, images: [url("d")] }))).status).toBe("executed")
+      })
+
       it("bulk price change: a price moved after the request is not overwritten", async () => {
         const made = await ok(owner(), "catalog.products.create", { title: "Dates", variants: [{ price: 2 }] })
         const product = await ok(owner(), "catalog.products.get", { id: made.data.id })

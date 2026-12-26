@@ -9,9 +9,9 @@
   "prohibited": "Intentionally prohibited"
  },
  "totals": {
-  "capabilities": 346,
+  "capabilities": 347,
   "assistant": {
-   "read_only": 147,
+   "read_only": 148,
    "direct": 86,
    "approval": 57,
    "disabled": 5,
@@ -24,7 +24,7 @@
    "approval": 0,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 235
+   "prohibited": 236
   }
  },
  "domains": [
@@ -400,7 +400,7 @@
   },
   {
    "domain": "website",
-   "read_only": 10,
+   "read_only": 11,
    "direct": 5,
    "approval": 5,
    "disabled": 0,
@@ -1665,7 +1665,7 @@
    "assistant": {
     "class": "direct",
     "rule": "write executes directly (audited, idempotent, dry_run)",
-    "note": "part needs approval: publishing a product"
+    "note": "part needs approval: publishing a product or changing the images of a published one"
    },
    "read_only": {
     "class": "prohibited",
@@ -5223,6 +5223,21 @@
     "class": "prohibited",
     "rule": "scope storefront:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
     "note": "Needs scope storefront:write"
+   }
+  },
+  {
+   "capability": "website.preview_render",
+   "tool": "website_preview_render",
+   "scope": "storefront:read",
+   "min_role": "manager",
+   "assistant": {
+    "class": "read_only",
+    "rule": "registry.action=read"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
+    "note": "Needs role manager"
    }
   },
   {

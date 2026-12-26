@@ -287,11 +287,18 @@ defineCapability({
   })),
 })
 
+/** A product's status and pictures, images in display order. The caller has checked that the product is in scope. */
+async function productPictures(ctx: { container: any }, id: string) {
+  const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product", fields: ["status", "thumbnail", "images.url", "images.rank"], filters: { id } })
+  const p: any = data[0]
+  return { status: p?.status as string | undefined, thumbnail: (p?.thumbnail ?? null) as string | null, images: [...(p?.images ?? [])].sort((a: any, b: any) => (a.rank ?? 0) - (b.rank ?? 0)).map((x: any) => x.url as string) }
+}
+
 defineCapability({
   name: "catalog.products.update",
   vendorAware: true,
   title: "Update a product",
-  description: "Updates title, description, Arabic texts, status (draft/published), thumbnail or categories of a product in the selected business. Prices are changed with catalog.prices.bulk_update. Publishing a draft by an AI assistant or integration only creates an approval request for a manager or owner.",
+  description: "Updates title, description, Arabic texts, status (draft/published), thumbnail or categories of a product in the selected business. Prices are changed with catalog.prices.bulk_update. Publishing a draft, or changing the images of a published product, by an AI assistant or integration only creates an approval request for a manager or owner.",
   action: "write",
   scope: "catalog:write",
   minRole: "operator",
@@ -308,15 +315,24 @@ defineCapability({
     category_ids: z.array(z.string()).max(10).optional(),
   }).strict(),
   // Publishing a draft shows its prices to customers (create-then-swap, MCP-S-02 review).
-  apiClientApproval: { reason: "publishing a product", when: async (ctx, i) => {
-    if (i.status !== "published") return false
+  apiClientApproval: { reason: "publishing a product or changing the images of a published one", when: async (ctx, i) => {
+    if (i.status === undefined && i.thumbnail === undefined && !i.images) return false
+    if (i.status === "draft") return false
     await assertScopedProduct(ctx, i.id)
-    const [p] = await ctx.container.resolve(Modules.PRODUCT).listProducts({ id: i.id }, { select: ["id", "status"], take: 1 })
-    return p?.status !== "published"
+    const [product] = await ctx.container.resolve(Modules.PRODUCT).listProducts({ id: i.id }, { select: ["id", "status"], take: 1 })
+    if (product?.status !== "published") return i.status === "published"
+    if (i.thumbnail === undefined && !i.images) return false
+    // Customers see a published product's pictures at once. Sending the current ones again changes nothing.
+    const p = await productPictures(ctx, i.id)
+    return (i.thumbnail !== undefined && i.thumbnail !== p.thumbnail) || (!!i.images && i.images.join("\n") !== p.images.join("\n"))
   } },
   // Publishing is approved for the product as it was: texts, images, categories, variants and their prices.
   approvalBinding: async (ctx, i) => {
-    if (i.status !== "published") return undefined
+    if (i.status !== "published") {
+      if (i.thumbnail === undefined && !i.images) return undefined
+      await assertScopedProduct(ctx, i.id)
+      return productPictures(ctx, i.id)
+    }
     await assertScopedProduct(ctx, i.id)
     const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product", fields: ["title", "handle", "description", "thumbnail", "metadata", "images.url", "categories.id", "options.title", "options.values.value", "variants.id", "variants.title", "variants.sku", "variants.options.value", "variants.options.option_id", "variants.prices.amount", "variants.prices.currency_code"], filters: { id: i.id } })
     const p: any = data[0]
@@ -327,7 +343,8 @@ defineCapability({
   },
   preview: async (ctx, input) => {
     await assertScopedProduct(ctx, input.id)
-    return { will_update: input }
+    const changesPictures = input.thumbnail !== undefined || !!input.images
+    return { will_update: input, ...(changesPictures ? { current: await productPictures(ctx, input.id) } : {}) }
   },
   handler: async (ctx, input) => {
     const c = ctx.container
