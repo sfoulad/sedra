@@ -14,7 +14,8 @@ import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
 import { MANDATORY_LIMIT_CODES, limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
 import { brandingContrastIssues } from "./apple-fm/contract"
 import { AI_SITE_KEYS, PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
-import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
+import { aiLinkIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
+import { contentError, contentIssues, legalIssues } from "./website-content"
 import { availabilityView, publishedStateOf } from "./website-availability"
 import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, presetOf, resolveSite, sedraBranding, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
@@ -220,6 +221,9 @@ export const issuesOf = (err: z.ZodError) => err.issues.slice(0, 50).map((x) => 
 /** `assisted_by` (additive, 2026-12-01): "on_device" | "cloud" | "template" | "manual" when AI or a template helped. */
 export type ChangedBy = { type: string; id: string; name?: string | null; channel?: string | null; assisted_by?: AssistedBy | null }
 
+/** Who made a capability's draft change. */
+export const changedBy = (ctx: any) => ({ type: ctx.actor.type === "api_client" ? "ai_assistant" : ctx.actor.type, id: ctx.actor.id, name: ctx.actor.name ?? null, channel: ctx.channel })
+
 export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy) {
   const site = await getSite(c, tenantId)
   if (ifRevision && ifRevision !== draftRevision(site.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(site.draft) })
@@ -228,6 +232,10 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   if (themeId) assertThemeSelectable(site, themeId)
   const merged = SiteConfig.safeParse({ ...site.draft, ...patch })
   if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", { ...(z.treeifyError(merged.error) as any), issues: issuesOf(merged.error) })
+  const automated = changedBy?.type === "ai_assistant" || changedBy?.type === "api_client" || isAiAssisted(changedBy?.assisted_by)
+  const issues = await contentIssues(c, tenantId, merged.data, [site.draft, site.published])
+  issues.push(...legalIssues(merged.data, site.published, { automated, current: site.draft }))
+  if (issues.length) throw contentError(issues)
   withIds(merged.data)
   const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
   const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) })
@@ -277,7 +285,7 @@ async function assertPublishAllowed(c: C, tenantId: string, site: any) {
  * publishing always means "show this to customers". A scheduled publish never does: it is refused (409
  * website_unpublished) and the job voids the schedule, so an offline website only comes back by a person's decision.
  */
-export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string }) {
+export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string }, trusted: unknown[] = []) {
   const site = await getSite(c, tenantId)
   if (expected && (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id)) {
     throw new FouladError("conflict", "The website draft changed after the publish was scheduled; nothing was published", { reason: "snapshot_changed" })
@@ -288,6 +296,9 @@ export async function publish(c: C, tenantId: string, actor: string, note?: stri
   const theme = themeOf(site.theme_id)!
   if (entCheck) await assertPublishAllowed(c, tenantId, site)
   const cfg = SiteConfig.parse(site.draft)
+  // Checked again at publish: a draft stored before these rules, or written by any other path, is held to them too.
+  const issues = [...(await contentIssues(c, tenantId, cfg, [site.published, ...trusted])), ...legalIssues(cfg, site.published)]
+  if (issues.length) throw contentError(issues, "conflict")
   const problems = checkCompat(theme, cfg, await activeModules(c, tenantId))
   if (problems.length) throw new FouladError("conflict", "The draft cannot be published", { problems })
   const svc = c.resolve(WEBSITE_MODULE)
@@ -306,8 +317,11 @@ export async function rollback(c: C, tenantId: string, version: number, actor: s
   const [v] = await svc.listWebsiteVersions({ tenant_id: tenantId, version }, { take: 1 })
   if (!v) throw new FouladError("not_found", "Version not found")
   const site = await getSite(c, tenantId)
+  const stripped = legalIssues(v.config, site.published)
+  if (stripped.length) throw contentError(stripped, "conflict")
   await writeSiteJson(c, site.id, { draft: v.config }, { theme_id: v.theme_id, theme_version: v.theme_version })
-  return publish(c, tenantId, actor, `rollback to version ${version}`)
+  // The restored version was published before, so its content is already accepted.
+  return publish(c, tenantId, actor, `rollback to version ${version}`, true, undefined, [v.config])
 }
 
 /* ------------------------------------------------------------------ availability: unpublish and republish */
@@ -998,7 +1012,10 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   // Mobile-first limits are advisory recommendations (warnings for everyone); only mandatory limit codes are errors for AI.
   for (const x of limitList) (ai && MANDATORY_LIMIT_CODES.has(x.code) && !isKept(x.pointer) ? issues : warnings).push(x)
   if (!issues.length) {
-    issues.push(...(await imageUrlIssues(c, tenantId, normalized, existing)))
+    // The same content rules update_draft and publish apply, so a dry run never accepts what they refuse.
+    const next = target === "site" ? { ...(draft ?? {}), ...normalized } : normalized
+    issues.push(...(await contentIssues(c, tenantId, next, existing)))
+    if (target === "site") issues.push(...legalIssues(next, row?.published, { automated: ai, current: draft }))
     if (ai) issues.push(...(await aiLinkIssues(c, tenantId, normalized)))
     issues.push(...(await referenceIssues({ container: c, tenantId, vendorId: scope.vendorId ?? null }, normalized)))
   }
