@@ -158,3 +158,11 @@ test("an Arabic query and a search result with RTL text and injection text round
   assert.deepEqual(seen[0].input, { query: "قهوة" })
   assert.equal(r.content.length, 1)
 })
+
+test("search and fetch state the minimum role Core declares, in the form every tool uses (acceptance MO5), within the description budget", () => {
+  const t = knowledgeTools([cap("knowledge.search", { min_role: "viewer" }), cap("knowledge.fetch", { min_role: "operator", scope: "orders:read" })])
+  const roleOf = (x) => (x.description.match(/minimum role: (viewer|operator|manager|owner)/) ?? [])[1]
+  assert.deepEqual(t.map(roleOf), ["viewer", "operator"])
+  assert.match(t[1].description, /Scope: orders:read; minimum role: operator\./)
+  for (const x of t) assert.ok(x.description.length < 2100)
+})
