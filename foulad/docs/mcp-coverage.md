@@ -616,14 +616,14 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | marketplace | `marketplace.vendors.set_status` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
 | media | `media.delete` | yes (`DELETE media/[id]`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
 | media | `media.get` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
-| media | `media.import_url` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
+| media | `media.import_url` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai, http:media-hardening |
 | media | `media.library.get` | yes (invoke) | yes | yes | viewer | - | - | - |
 | media | `media.library.search` | yes (invoke) | yes | yes | viewer | - | - | - |
 | media | `media.replace_in_draft` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, http:website-content-safety |
 | media | `media.search` | yes (`GET media`) | yes | yes | viewer | - | - | merchant-ai |
 | media | `media.unused` | yes (`POST media/cleanup/preview`) | yes | yes | viewer | - | - | merchant-ai |
 | media | `media.update` | yes (`PATCH media/[id]`, `POST media/[id]`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
-| media | `media.upload_url.create` | yes (`POST media`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
+| media | `media.upload_url.create` | yes (`POST media`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai, http:media-hardening |
 | media | `media.usage` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | memory | `memory.activity.list` | yes (invoke) | yes | yes | viewer | - | - | http:workspace-office-readiness |
 | memory | `memory.assignments.list` | yes (invoke) | yes | yes | viewer | - | - | - |
