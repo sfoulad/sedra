@@ -112,7 +112,7 @@ defineCapability({
 defineCapability({
   name: "campaigns.preview_link", title: "Preview a campaign",
   description: "Creates a private 24-hour link that shows the published website with this campaign's overlay, whatever its dates, so the owner can check it on mobile and desktop in English and Arabic before scheduling.",
-  action: "write", minRole: "manager", ...common,
+  action: "write", minRole: "manager", ...writes,
   input: z.object({ id: z.string().max(60) }).strict(),
   handler: async (ctx, i) => {
     const t = await campaignPreviewToken(ctx.container, ctx.tenantId!, i.id)

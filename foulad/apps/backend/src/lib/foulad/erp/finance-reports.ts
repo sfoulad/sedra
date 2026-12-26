@@ -1,4 +1,6 @@
+import { MathBN } from "@medusajs/framework/utils"
 import { FouladError } from "../errors"
+import { currencyDecimals } from "../money-precision"
 import { erpBusinessOf } from "./business"
 import { ERP_REPORTS_NEEDING_FROM, erpGatewayConfig, erpReport, type ErpGatewayConfig, type ErpReportName, type ErpReportRequest, type ErpSendOptions } from "./client"
 import { erpEligible } from "./outbox"
@@ -101,11 +103,23 @@ export function resolveReportDates(input: Pick<FinanceReportInput, "period" | "f
   return { from: needsFrom ? from : null, to, preset }
 }
 
-/** ERP returns amounts as numbers to 3 decimals; Core returns every one of them as a decimal string (BHD has 3 decimals). */
-export function decimalize(value: unknown, counts: ReadonlySet<string> = NO_COUNTS): unknown {
-  if (typeof value === "number") return Number.isFinite(value) ? value.toFixed(3) : null
-  if (Array.isArray(value)) return value.map((v) => decimalize(v, counts))
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, typeof v === "number" && counts.has(k) ? v : decimalize(v, counts)]))
+/**
+ * Decimals of the amounts of a report. The ERP contract (docs/contracts/erp-finance-reports.md) is "every amount is a decimal
+ * string with 3 decimals" for a BHD ledger, and the ledger is BHD only today, so a BHD report (and a report that names no
+ * currency) keeps exactly 3. Any other report currency uses its own minor units (USD 2, JPY 0, KWD 3), so a non-BHD ledger
+ * is never shown with invented digits.
+ */
+export const reportDecimals = (currency: unknown): number =>
+  typeof currency === "string" && currency.trim() !== "" && currency.trim().toLowerCase() !== "bhd" ? currencyDecimals(currency) : 3
+
+/**
+ * ERP returns amounts as JSON numbers; Core returns every one of them as a decimal string with the report currency's
+ * decimals (`decimals`, default 3 = BHD). Rounded exactly (decimal, half away from zero), not through a binary float.
+ */
+export function decimalize(value: unknown, counts: ReadonlySet<string> = NO_COUNTS, decimals = 3): unknown {
+  if (typeof value === "number") return Number.isFinite(value) ? MathBN.convert(value).toFixed(decimals, 4) : null
+  if (Array.isArray(value)) return value.map((v) => decimalize(v, counts, decimals))
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, typeof v === "number" && counts.has(k) ? v : decimalize(v, counts, decimals)]))
   return value
 }
 const NO_COUNTS: ReadonlySet<string> = new Set()
@@ -193,9 +207,9 @@ export async function runFinanceReport(c: any, tenantId: string, input: FinanceR
   const r = await erpReport(b.cfg, b.erpBusinessId, req, opts.send)
   switch (r.kind) {
     case "ok": {
-      const data = decimalize(Object.fromEntries(Object.entries(r.report).filter(([k]) => !OMIT.has(k))), input.report === "vat_return" ? VAT_RETURN_COUNTS : reportPlainKeys(input.report)) as Record<string, unknown>
-      if (input.report === "suppliers") maskSupplierContacts(data)
       const currency = typeof r.report.currency === "string" ? r.report.currency : null
+      const data = decimalize(Object.fromEntries(Object.entries(r.report).filter(([k]) => !OMIT.has(k))), input.report === "vat_return" ? VAT_RETURN_COUNTS : reportPlainKeys(input.report), reportDecimals(currency)) as Record<string, unknown>
+      if (input.report === "suppliers") maskSupplierContacts(data)
       return {
         available: true, status: "beta", source: "erp", report: input.report, currency, period, data,
         ...(reportNotes(input.report) ? { notes: reportNotes(input.report)! } : {}),

@@ -208,11 +208,11 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-349 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+351 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
-| (no module gate) | 255 | 30 | 57 |
+| (no module gate) | 257 | 30 | 57 |
 | (platform administration) | 3 | 0 | 1 |
 | commerce.physical | 52 | 1 | 9 |
 | devices.vending | 3 | 0 | 0 |
@@ -1202,7 +1202,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-186 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+188 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1367,6 +1367,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SEDRA_REGISTRY_EDGE` | Onboarding | kill_switch | on when EDGE_API_KEY is set | owner (Railway variable, redeploy) | Edge registry lookups on when EDGE_API_KEY is set; the value disabled turns them off. |
 | `SEDRA_REPORT_MAX_ORDERS` | Reporting | config | unset | owner (Railway variable, redeploy) | Report row ceiling (default 20,000). |
 | `SEDRA_REPORT_PAUSE_MS` | Reporting | config | unset | owner (Railway variable, redeploy) | Pause between report pages. |
+| `SEDRA_REPORT_ROW_CAP` | Reporting | config | unset | owner (Railway variable, redeploy) | Orders read per currency for a vendor seat report (default 1,000); more declares the report incomplete (null totals). Business reports aggregate in SQL and ignore it. |
 | `SEDRA_RETENTION_HOLD` | Retention | activation | no hold (unset) | owner (Railway variable, redeploy) | Pauses closures and purge platform-wide (a legal or security hold). |
 | `SEDRA_SECRETS_KEY` | Platform | secret | unset | owner (Railway variable, redeploy) | Key that encrypts stored provider credentials. |
 | `SEDRA_SECRETS_KEY_ID` | Platform | config | unset | owner (Railway variable, redeploy) | Id of the active secrets key. |
@@ -1383,6 +1384,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SETUP_TENANT_ID` | Accounting (ERP) | script | unset | owner (Railway variable, redeploy) | Accounting setup migration script: tenant. |
 | `TAP_API_URL` | Payments | config | unset | owner (Railway variable, redeploy) | Tap API base URL override. |
 | `VITE_BACKEND_URL` | Platform | config | unset | owner (Railway variable, redeploy) | Admin build backend URL. |
+| `WEBSITE_STUDIO_QA_BUSINESSES` | Website | config | unset | owner (Railway variable, redeploy) | Website Studio allowlist of synthetic test businesses (handles or ids). Unset: off for everyone. |
 
 ## 10. Preserved from retired draft PR #203
 
