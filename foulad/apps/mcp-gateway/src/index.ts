@@ -13,8 +13,9 @@ import { WORKSPACE_RESOURCE, hasWorkspace, serverInstructions } from "./workspac
 import { OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider"
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
 import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toolSetSignature, toToolResult } from "./tools"
+import { callKnowledgeTool, listCapabilityTools } from "./knowledge-tools"
 import { GATEWAY_ERRORS, OUTPUT_SCHEMA } from "./tool-output"
-import { validTenantArg } from "./tool-args"
+import { preflight } from "./tool-args"
 
 /** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
@@ -218,7 +219,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const cat = await this.catalog(await this.auth(extra), true)
       await this.ctx.storage.put(LISTED_TOOLS_KEY, toolSetSignature(cat.capabilities))
       // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
-      const tools = [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any[]
+      const tools = [...GATEWAY_TOOLS, ...listCapabilityTools(mcpCapabilities(cat.capabilities).map(toMcpTool), cat.capabilities)] as any[]
       // MCP Apps: only for a client that declared the extension (or WIDGETS=always); otherwise the list is unchanged.
       return { tools: (await this.widgetsOn()) ? tools.map((t) => withWidgetMeta(t, WIDGET_ASSETS)) : tools } as any
     })
@@ -228,9 +229,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const name = req.params.name
       const args = (req.params.arguments ?? {}) as Record<string, any>
       const rl = await this.env.RATE_LIMITER.limit({ key: a.props.actorId ?? "anon" })
-      if (!rl.success) return toToolResult(GATEWAY_ERRORS.rate_limited(), false)
-      // tenant must be a plain string (a NUL byte, array or object is a clean invalid_input, never a 500 from Core).
-      if (args.tenant != null && !validTenantArg(args.tenant)) return toToolResult(GATEWAY_ERRORS.invalid_input("tenant must be a business handle or id (a short plain string)"), false)
+      const refused = preflight(rl.success, args)
+      if (refused) return toToolResult(refused, false)
 
       if (name === "current_business") return toToolResult({ ok: true, status: "success", data: { tenant: this.state.tenant } }, false)
       if (name === "select_business") {
@@ -243,6 +243,9 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       }
 
       const cat = await this.catalog(a)
+      // Deep-research tools `search` and `fetch` (knowledge-tools.ts): bare JSON result, business chosen like select_business does.
+      const knowledge = await callKnowledgeTool(name, args, { capabilities: cat.capabilities, selected: this.state.tenant, memberships: cat.actor.memberships, invoke: (c, body) => a.api.invoke(c, body) })
+      if (knowledge) return knowledge as any
       // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
       // Platform-only capabilities do not exist over MCP. Human-only ones are refused below without reaching Core (defence in
       // depth). A listed-but-unusable tool still goes to Core, which answers with the exact reason.
