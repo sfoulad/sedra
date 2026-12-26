@@ -162,9 +162,17 @@ function defaultConfig(t: any, theme: Theme): SiteConfigT {
  * survive), so draft and published configurations are written as whole documents.
  */
 const JSON_COLS = new Set(["draft", "published", "draft_changed_by"])
-export async function writeSiteJson(c: C, siteId: string, cols: { draft?: unknown; published?: unknown }, rest: Record<string, unknown> = {}) {
+export async function writeSiteJson(c: C, siteId: string, cols: { draft?: unknown; published?: unknown }, rest: Record<string, unknown> = {}, expectedDraft?: unknown) {
   const pg = c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
-  const json: Record<string, unknown> = { ...cols }
+  // Compare and swap: a revision checked a moment ago is not enough when two edits are saved at the same time.
+  if (expectedDraft !== undefined && cols.draft !== undefined) {
+    const r = await pg.raw(`update foulad_website set draft = ?::jsonb, updated_at = now() where id = ? and draft = ?::jsonb`, [JSON.stringify(cols.draft), siteId, JSON.stringify(expectedDraft)])
+    if (r.rowCount === 0) {
+      const [now] = await c.resolve(WEBSITE_MODULE).listWebsites({ id: siteId }, { take: 1 })
+      throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(now?.draft) })
+    }
+  }
+  const json: Record<string, unknown> = expectedDraft !== undefined ? { published: cols.published } : { ...cols }
   if ("draft_changed_by" in rest) { json.draft_changed_by = rest.draft_changed_by; delete rest.draft_changed_by }
   for (const [k, v] of Object.entries(json)) if (v !== undefined && JSON_COLS.has(k)) await pg.raw(`update foulad_website set "${k}" = ?::jsonb, updated_at = now() where id = ?`, [v === null ? null : JSON.stringify(v), siteId])
   if (Object.keys(rest).length) await c.resolve(WEBSITE_MODULE).updateWebsites({ id: siteId, ...rest })
@@ -239,6 +247,18 @@ export type ChangedBy = { type: string; id: string; name?: string | null; channe
 export const changedBy = (ctx: any) => ({ type: ctx.actor.type === "api_client" ? "ai_assistant" : ctx.actor.type, id: ctx.actor.id, name: ctx.actor.name ?? null, channel: ctx.channel })
 
 export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy) {
+  // Without if_revision a caller accepts being applied to the latest draft: if another edit is saved in between, merge
+  // again on top of it, so edits to other keys are never silently lost.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await saveDraft(c, tenantId, patch, themeId, ifRevision, changedBy)
+    } catch (e: any) {
+      if (ifRevision || e?.details?.reason !== "revision_conflict" || attempt >= 8) throw e
+    }
+  }
+}
+
+async function saveDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy) {
   const site = await getSite(c, tenantId)
   if (ifRevision && ifRevision !== draftRevision(site.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(site.draft) })
   const theme = themeOf(themeId ?? site.theme_id)
@@ -254,7 +274,7 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   if (issues.length) throw contentError(issues)
   withIds(merged.data)
   const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
-  const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) })
+  const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) }, site.draft)
   return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
 }
 

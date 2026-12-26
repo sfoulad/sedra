@@ -216,7 +216,7 @@
     if (method === "ui/notifications/tool-input") I.setTenant((params.arguments || {}).tenant)
     // The tool that opened the studio finished: read the draft through the studio's own call.
     if (method === "ui/notifications/tool-result") start()
-    if (method === "ui/notifications/host-context-changed") { var before = studio.lang + host.displayMode; context(params); if (started && before !== studio.lang + host.displayMode) render() }
+    if (method === "ui/notifications/host-context-changed") { var before = studio.lang + host.displayMode; context(params); if (started && before !== studio.lang + host.displayMode) { render(); updatePanels() } }
   })
 
   function boot() {

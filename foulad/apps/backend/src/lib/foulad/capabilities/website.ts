@@ -251,7 +251,7 @@ defineCapability({
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
     const v = await templateOutcome(ctx, p)
     if (!v.valid) throw new FouladError("invalid_input", "The template did not pass validation", { reason: "draft_validation_failed", issues: v.issues, warnings: v.warnings })
-    const r = await updateDraft(ctx.container, ctx.tenantId!, v.normalized_patch as any, p.theme_id !== before.theme_id ? p.theme_id : undefined, i.if_revision, { ...changedBy(ctx), assisted_by: "template" })
+    const r = await updateDraft(ctx.container, ctx.tenantId!, v.normalized_patch as any, p.theme_id !== before.theme_id ? p.theme_id : undefined, i.if_revision ?? draftRevision(before.draft), { ...changedBy(ctx), assisted_by: "template" })
     return { theme_id: p.theme_id, facts_used: p.facts_used, sections: p.draft.home.sections.map((x: any) => x.type), warnings: r.warnings, draft_revision: r.revision }
   },
 })

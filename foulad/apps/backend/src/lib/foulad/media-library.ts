@@ -233,21 +233,29 @@ export async function deleteUnusedAsset(c: C, tenantId: string, id: string) {
 /**
  * Replaces one image URL by another in every image field of the website DRAFT that holds exactly that URL (published
  * site unchanged until publish). Only image values change; the result goes through updateDraft like any other edit.
+ * An edit saved in between is never overwritten: the replacement starts again on the newer draft.
  */
 export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string, changedBy: ChangedBy, ifRevision?: string | null) {
-  const [site] = await svc(c).listWebsites({ tenant_id: tenantId }, { take: 1 })
-  if (!site) throw new FouladError("not_found", "No website yet")
-  const rev = draftRevision(site.draft)
-  // Compare-and-swap (WS-04): a caller that read the draft earlier passes its revision; a concurrent edit is never overwritten.
-  if (ifRevision && ifRevision !== rev) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: rev })
-  const draft = JSON.parse(JSON.stringify(site.draft))
-  const found = imageUrls(draft).filter((f) => f.url === fromUrl)
-  if (!found.length) return { replaced: 0 }
-  // The logo and favicon belong to the business profile for automated changes, as in website.update_draft.
-  const automated = changedBy.type === "ai_assistant" || isAiAssisted(changedBy.assisted_by)
-  const owned = automated ? found.filter((f) => f.path[0] === "branding" && (PROFILE_OWNED_BRANDING_KEYS as readonly string[]).includes(String(f.path[1]))) : []
-  if (owned.length) throw contentError(owned.map((f) => ({ pointer: "/" + f.path.join("/"), code: "profile_owned_key", message: `${f.path.join(".")} belongs to the business profile. Change it with business.profile.update` })))
-  for (const f of found) f.path.slice(0, -1).reduce((v: any, k) => v[k], draft)[f.path[f.path.length - 1]] = toUrl
-  await updateDraft(c, tenantId, draft, undefined, rev, changedBy)
-  return { replaced: found.length }
+  for (let attempt = 1; ; attempt++) {
+    const [site] = await svc(c).listWebsites({ tenant_id: tenantId }, { take: 1 })
+    if (!site) throw new FouladError("not_found", "No website yet")
+    const rev = draftRevision(site.draft)
+    // Compare-and-swap (WS-04): a caller that read the draft earlier passes its revision; a concurrent edit is never overwritten.
+    if (ifRevision && ifRevision !== rev) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: rev })
+    const draft = JSON.parse(JSON.stringify(site.draft))
+    const found = imageUrls(draft).filter((f) => f.url === fromUrl)
+    if (!found.length) return { replaced: 0 }
+    // The logo and favicon belong to the business profile for automated changes, as in website.update_draft.
+    const automated = changedBy.type === "ai_assistant" || isAiAssisted(changedBy.assisted_by)
+    const owned = automated ? found.filter((f) => f.path[0] === "branding" && (PROFILE_OWNED_BRANDING_KEYS as readonly string[]).includes(String(f.path[1]))) : []
+    if (owned.length) throw contentError(owned.map((f) => ({ pointer: "/" + f.path.join("/"), code: "profile_owned_key", message: `${f.path.join(".")} belongs to the business profile. Change it with business.profile.update` })))
+    for (const f of found) f.path.slice(0, -1).reduce((v: any, k) => v[k], draft)[f.path[f.path.length - 1]] = toUrl
+    try {
+      await updateDraft(c, tenantId, draft, undefined, rev, changedBy)
+      return { replaced: found.length }
+    } catch (e: any) {
+      // Without if_revision a concurrent edit means start again on the newer draft; with it the caller must reread.
+      if (ifRevision || e?.details?.reason !== "revision_conflict" || attempt >= 8) throw e
+    }
+  }
 }
