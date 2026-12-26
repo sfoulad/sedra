@@ -33,7 +33,21 @@ export const APP_CURRENCY_REPORTS_HEADER = "x-sedra-currency-reports"
 
 /** No header (every build up to 114): the temporary legacy handling in currency-reports.ts applies. */
 export function clientReadsCurrencyReports(headers: Headers | undefined): boolean {
-  return one((headers ?? {})[APP_CURRENCY_REPORTS_HEADER]).trim().toLowerCase() === "grouped"
+  return reportHeaderValue(headers) !== null
+}
+
+/** The normalised header value when it is exactly `grouped` or `grouped, completeness`; anything else is not an opt-in. */
+const reportHeaderValue = (headers: Headers | undefined): "grouped" | "grouped,completeness" | null => {
+  const v = one((headers ?? {})[APP_CURRENCY_REPORTS_HEADER]).trim().toLowerCase().replace(/\s*,\s*/g, ",")
+  return v === "grouped" || v === "grouped,completeness" ? v : null
+}
+
+/**
+ * `X-Sedra-Currency-Reports: grouped, completeness`: the build also reads `completeness` (null money and `partial_*` fields
+ * of an incomplete report). Builds that send only `grouped` do not, and are never shown an incomplete report's figures.
+ */
+export function clientReadsCompleteness(headers: Headers | undefined): boolean {
+  return reportHeaderValue(headers) === "grouped,completeness"
 }
 
 /**

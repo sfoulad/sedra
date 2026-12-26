@@ -33,11 +33,11 @@ export function orderView(o: any) {
   }
 }
 
-export async function listTenantOrders(ctx: any, filters: Record<string, any>, take = 50, skip = 0, fields = ORDER_FIELDS) {
+export async function listTenantOrders(ctx: any, filters: Record<string, any>, take = 50, skip = 0, fields = ORDER_FIELDS, sharesIn?: Map<string, any> | null) {
   const scIds = await TenantScope.salesChannelIds(ctx.container, ctx.tenantId)
   if (!scIds.length) return { rows: [], count: 0 }
   // Marketplace vendors only see orders containing their products, and only their own lines and amounts.
-  const shares = await vendorOrderShares(ctx)
+  const shares = sharesIn !== undefined ? sharesIn : await vendorOrderShares(ctx)
   const f: Record<string, any> = { ...filters, sales_channel_id: scIds, is_draft_order: false }
   if (shares) {
     const mine = [...shares.keys()]

@@ -1,4 +1,4 @@
-import { allPages } from "./currency-totals"
+import { boundedPages } from "./currency-totals"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import TenantProductLink from "../../links/tenant-product"
 import TenantSalesChannelLink from "../../links/tenant-sales-channel"
@@ -138,16 +138,23 @@ export async function assertScopedProduct(ctx: { container: Container; tenantId:
 }
 
 /** order_id -> vendor share, for the caller's vendor. Null when the caller is not vendor-scoped. */
-export async function vendorOrderShares(ctx: { container: Container; tenantId: string | null; vendorId?: string | null }) {
+export async function vendorOrderShares(ctx: { container: Container; tenantId: string | null; vendorId?: string | null }): Promise<(Map<string, any> & { truncated?: boolean }) | null> {
   if (!ctx.vendorId) return null
   const mk = ctx.container.resolve(MARKETPLACE_MODULE)
-  const rows = await allPages<any>((skip, take) => mk.listVendorOrders({ tenant_id: ctx.tenantId, vendor_id: ctx.vendorId }, { skip, take, order: { created_at: "DESC", id: "DESC" } }))
-  return new Map<string, any>(rows.map((r: any) => [r.order_id, r]))
+  // Bounded and de-duplicated (boundedPages): `truncated` is set on the map when the vendor has more shares than the cap.
+  const { rows, truncated } = await boundedPages<any>((skip, take) => mk.listVendorOrders({ tenant_id: ctx.tenantId, vendor_id: ctx.vendorId }, { skip, take, order: { created_at: "DESC", id: "DESC" } }))
+  return Object.assign(new Map<string, any>(rows.map((r: any) => [r.order_id, r])), { truncated })
 }
 
 export async function assertScopedOrder(ctx: { container: Container; tenantId: string | null; vendorId?: string | null }, orderId: string) {
   const o = await TenantScope.assertOrder(ctx.container, ctx.tenantId!, orderId)
   const shares = await vendorOrderShares(ctx)
+  if (shares && !shares.has(orderId) && shares.truncated) {
+    // The capped share map may not hold an older order: look the share up directly instead of failing closed on a gap.
+    const mk = ctx.container.resolve(MARKETPLACE_MODULE)
+    const [own] = await mk.listVendorOrders({ tenant_id: ctx.tenantId, vendor_id: ctx.vendorId, order_id: orderId }, { take: 1 })
+    if (own) return o
+  }
   if (shares && !shares.has(orderId)) throw new FouladError("not_found", `Order ${orderId} not found in this business`)
   return o
 }

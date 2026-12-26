@@ -3,7 +3,9 @@ import { stockAttention } from "../catalog-extras"
 import { z } from "zod"
 import { ThemeTokens } from "../theme"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { Sum, currencyKey, allPages } from "../currency-totals"
+import { Sum, currencyKey, isKnownCurrency } from "../currency-totals"
+import { boundedPeriodOrders } from "../report-reads"
+import { salesSummaryFromDb } from "../sales-aggregates"
 import { compareRow, summariseSales } from "../currency-reports"
 import { createCampaignsWorkflow, createPromotionsWorkflow, deleteCampaignsWorkflow, updateCampaignsWorkflow, updatePromotionsStatusWorkflow, updatePromotionsWorkflow } from "@medusajs/medusa/core-flows"
 import { assertDeletable, assertWindow, iso, parseInstant, scheduleState, widensDiscount, windowOf } from "../promotion-schedule"
@@ -251,9 +253,12 @@ defineCapability({
 /* ---------------- Reports ---------------- */
 
 async function salesSummary(ctx: any, from: Date, to: Date) {
-  // Every order of the period: a currency sold only in older orders must still be seen (currency-reports.ts).
-  const rows = await allPages<any>(async (skip, take) => (await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lte: to.toISOString() } }, take, skip, ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "payment_collections.refunded_amount"])).rows)
-  return summariseSales(rows, from, to)
+  // A business: exact SQL aggregates over the whole period (sales-aggregates.ts), no row cap, never a partial figure.
+  if (!ctx.vendorId) return salesSummaryFromDb(ctx, from, to)
+  // A vendor seat sees its own order SHARES (amounts from the share, items filtered to its own): that path reads the newest
+  // orders of each currency under a cap and DECLARES the result incomplete (null totals, partial_*) when the cap is hit.
+  const read = await boundedPeriodOrders(ctx, { from, to, fields: ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "payment_collections.refunded_amount"] })
+  return summariseSales(read.rows, from, to, read)
 }
 
 const period = z.object({
@@ -266,7 +271,7 @@ defineCapability({
   name: "reports.sales_summary",
   vendorAware: true,
   title: "Sales summary",
-  description: "Revenue, refunds, net revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Refunds are attributed to the order's date. Amounts are exact decimal strings per currency in `currencies` (BHD has 3 decimals, USD/SAR 2); orders in different currencies are never added together. The legacy single-total fields (revenue, refunded, net_revenue, average_order_value, currency_code, by_day revenue, top_products) are filled only when one currency is present; with several, `mixed_currency` is true and they are null. No exchange-rate conversion is applied.",
+  description: "Revenue, refunds, net revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Refunds are attributed to the order's date. Amounts are exact decimal strings per currency in `currencies` (BHD has 3 decimals, USD/SAR 2); orders in different currencies are never added together. The legacy single-total fields (revenue, refunded, net_revenue, average_order_value, currency_code, by_day revenue, top_products) are filled only when one currency is present; with several, `mixed_currency` is true and they are null. No exchange-rate conversion is applied. A business is totalled exactly over the whole period in the database (completeness \"complete\"); figures that cannot be exact (a vendor seat past its read cap, orders without totals) come back completeness \"incomplete\" with null money fields and partial_* values: never treat those as totals.",
   action: "read",
   scope: "reports:read",
   minRole: "viewer",
@@ -306,6 +311,9 @@ defineCapability({
   },
 })
 
+/** Businesses compared in one call; more makes the comparison incomplete (`completeness_reason: business_list_cap`). */
+const COMPARE_BUSINESS_CAP = 100
+
 defineCapability({
   name: "reports.compare_businesses",
   title: "Compare business performance",
@@ -318,7 +326,10 @@ defineCapability({
   handler: async (ctx, input) => {
     const { from, to } = range(input)
     const svc = ctx.container.resolve(TENANT_MODULE)
-    const tenants = await svc.listTenants(ctx.actor.platformAdmin ? {} : { id: Object.keys(ctx.actor.memberships) }, { take: 100 })
+    // One more than the cap tells whether the list is whole; businesses beyond the cap make the whole comparison incomplete (never a silent cut).
+    const found = await svc.listTenants(ctx.actor.platformAdmin ? {} : { id: Object.keys(ctx.actor.memberships) }, { take: COMPARE_BUSINESS_CAP + 1, order: { id: "ASC" } })
+    const listTruncated = found.length > COMPARE_BUSINESS_CAP
+    const tenants = found.slice(0, COMPARE_BUSINESS_CAP)
     const out: any[] = []
     for (const t of tenants) {
       if (!hasRole(ctx.actor, t.id, "viewer") || !hasScope(ctx.actor, "reports:read")) continue
@@ -328,19 +339,24 @@ defineCapability({
       const s = await salesSummary({ ...ctx, tenantId: t.id, vendorId: vendorScopeIn(ctx.actor, t.id) }, from, to)
       out.push(compareRow(t, s))
     }
-    const comparable = out.every((b) => !b.mixed_currency) && new Set(out.map((b) => currencyKey(b.currency_code))).size <= 1
-    const totalsBy = new Map<string, { currency_code: string; businesses: number; orders: number; revenue: Sum }>()
+    const comparable = out.every((b) => !b.mixed_currency && b.completeness !== "incomplete") && out.every((b) => isKnownCurrency(b.currency_code)) && new Set(out.map((b) => currencyKey(b.currency_code))).size <= 1
+    const totalsBy = new Map<string, { currency_code: string; businesses: number; orders: number; revenue: Sum; incomplete: boolean }>()
     for (const b of out) for (const c of b.currencies) {
       const k = currencyKey(c.currency_code)
-      const a = totalsBy.get(k) ?? { currency_code: c.currency_code, businesses: 0, orders: 0, revenue: new Sum() }
-      a.businesses++; a.orders += c.orders; a.revenue.add(c.revenue)
+      const a = totalsBy.get(k) ?? { currency_code: c.currency_code, businesses: 0, orders: 0, revenue: new Sum(), incomplete: false }
+      a.businesses++; a.orders += c.orders
+      // An incomplete business has no revenue figure (null): the total of that currency is then unknown, never a partial sum.
+      if (c.partial === true || c.revenue === null) a.incomplete = true; else a.revenue.add(c.revenue)
       totalsBy.set(k, a)
     }
     // Sorting by revenue is only meaningful when every business reports the same single currency; otherwise by orders.
     const sorted = comparable ? out.sort((a, b) => Number(b.revenue) - Number(a.revenue)) : out.sort((a, b) => b.orders - a.orders)
     return {
       period: { from, to }, businesses: sorted, sorted_by: comparable ? "revenue" : "orders",
-      totals_by_currency: [...totalsBy.values()].sort((a, b) => currencyKey(a.currency_code).localeCompare(currencyKey(b.currency_code))).map((a) => ({ currency_code: a.currency_code, businesses: a.businesses, orders: a.orders, revenue: a.revenue.format(a.currency_code) })),
+      totals_by_currency: [...totalsBy.values()].sort((a, b) => currencyKey(a.currency_code).localeCompare(currencyKey(b.currency_code))).map((a) => ({ currency_code: a.currency_code, businesses: a.businesses, orders: a.orders, revenue: a.incomplete || listTruncated ? null : a.revenue.format(a.currency_code), ...(a.incomplete || listTruncated ? { completeness: "incomplete" } : {}) })),
+      completeness: (listTruncated ? "incomplete" : "complete") as "complete" | "incomplete",
+      truncated: listTruncated,
+      ...(listTruncated ? { completeness_reason: "business_list_cap", businesses_listed: COMPARE_BUSINESS_CAP } : {}),
       note: "Revenue is not currency-converted between businesses; totals are per currency and never added across currencies.",
     }
   },
