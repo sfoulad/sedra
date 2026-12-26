@@ -129,7 +129,8 @@ function wrongRefusal(cat, tenantId, name, error) {
   if (!cap) return error?.code === "not_found" ? null : `expected not_found, got ${got}`
   if (cap.human_only) return error?.details?.reason === "human_only" ? null : `expected human_only, got ${got}`
   if (!cat.actor.scopes.includes(cap.scope)) return error?.code === "forbidden" && error.message === `Missing scope ${cap.scope}` ? null : `expected missing scope ${cap.scope}, got ${got}`
-  if (RANK[cat.actor.memberships[tenantId]] < RANK[cap.min_role]) return error?.code === "tenant_forbidden" ? null : `expected tenant_forbidden, got ${got}`
+  if (cat.actor.scopes.every((s) => s.endsWith(":read"))) return error?.details?.reason === "read_only_connection" ? null : `expected read_only_connection, got ${got}`
+  if (RANK[cat.actor.memberships[tenantId]] < Math.max(RANK[cap.min_role], RANK.operator)) return error?.code === "tenant_forbidden" ? null : `expected tenant_forbidden, got ${got}`
   return error?.code === "tenant_forbidden" || error?.details?.reason === "missing_permission" ? null : `expected a role or permission refusal, got ${got}`
 }
 

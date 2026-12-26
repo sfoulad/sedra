@@ -3896,6 +3896,7 @@
      "support.reply",
      "support.manage",
      "customers.manage",
+     "customers.notes",
      "vat.manage"
     ]
    },

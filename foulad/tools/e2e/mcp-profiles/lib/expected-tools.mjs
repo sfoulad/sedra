@@ -40,8 +40,12 @@ export function whyNotListed(cap, conn, { flags = null } = {}) {
   if (cap.feature && !flagOn) return { class: "feature_disabled", detail: `release flag ${cap.feature} is off` }
   if (cap.human_only) return { class: "human_only", detail: "reserved for signed-in people" }
   if (!conn.scopes.includes(cap.scope)) return { class: "missing_scope", detail: `needs scope ${cap.scope}` }
+  const write = cap.action !== "read"
+  if (write && conn.scopes.every((s) => s.endsWith(":read"))) return { class: "read_only_connection", detail: "a connection with only read scopes never changes anything" }
   if (cap.tenant_scoped) {
-    const floor = cap.machine_access && cap.machine_min_role && ROLE_RANK[cap.machine_min_role] > ROLE_RANK[cap.min_role] ? cap.machine_min_role : cap.min_role
+    const declared = cap.machine_access && cap.machine_min_role && ROLE_RANK[cap.machine_min_role] > ROLE_RANK[cap.min_role] ? cap.machine_min_role : cap.min_role
+    // A credential never changes anything from the viewer role.
+    const floor = write && ROLE_RANK[declared] < ROLE_RANK.operator ? "operator" : declared
     if (ROLE_RANK[conn.role] < ROLE_RANK[floor]) return { class: "role_too_low", detail: `needs role ${floor}, connection role is ${conn.role}` }
   }
   if (cap.permission && !cap.machine_access && !cap.human_approval && !cap.listed_though_refused) return { class: "people_permission", detail: `needs the people permission ${cap.permission}, which machines never hold` }
