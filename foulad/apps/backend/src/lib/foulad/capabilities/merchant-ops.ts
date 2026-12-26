@@ -54,7 +54,7 @@ defineCapability({
 defineCapability({
   name: "customers.search",
   title: "Search customers",
-  description: "Searches this business's customers (name or email; people only, AI assistants cannot search by name, email or phone) with spending and activity, for segmentation (for example repeat buyers or customers who have not ordered for a while). For AI assistants names and contact details are withheld (has_email and has_phone say whether they exist).",
+  description: "Searches this business's customers (name, email, company or CR number; phone and VAT number match for owners and managers only; people only, AI assistants cannot search by name, email or phone) with spending and activity, for segmentation (for example repeat buyers or customers who have not ordered for a while). For AI assistants names and contact details are withheld (has_email and has_phone say whether they exist).",
   action: "read", scope: "customers:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({
     q: z.string().max(100).optional(),
@@ -82,7 +82,7 @@ defineCapability({
   name: "customers.notes.update",
   title: "Update customer notes",
   description: "Replaces the business's private notes about a customer (visible to this business's team only). Marketing consent can only be given by the customer and is not changed here.",
-  action: "write", scope: "customers:read", minRole: "operator", permission: "customers.manage", tenantScoped: true, returnsUntrustedContent: true,
+  action: "write", scope: "customers:write", minRole: "operator", permission: "customers.notes", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ customer_id: z.string().min(3).max(64), notes: z.string().max(2000).nullable() }).strict(),
   preview: async (ctx, i) => { await assertRecordWritable(ctx.container, ctx.tenantId!, i.customer_id); return { will_set_notes_for: i.customer_id } },
   handler: async (ctx, i) => {
@@ -97,7 +97,7 @@ defineCapability({
   name: "customers.relationship.set",
   title: "Block, unblock or withdraw consent for a customer",
   description: "Blocks or unblocks a customer of this business (status blocked or active), withdraws their marketing consent (marketing_consent false) or sets which channels this business may use (communication_preferences). A reason code is required to block or withdraw consent. Giving marketing consent is only ever the customer's own action and is refused here (consent_customer_only). Blocking is ENFORCED by Core for this business only: the customer can place no new order, booking, checkout or payment with it (403, details.reason customer_blocked), while history, existing orders, refunds, disputes and support continue, other businesses are unaffected and unblocking restores everything. Marketing consent withdrawal and channel settings are only RECORDED: no sender reads them yet. Channels can only be switched off by staff. A customer who asked for erasure cannot be changed (customer_erased). Private to this business; needs the customers.manage permission (default manager). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Audited with field names and the reason code. Supports dry_run.",
-  action: "write", scope: "customers:read", minRole: "manager", permission: "customers.manage", humanApproval: true, tenantScoped: true, returnsUntrustedContent: true,
+  action: "write", scope: "customers:write", minRole: "manager", permission: "customers.manage", humanApproval: true, tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({
     customer_id: z.string().min(3).max(64),
     status: z.enum(["active", "blocked"]).optional(),
@@ -128,7 +128,7 @@ defineCapability({
   name: "customers.kind.set",
   title: "Classify a customer",
   description: "Sets whether a customer of this business is retail, business or both, and optionally the company details this business holds for it (company name, CR number, VAT number, billing address, payment terms). The same customer keeps one identity: enabling a retail customer for business use creates no second profile and moves no personal transactions to the company. Details are private to this business. Owners and managers only. Moving to business or both needs a company name. Supports dry_run.",
-  action: "write", scope: "customers:read", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  action: "write", scope: "customers:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ customer_id: z.string().min(3).max(64), kind: z.enum(CUSTOMER_KINDS).optional(), business: BusinessProfileInput.partial().optional(), reason: z.string().max(200).optional() }).strict()
     .refine((b) => b.kind !== undefined || b.business !== undefined, "send kind or business"),
   preview: async (ctx, i) => { await assertRecordWritable(ctx.container, ctx.tenantId!, i.customer_id); return { will_set_kind: i.kind ?? "unchanged", customer: i.customer_id, business_fields: Object.keys(i.business ?? {}) } },
@@ -139,7 +139,7 @@ defineCapability({
   name: "customers.contact.update",
   title: "Edit a customer's contact details",
   description: "Corrects the first name, last name, email or phone of a customer record this business created itself (a business customer or contact entered by staff: no sign-in, linked to this business only). A customer who has their own Sedra account is refused with 409 customer_owns_identity: they change their name, email and phone in their account, where their email and phone are verified; no verification is bypassed here. Send only the fields to change; null clears an email (a placeholder is kept) or a phone. 409 contact_in_use (generic message) when another customer of this business already has the email (any letter case) or the phone; it never says whether the contact exists elsewhere. Clearing an email that is already a placeholder changes nothing. Needs the customers.manage permission (default manager). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Audited with the field names only. Supports dry_run.",
-  action: "write", scope: "customers:read", minRole: "manager", permission: "customers.manage", humanApproval: true, tenantScoped: true, returnsUntrustedContent: true,
+  action: "write", scope: "customers:write", minRole: "manager", permission: "customers.manage", humanApproval: true, tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({
     customer_id: z.string().min(3).max(64),
     first_name: z.string().max(80).nullable().optional(), last_name: z.string().max(80).nullable().optional(),
@@ -157,7 +157,7 @@ defineCapability({
   name: "customers.business.create",
   title: "Create a business customer",
   description: "Creates a business customer for this business without an order: company name, CR number, VAT number (15 digits), billing address, payment terms and an optional contact person. Searching by CR or VAT number or by a contact already on this business enables the existing customer instead of creating a duplicate. The record is private to this business and has no sign-in. Owners and managers only. Supports dry_run.",
-  action: "write", scope: "customers:read", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  action: "write", scope: "customers:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({
     business: BusinessProfileInput, kind: z.enum(["business", "both"]).default("business"),
     contact: z.object({ first_name: z.string().max(80).optional(), last_name: z.string().max(80).optional(), email: z.email().optional(), phone: z.string().max(40).optional() }).strict().optional(),
@@ -427,7 +427,7 @@ defineCapability({
   name: "domains.check",
   title: "Check a website domain",
   description: "Re-checks a domain now: the DNS ownership record and Cloudflare's hostname and SSL status (this also runs automatically every 10 to 15 minutes). Reports status (pending_verification, verified, provisioning, active, failed) and the merchant step (dns_required, verifying, ssl_pending, active, error) with step_message and readable errors (en, ar).",
-  action: "write", scope: "storefront:read", minRole: "manager", tenantScoped: true,
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({ domain_id: z.string() }).strict(),
   handler: async (ctx, i) => {
     const r = await checkDomain(ctx.container, ctx.tenantId!, i.domain_id)
