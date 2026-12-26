@@ -66,12 +66,14 @@ describe("responsive sizes", () => {
 
 describe("staging state", () => {
   it("is derived from the reserved tags and never shows them as user tags", () => {
-    const cand = { id: "m1", source: "assistant_upload", uploaded_by: "api_client:c1", tags: ["summer", "sedra:candidate", "sedra:purpose=hero", `sedra:crop=${cropToString({ x: 0, y: 0, w: 1, h: 0.5 })}`] }
+    const cand = { id: "m1", source: "ai", uploaded_by: "api_client:c1", tags: ["summer", "sedra:assistant", "sedra:purpose=hero", `sedra:crop=${cropToString({ x: 0, y: 0, w: 1, h: 0.5 })}`] }
     expect(isCandidate(cand)).toBe(true)
-    expect(stagingView(cand)).toEqual({ state: "candidate", purpose: "hero", crop_hint: { x: 0, y: 0, w: 1, h: 0.5 }, derived_from: null, created_by: "api_client:c1" })
+    expect(stagingView(cand)).toEqual({ state: "candidate", source: "assistant_upload", purpose: "hero", crop_hint: { x: 0, y: 0, w: 1, h: 0.5 }, derived_from: null, created_by: "api_client:c1" })
     expect(assetView({ ...cand, url: "u", variants: [] }).tags).toEqual(["summer"])
     expect(isCandidate({ ...cand, tags: [...cand.tags, "sedra:selected"] })).toBe(false)
     expect(isCandidate({ source: "upload", tags: [] })).toBe(false)
+    // An assistant-made image is a candidate whatever route it took in (upload link or import).
+    expect(isCandidate({ source: "import", tags: ["sedra:assistant"] })).toBe(true)
     expect(cleanTags(["ok", "sedra:selected", " SEDRA:x"])).toEqual(["ok"])
     expect(() => assertNoReservedTags(["Sedra:selected"])).toThrow()
   })

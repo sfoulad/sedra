@@ -16,6 +16,11 @@ jest.setTimeout(300 * 1000)
 // Crops read the stored original back and store a copy: both go to fakes while a test asks for them (production reads
 // media.sedra.one and writes through the ingest Worker). Everything else uses the real implementation.
 const mockRead = jest.fn()
+// media.import_url downloads through ssrf-guard; a test may supply the downloaded file, everything else is the real guard.
+jest.mock("../../src/lib/foulad/ssrf-guard", () => {
+  const actual = jest.requireActual("../../src/lib/foulad/ssrf-guard")
+  return { ...actual, fetchPublicHttps: (...a: any[]) => ((global as any).__importFake ? (global as any).__importFake(...a) : actual.fetchPublicHttps(...a)) }
+})
 jest.mock("../../src/lib/foulad/media-store", () => ({
   readStoredImage: (...a: any[]) => mockRead(...a),
   storeImage: (...a: any[]) => (global as any).__storeFake(...a),
@@ -70,7 +75,7 @@ medusaIntegrationTestRunner({
       }
 
       /** A candidate row with a public https URL (the test file provider serves http, which website content refuses). */
-      const candidateRow = (n: number, extra: any = {}) => ownAsset(ctx.t.id, "wsmedia", 100 + n, { source: "assistant_upload", tags: ["sedra:candidate"], uploaded_by: "api_client:ai_test", ...extra })
+      const candidateRow = (n: number, extra: any = {}) => ownAsset(ctx.t.id, "wsmedia", 100 + n, { source: "ai", tags: ["sedra:assistant"], uploaded_by: "api_client:ai_test", ...extra })
       const view = (a: any) => ({ id: a.id, url: a.url })
 
       /** Crops read the stored original back and store a copy: both go to fakes here (production reads media.sedra.one and writes through the ingest Worker). */
@@ -129,7 +134,7 @@ medusaIntegrationTestRunner({
         const bytes = await png(1800, 900)
         const up = await put(link.upload_url, bytes, "image/png")
         expect(up.status).toBe(200)
-        expect(up.data.asset).toMatchObject({ source: "assistant_upload", staging: { state: "candidate", purpose: "hero", crop_hint: { x: 0.1, y: 0, w: 0.8, h: 1 } } })
+        expect(up.data.asset).toMatchObject({ source: "ai", staging: { state: "candidate", source: "assistant_upload", purpose: "hero", crop_hint: { x: 0.1, y: 0, w: 0.8, h: 1 } } })
         expect(up.data.asset.staging.created_by).toMatch(/^api_client:/)
         expect(up.data.asset.srcset).toContain("480w")
         expect(up.data.asset.url).toMatch(/-o\.jpg$/)
@@ -146,7 +151,7 @@ medusaIntegrationTestRunner({
         const forged = `${Buffer.from(JSON.stringify({ ...doc, t: ctx.t2.id })).toString("base64url")}.${sig}`
         const r = await put(`https://x/sedra/media/upload/${forged}`, await png(), "image/png")
         expect(r.status).toBe(401)
-        expect((await web().listMediaAssets({ tenant_id: ctx.t2.id, source: "assistant_upload" }, { take: 5 })).length).toBe(0)
+        expect((await web().listMediaAssets({ tenant_id: ctx.t2.id, tags: ["sedra:assistant"] }, { take: 5 })).length).toBe(0)
         // A viewer cannot ask for one; an assistant cannot ask for another business's link.
         expect((await human(ctx.viewTok, "wsmedia", "media.upload_url.create", {})).status).toBe(403)
         expect((await ai("media.upload_url.create", {}, {}, "wsother")).data.ok).toBe(false)
@@ -202,7 +207,7 @@ medusaIntegrationTestRunner({
 
       it("an assistant's assignment is only a request; the merchant's approval is the recorded selection (alt in both languages, crop applied as a parameter)", async () => {
         const files = fakeStorage()
-        const cand = view(await candidateRow(12, { tags: ["sedra:candidate", "sedra:purpose=hero"] }))
+        const cand = view(await candidateRow(12, { tags: ["sedra:assistant", "sedra:purpose=hero"] }))
         const hid = await heroId()
         const before = await rev(ctx.t.id)
         const input = { asset_id: cand.id, path: `/home/sections/@${hid}/image_url`, alt: { en: "Spring collection", ar: "تشكيلة الربيع" }, crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 }, purpose: "hero" }
@@ -220,7 +225,7 @@ medusaIntegrationTestRunner({
         expect(hero.image_url).not.toBe(cand.url)
         expect(hero.image_url).toMatch(/^https:\/\/media\.sedra\.one\/media\/wsmedia\/uploads\/[a-f0-9]{40}-o\.(jpg|png)$/)
         const copy = (await web().listMediaAssets({ url: hero.image_url, tenant_id: ctx.t.id }, { take: 1 }))[0]
-        expect(copy).toMatchObject({ source: "derived", width: 320, height: 160 })
+        expect(copy).toMatchObject({ source: "ai", width: 320, height: 160 })
         expect(copy.tags).toEqual(expect.arrayContaining([`sedra:derived=${cand.id}`, "sedra:crop=0.1,0.1,0.8,0.8", "sedra:selected"]))
         expect([...files.keys()].filter((k) => k.endsWith(".webp")).length).toBe(3)
         for (const w of [480, 960, 1600]) expect(copy.variants.map((v: any) => v.width)).toContain(w)
@@ -315,7 +320,7 @@ medusaIntegrationTestRunner({
         expect([html.status, code(html)]).toEqual([400, "alt_not_plain_text"])
         const keep = await human(ctx.tok, "wsmedia", "media.update", { id: cand.id, tags: ["summer"] })
         expect(keep.data.data.tags).toEqual(["summer"])
-        expect((await web().listMediaAssets({ id: cand.id }, { take: 1 }))[0].tags).toContain("sedra:candidate")
+        expect((await web().listMediaAssets({ id: cand.id }, { take: 1 }))[0].tags).toContain("sedra:assistant")
         const patch = { home: { sections: [{ type: "image_banner", image_url: cand.url }] } }
         expect(issues(await ai("website.update_draft", { patch }))).toContain("media_not_selected")
       })
@@ -382,6 +387,47 @@ medusaIntegrationTestRunner({
           expect([url, h.status, code(h)]).toEqual([url, 400, want])
         }
         expect((await web().listMediaAssets({ tenant_id: ctx.t.id, source: ["import", "ai"] }, { take: 5 })).length).toBe(0)
+      })
+
+      it("an image an assistant imports from a link is a candidate too: no route around the selection step", async () => {
+        const bytes = await png(300, 150, "#0a0")
+        ;(global as any).__importFake = async (url: string) => ({ body: bytes, final_url: url, content_type: "image/png" })
+        const imp = await ai("media.import_url", { url: "https://images.example/art.png", ai_generated: true })
+        expect(imp.data.ok).toBe(true)
+        const asset = imp.data.data.asset
+        expect(asset).toMatchObject({ source: "ai", staging: { state: "candidate", source: "assistant_upload" } })
+        // The test file provider serves http; website content needs https, so the row gets the https form of the same file.
+        await web().updateMediaAssets({ id: asset.id, url: `https://media.sedra.one/media/wsmedia/uploads/${"c".repeat(40)}-o.jpg` })
+        const before = await rev(ctx.t.id)
+        const byId = await ai("website.update_draft", { patch: { home: { sections: [{ type: "hero", title: { en: "Hi" }, image_media_id: asset.id }] } } })
+        expect([byId.status, issues(byId)]).toEqual([400, ["media_not_selected"]])
+        const byUrl = await api.post(`${P("wsmedia")}/website/draft`, { home: { sections: [{ type: "hero", title: { en: "Hi" }, image_url: `https://media.sedra.one/media/wsmedia/uploads/${"c".repeat(40)}-o.jpg` }] } }, H(ctx.tok))
+        expect([byUrl.status, issues(byUrl)]).toEqual([400, ["media_not_selected"]])
+        expect(await rev(ctx.t.id)).toBe(before)
+        // A person's own import is an ordinary library image.
+        const other = await png(310, 150, "#00a")
+        ;(global as any).__importFake = async (url: string) => ({ body: other, final_url: url, content_type: "image/png" })
+        const mine = await human(ctx.tok, "wsmedia", "media.import_url", { url: "https://images.example/mine.png" })
+        expect(mine.data.data.asset.staging.state).toBe("library")
+      })
+
+      it("external and foreign-tenant images are refused (storefront.content.update takes no image); licensed platform library images pass", async () => {
+        const before = await rev(ctx.t.id)
+        // The compatibility route has no image field at all (strict input): an image cannot enter through it.
+        const ext = await ai("storefront.content.update", { hero_title: { en: "Hi" }, image_url: "https://evil.example/x.jpg" })
+        expect(ext.status).toBe(400)
+        // website.update_draft: an external and a foreign-tenant image are refused.
+        const ext2 = await ai("website.update_draft", { patch: { home: { sections: [{ type: "hero", title: { en: "Hi" }, image_url: "https://evil.example/x.jpg" }] } } })
+        expect(issues(ext2)).toEqual(["url_not_in_media_library"])
+        const foreign = await ai("website.update_draft", { patch: { home: { sections: [{ type: "hero", title: { en: "Hi" }, image_url: `https://media.sedra.one/media/wsother/uploads/${"d".repeat(40)}-o.jpg` }] } } })
+        expect(issues(foreign)).toEqual(["url_not_in_media_library"])
+        expect(await rev(ctx.t.id)).toBe(before)
+        const url = `https://media.sedra.one/media/_platform/library/${"e".repeat(40)}-o.jpg`
+        await web().createPlatformMedias({ sha256: "e".repeat(64), url, content_type: "image/jpeg", width: 100, height: 100, bytes: 10, total_bytes: 10, licence_id: "CC0-1.0", licence_url: "https://x.example/l", author: "a", source_url: "https://x.example/s", verified_at: "2026-01-01", verified_by: "owner", status: "active" })
+        // The write guard itself accepts a licensed platform-library URL (the shared draft validator, owned by another
+        // change, decides separately whether a bare URL is allowed).
+        const { websiteMediaIssues } = require("../../src/lib/foulad/media-assignment") as typeof import("../../src/lib/foulad/media-assignment.js")
+        expect(await websiteMediaIssues(getContainer(), ctx.t.id, { home: { sections: [{ type: "hero", image_url: url }] } }, [])).toEqual([])
       })
 
       /* ------------------------------------------------------------- cross-tenant */

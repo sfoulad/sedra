@@ -11,8 +11,9 @@ ChatGPT, Claude, direct API clients, MCP). Risk R3 (uploads, tenant isolation, w
 2. **Authorised upload.** The assistant calls `media.upload_url.create` (optional `purpose`, `crop` hint) and PUTs the raw
    bytes to the returned single-use HTTPS link (15 minutes, bound to the business and the issuing client, signed).
    File bytes never appear in tool arguments or results. Widgets and assistants receive nothing but that link.
-3. **Candidate.** An image uploaded by an API client is stored with `source: "assistant_upload"` and
-   `staging.state: "candidate"`. It is in the library (`media.search` with `candidates_only: true`) and **cannot be placed
+3. **Candidate.** An image that enters the library through an API client (the upload link or `media.import_url`) keeps its
+   source (`upload | import | ai`) and carries the reserved tag `sedra:assistant`; its `staging` shows
+   `state: "candidate"`. It is in the library (`media.search` with `candidates_only: true`) and **cannot be placed
    on the website** by any write path (`media_not_selected`).
 4. **Selection.** `media.assign_to_draft` (manager) places one library image at one image place of the DRAFT with alt text in
    English and Arabic and an optional crop. From an assistant it only creates an approval request; the merchant's approval
@@ -28,9 +29,9 @@ ChatGPT, Claude, direct API clients, MCP). Risk R3 (uploads, tenant isolation, w
 | `media.upload_url.create` | input was `{}`; now optional `purpose` (hero, banner, campaign, category, seasonal, background, illustration, product, other) and `crop` `{x,y,w,h}` fractions. Output adds `result_state`, `next_step`. |
 | `media.assign_to_draft` | new. Input `asset_id`, `path` (Website Studio path, e.g. `/home/sections/@sec_ab12/image_url`), `alt {en, ar}` (both required), optional `crop`, `purpose`, `if_revision`. Assistant calls become approval requests (`assistant_approval`). Output `assigned`, `placed_asset_id`, `url`, `draft_revision`, `published: false`. |
 | `media.replace_in_draft` | new optional input `alt {en, ar}`; the image needs alt in both languages (else `alt_required`); an assistant call becomes an approval request. |
-| `media.search` | `source` also accepts `assistant_upload`; new `candidates_only`; `missing_alt` now means English or Arabic missing. |
+| `media.search` | new `candidates_only`; `missing_alt` now means English or Arabic missing. |
 | `media.update` | alt text must be plain text; tags starting with `sedra:` are reserved (`reserved_tag`). |
-| asset view | adds `staging {state, purpose, crop_hint, derived_from, created_by}` and `responsive {widths, srcset, sizes, width, height}`. `tags` never lists reserved tags. |
+| asset view | adds `staging {state, source, purpose, crop_hint, derived_from, created_by}` and `responsive {widths, srcset, sizes, width, height}`. `tags` never lists reserved tags. |
 
 Error reasons (HTTP 400 unless noted): `empty_file`, `too_large`, `unsupported_type`, `svg_not_allowed`, `type_mismatch`,
 `active_content_detected`, `corrupt_image`, `dimensions_too_large`, `alt_required`, `alt_too_long`, `alt_not_plain_text`,
@@ -78,7 +79,7 @@ connection is pinned to the checked address (no second DNS answer is used). Ever
   `srcset` from `<base>-o.<ext>` (`apps/storefront/src/image-sizes.ts`); backends and clients get the same list as
   `asset.responsive`. The contract is unchanged: renderers read `<base>-w<width>.webp`.
 - **Crop is non-destructive and served by the same path.** Assigning with `crop` makes a copy: the stored original is read
-  back, cut with sharp and optimised like an upload (its own library row, `source: "derived"`, tags `sedra:derived=<id>` and
+  back, cut with sharp and optimised like an upload (its own library row, source of the original, tags `sedra:derived=<id>` and
   `sedra:crop=x,y,w,h`, own `-o` and `-w` files). The website stores the copy's `-o` URL, so no renderer change is needed
   and the original stays reusable. The same crop of the same image reuses the same row.
 
@@ -97,3 +98,12 @@ service; it needs an owner decision on cost and provider).
 - Upload-link replay protection is in process memory (WS-08, fixed on `fix/website-studio-security-gaps`).
 - `replaceInDraft` still rewrites by substring (WS-04, same branch); this change only adds the selection and alt rules.
 - Real-client acceptance (ChatGPT, Claude, Sedra Apple, Website Studio) is a release gate and has not been run (see the PR).
+
+## Behaviour changes (not purely additive)
+
+Assistants now need an approval for `media.replace_in_draft`; it returns `alt_required` without alt text in both languages;
+`missing_alt` means English or Arabic missing; GIF and TIFF are refused; alt text must be plain text. Alt text is enforced at
+assignment and replacement, not on a raw `website.update_draft` (decision needed).
+Fresh image URLs are accepted from: the business's own library (selected), Sedra's licensed platform library, the business's
+own product photos, and URLs already in the site. Limitation: the active-content scan reads the encoded bytes, so a rare
+legitimate image can be refused by chance.

@@ -50,7 +50,7 @@ defineCapability({
   title: "Search the media library",
   description: "Lists this business's images (newest first) with URL, size, responsive variants and alt text. Filter by text (title, alt, tag), source (upload, import, ai) or only images missing alt text.",
   action: "read", scope: "storefront:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
-  input: z.object({ q: z.string().max(80).optional(), source: z.enum(["upload", "import", "ai", "assistant_upload"]).optional(), candidates_only: z.boolean().optional(), missing_alt: z.boolean().optional(), limit: z.number().int().min(1).max(100).default(30), offset: z.number().int().min(0).default(0) }).strict(),
+  input: z.object({ q: z.string().max(80).optional(), source: z.enum(["upload", "import", "ai"]).optional(), candidates_only: z.boolean().optional(), missing_alt: z.boolean().optional(), limit: z.number().int().min(1).max(100).default(30), offset: z.number().int().min(0).default(0) }).strict(),
   handler: async (ctx, i) => {
     const rows = await svc(ctx).listMediaAssets({ tenant_id: ctx.tenantId, ...(i.source ? { source: i.source } : {}) }, { take: 2000, order: { created_at: "DESC" } })
     const q = i.q?.toLowerCase()
@@ -148,9 +148,10 @@ defineCapability({
     const [a] = await svc(ctx).listMediaAssets({ id: i.to_asset_id, tenant_id: ctx.tenantId }, { take: 1 })
     if (!a) throw new FouladError("not_found", "Image not found in this business's library")
     const alt = requireAlt({ en: i.alt?.en ?? a.alt?.en, ar: i.alt?.ar ?? a.alt?.ar })
-    // Recorded selection: the image is marked selected and its alt text saved before the draft changes.
-    await svc(ctx).updateMediaAssets({ id: a.id, tags: withSelected(a.tags), alt: { ...(a.alt ?? {}), ...alt } })
     const r = await replaceInDraft(ctx.container, ctx.tenantId!, i.from_url, a.url)
+    if (!r.replaced) return { ...r, to_url: a.url }
+    // Recorded selection (only when something was replaced): the image is marked selected and its alt text saved.
+    await svc(ctx).updateMediaAssets({ id: a.id, tags: withSelected(a.tags), alt: { ...(a.alt ?? {}), ...alt } })
     await audit(ctx.container, ctx.actor, ctx.tenantId!, "media.replace_in_draft.selection", "write", { asset_id: a.id, from_url: i.from_url }, { selected_by: `${ctx.actor.type}:${ctx.actor.id}`, approval_id: ctx.approvedExecution?.approvalId ?? null, alt_en: alt.en, alt_ar: alt.ar, replaced: r.replaced })
     return { ...r, to_url: a.url }
   },

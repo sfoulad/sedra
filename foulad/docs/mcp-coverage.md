@@ -720,7 +720,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | reports | `reports.sales_by_channel` | yes (invoke) | yes | yes | viewer | - | - | app, compat-check, http:report-currency-grouping, http:vendor-seat-isolation |
 | reports | `reports.sales_summary` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, http:report-currency-grouping, http:report-currency-legacy-app, http:vendor-seat-isolation |
 | storefront | `storefront.content.get` | yes (invoke) | yes | yes | viewer | - | - | compat-check |
-| storefront | `storefront.content.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, qa-fixtures, http:apple-fm-contract |
+| storefront | `storefront.content.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, qa-fixtures, http:apple-fm-contract, http:website-studio-media |
 | subscription | `subscription.cancel` | yes (`POST subscription/cancel`) | yes | proposal | owner | AI: approval, runs as the approving person | - | http:subscription-lifecycle |
 | subscription | `subscription.change` | yes (`POST subscription/change`) | yes | proposal | owner | AI: approval, runs as the approving person | - | http:subscription-lifecycle |
 | subscription | `subscription.get` | yes (`GET subscription`) | yes | yes | manager | - | - | http:subscription-lifecycle, http:subscription-refunds-qa |

@@ -31,7 +31,7 @@ export const PUT = async (req: MedusaRequest, res: MedusaResponse) => {
     const body = await readBody(req)
     // Assistant uploads are candidates (docs/media-artwork.md): in the library, not on the website until selected.
     const declared = typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : null
-    const r = await ingestImage(req.scope, actor, tenantId, body, { source: actor.type === "api_client" ? "assistant_upload" : "upload", staging, declaredType: declared && !declared.startsWith("application/json") ? declared : null })
+    const r = await ingestImage(req.scope, actor, tenantId, body, { source: actor.type === "api_client" ? "ai" : "upload", staging, declaredType: declared && !declared.startsWith("application/json") ? declared : null })
     await audit(req.scope, actor as any, tenantId, "media.upload", "write", { bytes: body.length, via: "upload_url" }, { asset_id: r.asset.id, deduplicated: r.deduplicated })
     res.setHeader("Cache-Control", "no-store")
     res.json({ ok: true, ...r })

@@ -49,11 +49,26 @@ export async function websiteMediaIssues(c: C, tenantId: string, value: unknown,
   const assets: any[] = await c.resolve(WEBSITE_MODULE).listMediaAssets({ tenant_id: tenantId, url: urls }, { take: urls.length })
   const byUrl = new Map(assets.map((a) => [a.url as string, a]))
   const issues: Array<{ pointer: string; code: string; message: string }> = []
+  // Sedra's licensed platform library (media.library.search tells clients to use these URLs) and the business's own product photos.
+  let platform: Set<string> | null = null
+  let productPhotos: Set<string> | null = null
+  const platformUrls = async () => (platform ??= new Set(((await c.resolve(WEBSITE_MODULE).listPlatformMedias({ url: urls }, { take: urls.length, select: ["url"] })) as any[]).map((a) => a.url as string)))
+  const photos = async () => {
+    if (productPhotos) return productPhotos
+    const { TenantScope } = require("./scope") as typeof import("./scope")
+    const { ContainerRegistrationKeys } = require("@medusajs/framework/utils") as typeof import("@medusajs/framework/utils")
+    const pids: string[] = await TenantScope.productIds(c, tenantId)
+    const { data } = pids.length ? await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product", fields: ["thumbnail", "images.url"], filters: { id: pids } }) : { data: [] }
+    return (productPhotos = new Set((data as any[]).flatMap((p) => [p.thumbnail, ...(p.images ?? []).map((i: any) => i.url)]).filter((x) => typeof x === "string")))
+  }
   for (const f of fresh) {
     const u = f.url
     const asset = originals(u).map((x) => byUrl.get(x)).find(Boolean)
     if (!asset) {
       if (u.startsWith(await ownProducts()) && !u.includes("..") && !u.includes("?")) continue
+      const pl = await platformUrls()
+      if (originals(u).some((x) => pl.has(x))) continue
+      if ((await photos()).has(u)) continue
       issues.push({ pointer: f.pointer, code: "url_not_in_media_library", message: "Images must come from the business's media library" })
     } else if (isCandidate(asset)) issues.push({ pointer: f.pointer, code: "media_not_selected", message: "This image was uploaded by an assistant and has not been selected yet. Select it with media.assign_to_draft" })
   }

@@ -101,7 +101,7 @@ export async function optimise(buf: Buffer, kind?: ImageKind) {
 
 /** Stores an image in the business's library (deduplicated, optimised, within the allowance). */
 export type IngestOptions = {
-  source?: "upload" | "import" | "ai" | "assistant_upload"; source_url?: string | null; alt?: { en?: string; ar?: string } | null; title?: string | null; tags?: string[]
+  source?: "upload" | "import" | "ai"; source_url?: string | null; alt?: { en?: string; ar?: string } | null; title?: string | null; tags?: string[]
   /** The client's claim about the type (Content-Type header); it must agree with the bytes. */
   declaredType?: string | null
   /** Candidate artwork details recorded with the image (stored as reserved tags, never user-editable). */
@@ -130,7 +130,7 @@ export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffe
   for (const v of p.variants) variants.push({ width: v.width, format: "webp", bytes: v.body.length, url: await storeObject(c, `${base}-w${v.width}.webp`, v.body, "image/webp") })
   const row = await svc(c).createMediaAssets({
     tenant_id: tenantId, sha256: sha, url, content_type: p.original.type, width: p.width, height: p.height, bytes: p.original.body.length, total_bytes: total,
-    variants, alt: o.alt ?? null, title: o.title ?? null, tags: [...cleanTags(o.tags), ...reservedTags(o.source ?? "upload", o.staging)], source: o.source ?? "upload", source_url: o.source_url ?? null, uploaded_by: actor ? `${actor.type}:${actor.id}` : null,
+    variants, alt: o.alt ?? null, title: o.title ?? null, tags: [...cleanTags(o.tags), ...reservedTags(actor?.type === "api_client", o.staging)], source: o.source ?? "upload", source_url: o.source_url ?? null, uploaded_by: actor ? `${actor.type}:${actor.id}` : null,
   })
   return { asset: assetView(row), deduplicated: false, optimised: { input_bytes: buf.length, stored_bytes: total } }
 }
@@ -254,6 +254,6 @@ export async function deriveCrop(c: C, tenantId: string, actor: any, parent: any
   for (const v of p.variants) variants.push({ width: v.width, format: "webp", bytes: v.body.length, url: await storeImage(c, `${base}-w${v.width}.webp`, v.body, "image/webp") })
   return svc(c).createMediaAssets({
     tenant_id: tenantId, sha256: sha, url, content_type: p.original.type, width: p.width, height: p.height, bytes: p.original.body.length, total_bytes: total, variants,
-    alt: parent.alt ?? null, title: parent.title ?? null, tags: withSelected([`${RESERVED}derived=${parent.id}`, `${RESERVED}crop=${cropToString(crop)}`]), source: "derived", source_url: null, uploaded_by: actor ? `${actor.type}:${actor.id}` : null,
+    alt: parent.alt ?? null, title: parent.title ?? null, tags: withSelected([`${RESERVED}derived=${parent.id}`, `${RESERVED}crop=${cropToString(crop)}`]), source: parent.source ?? "upload", source_url: null, uploaded_by: actor ? `${actor.type}:${actor.id}` : null,
   })
 }

@@ -39,7 +39,9 @@ function respond(answer: (opts: any) => { status: number; headers?: Record<strin
   })
 }
 const reasonOf = async (p: Promise<unknown>) => { try { await p } catch (e: any) { return e.details?.reason ?? e.message } return "accepted" }
-const connectedTo = (opts: any) => new Promise<string>((ok) => opts.lookup("whatever", {}, (_e: any, address: string) => ok(address)))
+// Node 22 calls the lookup with { all: true } (happy eyeballs) and expects the array form; the single form is kept for older callers.
+const connectedTo = (opts: any) => new Promise<string>((ok) => opts.lookup("whatever", { all: true }, (_e: any, list: Array<{ address: string; family: number }>) => ok(list[0].address)))
+const connectedSingle = (opts: any) => new Promise<string>((ok) => opts.lookup("whatever", {}, (_e: any, address: string) => ok(address)))
 
 describe("address table", () => {
   it.each([
@@ -87,6 +89,8 @@ describe("fetchExternalImage", () => {
     await new Promise((r) => setImmediate(r))
     expect(mockLookup).toHaveBeenCalledTimes(1)
     expect(connected).toBe(PUBLIC)
+    expect(await connectedSingle(mockRequest.mock.calls[0][0])).toBe(PUBLIC)
+    expect(await new Promise((ok) => mockRequest.mock.calls[0][0].lookup("x", { all: true }, (_e: any, l: any) => ok(l)))).toEqual([{ address: PUBLIC, family: 4 }])
     const opts = mockRequest.mock.calls[0][0]
     expect(opts.hostname).toBe("rebind.example")
     expect(opts.servername).toBe("rebind.example")
