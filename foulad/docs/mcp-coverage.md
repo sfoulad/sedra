@@ -448,7 +448,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | ai | `ai.device_usage.record` | yes (`POST ai/device-usage`) | yes | no (exempt) | operator | dry_run + idempotency | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | ai | `ai.device_usage.summary` | yes (`GET ai/device-usage`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
 | ai | `ai.routing_policy` | yes (`GET ai/routing`) | yes | no (exempt) | viewer | - | Sedra app on-device AI contract (Apple Foundation Models); AI assistants use their own MCP tools. | - |
-| approvals | `approvals.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:approval-uncertain-visibility, http:approvals-request-changes, http:customer-relationship-controls, http:qa-approvals-isolation |
+| approvals | `approvals.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:approval-uncertain-visibility, http:approvals-request-changes, http:customer-relationship-controls, http:mcp-live-findings, http:qa-approvals-isolation |
 | approvals | `approvals.revise` | yes (invoke) | yes | yes | viewer | dry_run + idempotency | - | http:approvals-request-changes |
 | billing | `billing.get` | yes (`GET billing`, `GET billing/invoices/[id]`, `GET billing/invoices`) | yes | yes | manager | - | - | payments |
 | bookings | `bookings.approve` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
@@ -511,7 +511,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | catalog | `catalog.categories.list` | yes (invoke) | yes | yes | viewer | - | - | qa-fixtures, http:act-as-business |
 | catalog | `catalog.categories.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
 | catalog | `catalog.prices.bulk_update` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance |
-| catalog | `catalog.products.create` | yes (invoke) | yes | yes | operator | AI: approval for creating a product as published; dry_run + idempotency | - | acceptance, app, purchase-journey, qa-fixtures, http:business-activity, http:campaign-opportunities, http:checkout-payment-data, http:commercial-usage-limits, http:customer-block-enforcement, http:delivery-option-enforcement, http:erp-inventory-movement, http:inventory-bulk-update, http:living-workforce, http:marketplace-auto-listing, http:merchant-return-receipt, http:product-search, http:product-text-validate, http:production-metrics, http:return-request-accept, http:sandbox-payments-real-business, http:storefront-checkout-e2e, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers, http:vat-registration |
+| catalog | `catalog.products.create` | yes (invoke) | yes | yes | operator | AI: approval for creating a product as published; dry_run + idempotency | - | acceptance, app, purchase-journey, qa-fixtures, http:business-activity, http:campaign-opportunities, http:checkout-payment-data, http:commercial-usage-limits, http:customer-block-enforcement, http:delivery-option-enforcement, http:erp-inventory-movement, http:inventory-bulk-update, http:living-workforce, http:marketplace-auto-listing, http:mcp-live-findings, http:merchant-return-receipt, http:product-search, http:product-text-validate, http:production-metrics, http:return-request-accept, http:sandbox-payments-real-business, http:storefront-checkout-e2e, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers, http:vat-registration |
 | catalog | `catalog.products.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | app, mcp, mcp-chatgpt, http:production-metrics, http:tenant-isolation |
 | catalog | `catalog.products.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, core, merchant-ai, qa-fixtures, http:living-workforce, http:variant-identifiers |
 | catalog | `catalog.products.search` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, core, merchant-ai, offline-payments, qa-fixtures, refund-proposals, storefront-render, http:apple-fm-contract, http:commercial-usage-limits, http:production-metrics, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers |
@@ -526,18 +526,18 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | customers | `customers.contact.update` | yes (invoke) | yes | proposal | manager + customers.manage (default manager) | AI: approval, runs as the approving person | - | http:customer-contact-edit, http:customer-relationship-controls |
 | customers | `customers.get` | yes (`GET customers/[id]`) | yes | yes | viewer | - | - | merchant-ai, http:customer-block-enforcement, http:customer-classification, http:customer-relationship-controls |
 | customers | `customers.history` | yes (`GET customers/[id]/history`) | yes | yes | manager | - | - | http:customer-block-enforcement, http:customer-relationship-controls |
-| customers | `customers.kind.set` | yes (`PUT customers/[id]/kind`, `POST customers/[id]/kind`) | yes | yes | manager | dry_run + idempotency | - | http:customer-classification, http:customer-relationship-controls |
-| customers | `customers.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, qa-fixtures, http:customer-classification |
+| customers | `customers.kind.set` | yes (`PUT customers/[id]/kind`, `POST customers/[id]/kind`) | yes | yes | manager | dry_run + idempotency | - | http:customer-classification, http:customer-relationship-controls, http:mcp-live-findings |
+| customers | `customers.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, qa-fixtures, http:customer-classification, http:mcp-live-findings |
 | customers | `customers.notes.update` | yes (`PATCH customers/[id]`, `POST customers/[id]`) | yes | no (people only) | operator + customers.manage (default manager) | dry_run + idempotency | Still listed as a tool for baseline compatibility (removing a published tool is a breaking change; hiding it is an owner decision), but every assistant call is refused with 403 missing_permission: they hold no people permissions | merchant-ai, http:customer-relationship-controls |
 | customers | `customers.relationship.set` | yes (`POST customers/[id]/relationship`) | yes | proposal | manager + customers.manage (default manager) | AI: approval, runs as the approving person | - | http:customer-block-enforcement, http:customer-relationship-controls |
-| customers | `customers.search` | yes (`GET customers`) | yes | yes | viewer | - | - | merchant-ai |
+| customers | `customers.search` | yes (`GET customers`) | yes | yes | viewer | - | - | merchant-ai, http:mcp-live-findings |
 | delivery | `delivery.options.create` | yes (invoke) | yes | yes | manager | AI: approval for adding an enabled delivery option; dry_run + idempotency | - | core, merchant-ai |
 | delivery | `delivery.options.delete` | yes (invoke) | yes | yes | manager | AI: approval for removing a paid option while a cheaper one stays; dry_run + idempotency | - | core, merchant-ai |
 | delivery | `delivery.options.list` | yes (invoke) | yes | yes | viewer | - | - | core, http:apple-fm-contract |
 | delivery | `delivery.options.update` | yes (invoke) | yes | yes | manager | AI: approval for fee changes, enabling an option, or hiding a paid option while a cheaper one stays; dry_run + idempotency | - | core, merchant-ai, http:delivery-option-enforcement, http:return-request-accept |
 | devices | `devices.config.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | - |
 | devices | `devices.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check |
-| devices | `devices.vends.list` | yes (invoke) | yes | yes | viewer | - | - | - |
+| devices | `devices.vends.list` | yes (invoke) | yes | yes | viewer | - | - | http:mcp-live-findings |
 | domains | `domains.add` | yes (`POST domains`) | yes | yes | owner | dry_run + idempotency | - | - |
 | domains | `domains.check` | yes (`POST domains/[id]/check`) | yes | yes | manager | dry_run + idempotency | - | - |
 | domains | `domains.list` | yes (`GET domains`) | yes | yes | viewer | - | - | merchant-ai |
@@ -597,7 +597,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | finance | `finance.vat.record_payment` | yes (`POST finance/vat/payments`) | yes | proposal | viewer + vat.manage (default manager) | AI: approval, runs as the approving person | - | - |
 | inventory | `inventory.levels.bulk_set` | yes (`POST inventory/import`) | yes | yes | operator | dry_run + idempotency | - | http:erp-inventory-movement, http:inventory-bulk-update |
 | inventory | `inventory.levels.export` | yes (`GET inventory/export`) | yes | yes | viewer | - | - | - |
-| inventory | `inventory.levels.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, campaign-opportunities, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production, http:apple-fm-contract |
+| inventory | `inventory.levels.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, campaign-opportunities, customer-accounts, merchant-ai, offline-payments, purchase-journey, workforce-acceptance-production, http:apple-fm-contract, http:mcp-live-findings |
 | inventory | `inventory.levels.set` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey, refund-proposals, workforce-acceptance-production, http:business-activity, http:erp-inventory-movement, http:living-workforce |
 | inventory | `inventory.stock_locations.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, address, app, customer-accounts, merchant-ai, offline-payments, purchase-journey, refund-proposals |
 | locations | `locations.address.set` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | address |
@@ -662,7 +662,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | office | `office.personalisation.get` | yes (`GET office/personalisation`) | yes | yes | viewer | - | - | http:workspace-office-readiness |
 | office | `office.personalisation.set` | yes (`POST office/personalisation`) | yes | no (exempt) | manager | dry_run + idempotency | Specialists' names and looks are the merchant's own choice, made in the Sedra app. | - |
 | operations | `operations.activity` | yes (`GET activity`) | yes | yes | manager | - | - | - |
-| operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core, http:approval-uncertain-visibility |
+| operations | `operations.audit_log` | yes (`GET ai/activity`) | yes | yes | manager | - | - | acceptance, core, http:approval-uncertain-visibility, http:mcp-live-findings |
 | operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:approval-uncertain-visibility |
 | orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production, http:business-activity, http:living-workforce, http:order-preparation |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey, http:business-activity, http:credit-lock-cross-path, http:customer-requests, http:payment-webhook-lock |
@@ -712,7 +712,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | promotions | `promotions.update` | yes (invoke) | yes | yes | manager | AI: approval for making an active promotion larger or longer; dry_run + idempotency | - | http:promotions-lifecycle |
 | reports | `reports.business_overview` | yes (`GET dashboard`) | yes | yes | viewer | - | - | merchant-ai, http:vendor-seat-isolation |
 | reports | `reports.compare_businesses` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check, http:commercial-entitlements, http:report-currency-grouping, http:vendor-seat-isolation |
-| reports | `reports.daily_briefing` | yes (invoke) | yes | yes | viewer | - | - | app, http:qa-approvals-isolation, http:report-currency-grouping, http:vendor-seat-isolation |
+| reports | `reports.daily_briefing` | yes (invoke) | yes | yes | viewer | - | - | app, http:mcp-live-findings, http:qa-approvals-isolation, http:report-currency-grouping, http:vendor-seat-isolation |
 | reports | `reports.inventory` | yes (invoke) | yes | yes | viewer | - | - | compat-check, http:living-workforce, http:workforce-default-skills |
 | reports | `reports.product_performance` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:report-currency-grouping, http:vendor-seat-isolation |
 | reports | `reports.sales_by_channel` | yes (invoke) | yes | yes | viewer | - | - | app, compat-check, http:report-currency-grouping, http:vendor-seat-isolation |

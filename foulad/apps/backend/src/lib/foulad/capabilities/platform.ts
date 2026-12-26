@@ -7,7 +7,7 @@ import { moduleStates } from "../business-modules"
 import { defineCapability, describeCapability, listEnabledCapabilities } from "../registry"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
-import { roleIn, vendorScopeIn } from "../authz"
+import { hasRole, roleIn, vendorScopeIn } from "../authz"
 import { actorPermissions } from "../permissions"
 import { TenantScope } from "../scope"
 import { offeredTo, usableBy } from "../merchant-only"
@@ -135,7 +135,8 @@ defineCapability({
     const rows = sentBack
       ? await gov.listApprovalRequests({ id: sentBack }, { take: input.limit, order: { created_at: "DESC" } })
       : await gov.listApprovalRequests({ tenant_id: ctx.tenantId!, ...(ctx.vendorId ? { vendor_id: ctx.vendorId } : {}), ...(input.id ? { id: input.id } : {}), ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
-    return rows.map((r: any) => ({ id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at, execution: r.result?.execution ?? null, ...(r.status === "failed" ? { failure: failureOf(r.result) } : {}), ...revisionView(r) }))
+    const deciders = hasRole(ctx.actor, ctx.tenantId!, "manager")
+    return rows.map((r: any) => ({ ...(deciders ? { decided_by: r.decided_by ? `user:${r.decided_by}` : null } : {}), id: r.id, capability: r.capability, status: r.status, preview: r.preview, reason: r.reason, requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at, execution: r.result?.execution ?? null, ...(r.status === "failed" ? { failure: failureOf(r.result) } : {}), ...revisionView(r) }))
   },
 })
 
@@ -178,7 +179,7 @@ defineCapability({
   name: "operations.audit_log",
   returnsUntrustedContent: true,
   title: "Read the AI/integration audit log",
-  description: "Returns recent audited operations for a business, newest first.",
+  description: "Returns recent audited operations for a business, newest first. An entry tied to an approval carries approval: its status, when it was decided, and who decided it (an internal person id and their role in this business, no name or contact).",
   action: "read",
   scope: "operations:read",
   minRole: "manager",
@@ -187,7 +188,13 @@ defineCapability({
   handler: async (ctx, input) => {
     const gov = ctx.container.resolve(AGENT_GOVERNANCE_MODULE)
     const rows = await gov.listAuditLogs({ tenant_id: ctx.tenantId!, ...(input.actor_id ? { actor_id: input.actor_id } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
-    return rows.map((r: any) => ({ id: r.id, at: r.created_at, capability: r.capability, action: r.action_class, status: r.status, actor: `${r.actor_type}:${r.actor_id}`, channel: r.channel, duration_ms: r.duration_ms, error: r.error, approval_id: r.result_summary?.approval_id ?? null }))
+    const approvalIds = [...new Set(rows.map((r: any) => r.result_summary?.approval_id).filter(Boolean))] as string[]
+    const approvals = approvalIds.length ? await gov.listApprovalRequests({ id: approvalIds, tenant_id: ctx.tenantId! }, { take: approvalIds.length }) : []
+    const deciderIds = [...new Set(approvals.map((a: any) => a.decided_by).filter(Boolean))] as string[]
+    const members = deciderIds.length ? await ctx.container.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: ctx.tenantId!, actor_type: "user", actor_id: deciderIds }, { take: 200 }) : []
+    const roles = new Map(members.map((m: any) => [m.actor_id, m.role]))
+    const byApproval = new Map(approvals.map((a: any) => [a.id, { status: a.status, decided_at: a.decided_at, decided_by: a.decided_by ? `user:${a.decided_by}` : null, decided_by_role: roles.get(a.decided_by) ?? null }]))
+    return rows.map((r: any) => ({ approval: byApproval.get(r.result_summary?.approval_id) ?? null, id: r.id, at: r.created_at, capability: r.capability, action: r.action_class, status: r.status, actor: `${r.actor_type}:${r.actor_id}`, channel: r.channel, duration_ms: r.duration_ms, error: r.error, approval_id: r.result_summary?.approval_id ?? null }))
   },
 })
 

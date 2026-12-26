@@ -40,7 +40,8 @@ const cursorOf = (q: any) => {
   return off
 }
 const next = (off: number, n: number, count: number) => (off + n < count ? Buffer.from(String(off + n)).toString("base64url") : null)
-const like = (q?: string) => (q ? `%${String(q).slice(0, 80).replace(/[%_\\]/g, "")}%` : null)
+// Wildcards are escaped, not removed: removing "_" made an email such as a_b@example.com unfindable.
+const like = (q?: string) => (q ? `%${String(q).slice(0, 80).replace(/[%_\\]/g, "\\$&")}%` : null)
 const visibleEmail = (e?: string | null) => (e && !e.endsWith(".sedra.invalid") ? e : null)
 
 /* ---------------------------------------------------------------- platform directory (super admin) */
@@ -170,7 +171,7 @@ export async function businessCustomers(c: C, actor: Actor, tenantId: string, q:
     customers: rows.map((r: any) => ({
       id: r.id, first_name: r.first_name, last_name: full ? r.last_name : r.last_name ? `${r.last_name[0]}.` : null,
       email: full ? visibleEmail(r.email) : maskEmail(visibleEmail(r.email)), phone: full ? r.phone : maskPhone(r.phone), contact_masked: !full,
-      account_type: r.has_account ? "registered" : "guest", orders_count: r.orders_count, reservations_count: r.reservations_count,
+      account_type: r.has_account ? "registered" : "guest", created_at: r.created_at, orders_count: r.orders_count, reservations_count: r.reservations_count,
       total_spent: r.total_spent, first_activity_at: r.first_activity_at, last_activity_at: r.last_activity_at,
       marketing_consent: r.marketing_consent ?? false, relationship_status: r.relationship_status ?? "active",
       ...classificationView(r, actor, tenantId),
