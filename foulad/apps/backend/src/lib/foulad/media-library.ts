@@ -1,12 +1,12 @@
 import crypto from "crypto"
-import dns from "dns/promises"
-import net from "net"
 import type SharpModule from "sharp"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { storeObject } from "./profile"
+import { assertImage, type ImageKind } from "./image-validation"
+import { fetchPublicHttps } from "./ssrf-guard"
 import { entitlementsOf } from "./business-modules"
 import { defaultMediaAllowanceMb } from "./entitlement-catalog"
 import { TenantScope } from "./scope"
@@ -68,35 +68,41 @@ function loadSharp(): typeof SharpModule {
   return sharpModule
 }
 
-export async function optimise(buf: Buffer) {
+export async function optimise(buf: Buffer, kind?: ImageKind) {
   const sharp = loadSharp()
-  let img = sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 })
-  let meta
-  try { meta = await img.metadata() } catch { throw new FouladError("invalid_input", "This file is not a supported image", { reason: "unsupported_type" }) }
-  if (!["png", "jpeg", "webp", "avif", "gif", "tiff"].includes(String(meta.format))) throw new FouladError("invalid_input", "Use a PNG, JPEG, WebP or AVIF image (convert HEIC to JPEG first)", { reason: "unsupported_type" })
-  img = sharp(buf, { limitInputPixels: 50_000_000 }).rotate()
-  const resized = img.clone().resize({ width: MAX_SIDE, height: MAX_SIDE, fit: "inside", withoutEnlargement: true })
-  const alpha = !!meta.hasAlpha
-  const original = alpha
-    ? { body: await resized.clone().png({ compressionLevel: 9, palette: true }).toBuffer(), ext: "png", type: "image/png" }
-    : { body: await resized.clone().jpeg({ quality: 84, mozjpeg: true }).toBuffer(), ext: "jpg", type: "image/jpeg" }
-  const om = await sharp(original.body).metadata()
-  const variants: { width: number; body: Buffer }[] = []
-  for (const w of VARIANT_WIDTHS) variants.push({ width: w, body: await img.clone().resize({ width: w, withoutEnlargement: true }).webp({ quality: 78 }).toBuffer() })
-  return { original, width: om.width ?? null, height: om.height ?? null, variants }
+  try {
+    let meta
+    try { meta = await sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 }).metadata() } catch { throw new FouladError("invalid_input", "This file is not a supported image", { reason: "unsupported_type" }) }
+    const expected = kind === "avif" ? "heif" : kind
+    if (expected && meta.format !== expected) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
+    const img = sharp(buf, { limitInputPixels: 50_000_000 }).rotate()
+    const resized = img.clone().resize({ width: MAX_SIDE, height: MAX_SIDE, fit: "inside", withoutEnlargement: true })
+    const alpha = !!meta.hasAlpha
+    // No withMetadata(): EXIF (GPS, camera, owner), XMP and ICC profiles are not copied to any stored file.
+    const original = alpha
+      ? { body: await resized.clone().png({ compressionLevel: 9, palette: true }).toBuffer(), ext: "png", type: "image/png" }
+      : { body: await resized.clone().jpeg({ quality: 84, mozjpeg: true }).toBuffer(), ext: "jpg", type: "image/jpeg" }
+    const om = await sharp(original.body).metadata()
+    const variants: { width: number; body: Buffer }[] = []
+    for (const w of VARIANT_WIDTHS) variants.push({ width: w, body: await img.clone().resize({ width: w, withoutEnlargement: true }).webp({ quality: 78 }).toBuffer() })
+    return { original, width: om.width ?? null, height: om.height ?? null, variants }
+  } catch (e) {
+    if (e instanceof FouladError) throw e
+    throw new FouladError("invalid_input", "The image is damaged or incomplete", { reason: "corrupt_image" })
+  }
 }
 
 /** Stores an image in the business's library (deduplicated, optimised, within the allowance). */
-export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffer, o: { source?: "upload" | "import" | "ai"; source_url?: string | null; alt?: { en?: string; ar?: string } | null; title?: string | null; tags?: string[] } = {}) {
-  if (!buf.length) throw new FouladError("invalid_input", "Empty file")
-  if (buf.length > MAX_INPUT_BYTES) throw new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large", max_bytes: MAX_INPUT_BYTES })
+export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffer, o: { source?: "upload" | "import" | "ai"; source_url?: string | null; alt?: { en?: string; ar?: string } | null; title?: string | null; tags?: string[]; declaredType?: string | null } = {}) {
+  // One validation for every entry point: magic bytes, declared type, size, dimensions, SVG and active content.
+  const checked = assertImage(buf, o.declaredType)
   const sha = crypto.createHash("sha256").update(buf).digest("hex")
   const [existing] = await svc(c).listMediaAssets({ tenant_id: tenantId, sha256: sha }, { take: 1 })
   if (existing) {
     if (o.alt && !existing.alt) await svc(c).updateMediaAssets({ id: existing.id, alt: o.alt })
     return { asset: assetView({ ...existing, alt: existing.alt ?? o.alt ?? null }), deduplicated: true }
   }
-  const p = await optimise(buf)
+  const p = await optimise(buf, checked.kind)
   const total = p.original.body.length + p.variants.reduce((s, v) => s + v.body.length, 0)
   const allowance = await allowanceBytes(c, tenantId)
   if (allowance !== null) {
@@ -117,36 +123,9 @@ export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffe
 
 /* ---------------------------------------------------------------- import from an https URL (SSRF-safe) */
 
-function privateIp(ip: string) {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number)
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224
-  }
-  const x = ip.toLowerCase()
-  return x === "::1" || x === "::" || x.startsWith("fc") || x.startsWith("fd") || x.startsWith("fe80") || x.startsWith("::ffff:") && privateIp(x.slice(7))
-}
-
-export async function fetchExternalImage(rawUrl: string) {
-  let url = new URL(rawUrl)
-  for (let hop = 0; hop < 4; hop++) {
-    if (url.protocol !== "https:") throw new FouladError("invalid_input", "Only https links can be imported", { reason: "https_only" })
-    if (url.username || url.password || (url.port && url.port !== "443")) throw new FouladError("invalid_input", "This link cannot be imported", { reason: "url_not_allowed" })
-    const addrs: { address: string }[] = await dns.lookup(url.hostname, { all: true }).catch(() => [])
-    if (!addrs.length || addrs.some((a) => privateIp(a.address))) throw new FouladError("invalid_input", "This link cannot be imported", { reason: "url_not_allowed" })
-    const r = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "user-agent": "SedraMediaImport/1.0", accept: "image/*" } })
-    if (r.status >= 300 && r.status < 400 && r.headers.get("location")) { url = new URL(r.headers.get("location")!, url); continue }
-    if (!r.ok || !r.body) throw new FouladError("conflict", `The image could not be downloaded (HTTP ${r.status})`, { reason: "download_failed" })
-    if (Number(r.headers.get("content-length") ?? 0) > MAX_INPUT_BYTES) throw new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large" })
-    const chunks: Buffer[] = []
-    let n = 0
-    for await (const ch of r.body as any) {
-      n += ch.length
-      if (n > MAX_INPUT_BYTES) throw new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large" })
-      chunks.push(Buffer.from(ch))
-    }
-    return { body: Buffer.concat(chunks), final_url: url.toString() }
-  }
-  throw new FouladError("invalid_input", "Too many redirects", { reason: "too_many_redirects" })
+/** Imports go through the pinned, re-checked fetch in ssrf-guard.ts (no DNS rebinding, every hop checked). */
+export async function fetchExternalImage(rawUrl: string, deps: Partial<Pick<import("./ssrf-guard").GuardOptions, "lookup" | "request">> = {}) {
+  return fetchPublicHttps(rawUrl, { maxBytes: MAX_INPUT_BYTES, ...deps })
 }
 
 /* ---------------------------------------------------------------- short-lived upload URLs */
