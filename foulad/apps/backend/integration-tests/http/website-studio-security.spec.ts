@@ -70,11 +70,13 @@ medusaIntegrationTestRunner({
       const HOSTILE: Array<[string, any | ((d: any) => any), string]> = [
         ["external image host", { home: { sections: [{ type: "image_banner", image_url: "https://attacker.example/t.png" }] } }, "url_not_in_media_library"],
         ["script in text", { home: { sections: [{ type: "text", body: { en: "<script>alert(1)</script>" } }] } }, "unsafe_markup"],
-        ["protocol-relative link", { navigation: { header: [{ label: { en: "x" }, href: "//evil.example" }], footer: [] } }, "unsafe_link"],
-        ["backslash link", { navigation: { header: [{ label: { en: "x" }, href: "/\\evil.example" }], footer: [] } }, "unsafe_link"],
+        ["protocol-relative link", { navigation: { header: [{ label: { en: "x" }, href: "//evil.example" }], footer: [] } }, "link_not_allowed"],
+        ["backslash link", { navigation: { header: [{ label: { en: "x" }, href: "/\\evil.example" }], footer: [] } }, "link_not_allowed"],
         ["foreign product id", { home: { sections: [{ type: "product_collection", product_ids: ["prod_foreign_000"] }] } }, "unknown_reference"],
         ["forbidden key", { home: { sections: [{ type: "text", body: { en: "x" }, html: "<b>" }] } }, "forbidden_key"],
         ["unapproved font", (d: any) => ({ branding: { ...d.branding, font_latin: 'X"};b{x}' } }), "font_not_approved"],
+        ["unknown profile token", { announcement: { en: "Welcome to {{unknown}}" } }, "unsafe_template"],
+        ["template expression in a token", { announcement: { en: "{{ constructor }}" } }, "unsafe_template"],
         ["template syntax", { announcement: { en: "{{ constructor.constructor('x')() }}" } }, "unsafe_template"],
       ]
       const DOORS = ["app:omitted", "app:manual", "app:template", "app:cloud", "invoke:person", "invoke:ai"]
@@ -102,6 +104,15 @@ medusaIntegrationTestRunner({
           expect(draftRevision(after.draft)).toBe(draftRevision(before.draft))
         })
       }
+
+      it("WS-01 profile tokens are for people only: an AI client (and an AI-labelled app write) cannot write {{trading_name}}, a person can", async () => {
+        const patch = { announcement: { en: "Welcome to {{trading_name}}" } }
+        const aiDirect = await call(ai(), "website.update_draft", { patch })
+        expect([aiDirect.ok, (aiDirect.error?.details?.issues ?? []).map((x: any) => x.code)]).toEqual([false, expect.arrayContaining(["unsafe_template"])])
+        const aiApp = await api.post(`${base()}/website/draft`, { ...patch, assisted_by: "cloud" }, H(ctx.tok_owner))
+        expect([aiApp.status, (aiApp.data?.error?.details?.issues ?? []).map((x: any) => x.code)]).toEqual([400, expect.arrayContaining(["unsafe_template"])])
+        expect((await api.post(`${base()}/website/draft`, patch, H(ctx.tok_owner))).status).toBe(200)
+      })
 
       it("WS-01 legitimate manual payloads still work: profile tokens, external https and mailto links, contact and social, library images, incompatible sections as warnings", async () => {
         const ok = await api.post(`${base()}/website/draft`, {
@@ -175,6 +186,8 @@ medusaIntegrationTestRunner({
       /* ------------------------------------------------------------ WS-04: media.replace_in_draft */
       it("WS-04 replace_in_draft changes image fields only, never links or an AI client's logo, honours if_revision and records who", async () => {
         const L1 = ctx.media.url
+        // A second library image that must stay untouched (the draft write path accepts library images only).
+        await web().createMediaAssets({ tenant_id: ctx.t.id, sha256: "e".repeat(64), url: "https://media.sedra.one/media/wsshop/uploads/zzz.jpg", content_type: "image/jpeg", bytes: 10, total_bytes: 10 })
         await updateDraft(getContainer(), ctx.t.id, {
           branding: { ...(await row()).draft.branding, logo_url: L1 },
           social: [{ network: "instagram", url: L1 }],
@@ -184,18 +197,26 @@ medusaIntegrationTestRunner({
         const rev = draftRevision((await row()).draft)
         const stale = await call(ai(), "media.replace_in_draft", { from_url: L1, to_asset_id: ctx.media2.id, if_revision: "0000000000000000" })
         expect(stale.error.details.reason).toBe("revision_conflict")
-        const r = await call(ai(), "media.replace_in_draft", { from_url: L1, to_asset_id: ctx.media2.id, if_revision: rev })
+        // #518 contract: an AI client that would change the profile-owned logo is refused as a whole; nothing is written.
+        const owned = await call(ai(), "media.replace_in_draft", { from_url: L1, to_asset_id: ctx.media2.id, if_revision: rev })
+        expect([owned.ok, owned.error?.details?.reason, (owned.error?.details?.issues ?? []).map((x: any) => x.code)]).toEqual([false, "draft_validation_failed", ["profile_owned_key"]])
+        expect(draftRevision((await row()).draft)).toBe(rev)
+        // A person moves the logo off that image; the AI client may then replace the remaining image fields.
+        await updateDraft(getContainer(), ctx.t.id, { branding: { ...(await row()).draft.branding, logo_url: ctx.media2.url } })
+        const rev2 = draftRevision((await row()).draft)
+        const r = await call(ai(), "media.replace_in_draft", { from_url: L1, to_asset_id: ctx.media2.id, if_revision: rev2 })
         expect(r.ok).toBe(true)
         const d = (await row()).draft
         expect(d.home.sections[0].image_url).toBe(ctx.media2.url)
         expect(d.home.sections[1].images[0].url).toBe(ctx.media2.url)
-        expect(d.branding.logo_url).toBe(L1) // profile-owned: an AI client may not change it
+        expect(d.branding.logo_url).toBe(ctx.media2.url)
         expect(d.social[0].url).toBe(L1)
         expect(d.navigation.header[0].href).toBe(`${L1}#frag`)
-        expect((await row()).draft_changed_by).toMatchObject({ type: "ai_assistant", assisted_by: "cloud" })
-        const p = await call(person(), "media.replace_in_draft", { from_url: L1, to_asset_id: ctx.media2.id })
+        expect((await row()).draft_changed_by).toMatchObject({ type: "ai_assistant" })
+        // A person may replace the logo too.
+        const p = await call(person(), "media.replace_in_draft", { from_url: ctx.media2.url, to_asset_id: ctx.media.id })
         expect(p.ok).toBe(true)
-        expect((await row()).draft.branding.logo_url).toBe(ctx.media2.url)
+        expect((await row()).draft.branding.logo_url).toBe(L1)
       })
 
       /* ------------------------------------------------------------ WS-06: apply_template */
@@ -258,8 +279,12 @@ medusaIntegrationTestRunner({
         const c = getContainer()
         await updateDraft(c, ctx.t.id, { navigation: { header: [], footer: [{ label: { en: "Returns policy" }, href: "/pages/returns" }] } })
         await publish(c, ctx.t.id, "test", "with returns", false)
-        await updateDraft(c, ctx.t.id, { navigation: { header: [], footer: [] } })
-        await expect(publish(c, ctx.t.id, "test", "redesign", false)).rejects.toMatchObject({ details: { reason: "publish_safeguards_failed", issues: [expect.objectContaining({ code: "mandatory_component_removed" })] } })
+        // The draft write path already refuses the redesign (protected_content, nothing written) ...
+        await expect(updateDraft(c, ctx.t.id, { navigation: { header: [], footer: [] } })).rejects.toMatchObject({ details: { reason: "draft_validation_failed", issues: [expect.objectContaining({ code: "protected_content" })] } })
+        // ... and a draft stored that way by another path (fixture) cannot go live either.
+        const r0 = await row()
+        await writeSiteJson(c, r0.id, { draft: { ...r0.draft, navigation: { header: [], footer: [] } } })
+        await expect(publish(c, ctx.t.id, "test", "redesign", false)).rejects.toMatchObject({ details: { reason: "draft_validation_failed", issues: [expect.objectContaining({ code: "protected_content" })] } })
         expect((await row()).published_version).toBe(1)
       })
 
@@ -270,14 +295,14 @@ medusaIntegrationTestRunner({
         const r0 = await row()
         const bad = { ...r0.draft, home: { sections: [{ type: "image_banner", image_url: "https://attacker.example/t.png" }] } }
         await writeSiteJson(c, r0.id, { draft: bad })
-        await expect(publish(c, ctx.t.id, "test", "bad", false)).rejects.toMatchObject({ details: { reason: "publish_safeguards_failed" } })
+        await expect(publish(c, ctx.t.id, "test", "bad", false)).rejects.toMatchObject({ details: { reason: "draft_validation_failed" } })
         const rev = draftRevision((await row()).draft)
-        await expect(schedulePublish(c, ctx.t.id, "user:test", { run_at: new Date(Date.now() + 10 * 60_000).toISOString(), if_revision: rev })).rejects.toMatchObject({ details: { reason: "publish_safeguards_failed" } })
+        await expect(schedulePublish(c, ctx.t.id, "user:test", { run_at: new Date(Date.now() + 10 * 60_000).toISOString(), if_revision: rev })).rejects.toMatchObject({ details: { reason: "draft_validation_failed" } })
         // Old version poisoned in storage: rollback refuses BEFORE overwriting the draft.
         const [v1] = await web().listWebsiteVersions({ tenant_id: ctx.t.id, version: 1 }, { take: 1 })
         await web().updateWebsiteVersions({ id: v1.id, config: { ...v1.config, announcement: { en: "<script>x</script>" } } })
         const draftBefore = sha((await row()).draft)
-        await expect(rollback(c, ctx.t.id, 1, "test")).rejects.toMatchObject({ details: { reason: "publish_safeguards_failed" } })
+        await expect(rollback(c, ctx.t.id, 1, "test")).rejects.toMatchObject({ details: { reason: "draft_validation_failed" } })
         expect(sha((await row()).draft)).toBe(draftBefore)
       })
 

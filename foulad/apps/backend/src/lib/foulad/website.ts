@@ -14,9 +14,9 @@ import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
 import { MANDATORY_LIMIT_CODES, limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
 import { brandingContrastIssues } from "./apple-fm/contract"
 import { AI_SITE_KEYS, PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
-import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
+import { aiLinkIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
+import { contentError, contentIssues, ensureLegalLinks, legalFooterFullIssue, legalIssues } from "./website-content"
 import { availabilityView, publishedStateOf } from "./website-availability"
-import { contentIssues, ensureLegalLinks, fontIssues, hrefIssues, legalContinuityIssues, legalFooterFullIssue, stripProfileTokens } from "./website-guard"
 import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, presetOf, resolveSite, sedraBranding, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
 /**
@@ -235,6 +235,9 @@ export const issuesOf = (err: z.ZodError) => err.issues.slice(0, 50).map((x) => 
 /** `assisted_by` (additive, 2026-12-01): "on_device" | "cloud" | "template" | "manual" when AI or a template helped. */
 export type ChangedBy = { type: string; id: string; name?: string | null; channel?: string | null; assisted_by?: AssistedBy | null }
 
+/** Who made a capability's draft change. */
+export const changedBy = (ctx: any) => ({ type: ctx.actor.type === "api_client" ? "ai_assistant" : ctx.actor.type, id: ctx.actor.id, name: ctx.actor.name ?? null, channel: ctx.channel })
+
 export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy) {
   const site = await getSite(c, tenantId)
   if (ifRevision && ifRevision !== draftRevision(site.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(site.draft) })
@@ -243,9 +246,13 @@ export async function updateDraft(c: C, tenantId: string, patch: Record<string, 
   if (themeId) assertThemeSelectable(site, themeId)
   const merged = SiteConfig.safeParse({ ...site.draft, ...patch })
   if (!merged.success) throw new FouladError("invalid_input", "Invalid website configuration", { ...(z.treeifyError(merged.error) as any), issues: issuesOf(merged.error) })
+  const automated = changedBy?.type === "ai_assistant" || changedBy?.type === "api_client" || isAiAssisted(changedBy?.assisted_by)
+  // The platform's terms and privacy links are part of every draft (WS-05): added here, after the content rules ran on what was written.
+  const issues = await contentIssues(c, tenantId, merged.data, [site.draft, site.published], { automated })
+  issues.push(...legalIssues(merged.data, site.published, { automated, current: site.draft }))
+  if (ensureLegalLinks(merged.data).full) issues.push(legalFooterFullIssue())
+  if (issues.length) throw contentError(issues)
   withIds(merged.data)
-  // Mandatory legal links are part of every draft (WS-05).
-  if (ensureLegalLinks(merged.data).full) throw new FouladError("invalid_input", "The footer has no room for the mandatory legal links", { reason: "draft_validation_failed", issues: [legalFooterFullIssue()] })
   const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
   const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) })
   return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
@@ -294,7 +301,7 @@ async function assertPublishAllowed(c: C, tenantId: string, site: any) {
  * publishing always means "show this to customers". A scheduled publish never does: it is refused (409
  * website_unpublished) and the job voids the schedule, so an offline website only comes back by a person's decision.
  */
-export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string; content_sha256?: string; approval?: boolean }, baseline?: any) {
+export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string; content_sha256?: string; approval?: boolean }, trusted: unknown[] = []) {
   const site = await getSite(c, tenantId)
   if (expected && (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id || (expected.content_sha256 && draftContentHash(site.draft) !== expected.content_sha256))) {
     throw new FouladError("conflict", expected.approval ? "The website draft changed after this publish was approved. Nothing was published: review the current draft and approve a new publish." : "The website draft changed after the publish was scheduled; nothing was published", { reason: "snapshot_changed", current_revision: draftRevision(site.draft) })
@@ -308,7 +315,8 @@ export async function publish(c: C, tenantId: string, actor: string, note?: stri
   const cfg = SiteConfig.parse(site.draft)
   const problems = checkCompat(theme, cfg, await activeModules(c, tenantId))
   if (problems.length) throw new FouladError("conflict", "The draft cannot be published", { problems })
-  await assertPublishSafeguards(c, tenantId, site, cfg, baseline ?? site.published)
+  // A draft stored before these rules, or written by any other path, is held to them too.
+  await assertPublishSafeguards(c, tenantId, site, cfg, trusted)
   // Mandatory legal links are added to configurations that predate the rule (the draft follows, so draft and published stay equal).
   if (ensureLegalLinks(cfg).added.length) await writeSiteJson(c, site.id, { draft: cfg })
   const svc = c.resolve(WEBSITE_MODULE)
@@ -323,17 +331,19 @@ export async function publish(c: C, tenantId: string, actor: string, note?: stri
 }
 
 /**
- * The same safeguards for everything that goes live (publish, rollback, scheduled publish, republish): content safety scan,
- * links, approved fonts, library-only images, mandatory legal notices. Refuses with 409 publish_safeguards_failed.
+ * The same safeguards for everything that goes live (publish, rollback, scheduled publish, republish): the one content rule
+ * set (safety scan, links, approved fonts, library-only images, readable colours) plus the legal notices. Refuses with 409
+ * conflict, details.reason draft_validation_failed (the shape of every website refusal).
+ * `trusted`: further configurations whose content is already accepted (for a rollback, the old version being restored);
+ * what is already on the published site is always accepted.
  */
-export async function assertPublishSafeguards(c: C, tenantId: string, site: any, cfg: any, baseline: any = site.published) {
-  // `baseline`: the configuration whose images and fonts are grandfathered (what already went live; for a rollback, that old version).
-  // The platform links are added at publish, so continuity is judged on the configuration as it will go live.
+export async function assertPublishSafeguards(c: C, tenantId: string, site: any, cfg: any, trusted: unknown[] = [], o: { rescanText?: boolean } = {}) {
+  // The platform links are added at publish, so the legal rules judge the configuration as it will go live.
   const probe = JSON.parse(JSON.stringify(cfg))
   const full = ensureLegalLinks(probe).full
-  const issues = [...(await contentIssues(c, tenantId, cfg, baseline)), ...legalContinuityIssues(site.published, probe)]
+  const issues = [...(await contentIssues(c, tenantId, cfg, [site.published, ...trusted], o)), ...legalIssues(cfg, site.published)]
   if (full) issues.push(legalFooterFullIssue())
-  if (issues.length) throw new FouladError("conflict", "The website cannot go live: it does not pass the publishing safeguards", { reason: "publish_safeguards_failed", issues: issues.slice(0, 50) })
+  if (issues.length) throw contentError(issues, "conflict")
 }
 
 export async function rollback(c: C, tenantId: string, version: number, actor: string) {
@@ -343,9 +353,9 @@ export async function rollback(c: C, tenantId: string, version: number, actor: s
   const site = await getSite(c, tenantId)
   // Validate the old version BEFORE it overwrites the draft: a refusal leaves the merchant's draft untouched.
   const old = SiteConfig.parse(v.config)
-  await assertPublishSafeguards(c, tenantId, site, old, old)
+  await assertPublishSafeguards(c, tenantId, site, old, [old], { rescanText: true })
   await writeSiteJson(c, site.id, { draft: v.config }, { theme_id: v.theme_id, theme_version: v.theme_version })
-  return publish(c, tenantId, actor, `rollback to version ${version}`, true, undefined, old)
+  return publish(c, tenantId, actor, `rollback to version ${version}`, true, undefined, [old])
 }
 
 /* ------------------------------------------------------------------ availability: unpublish and republish */
@@ -445,10 +455,12 @@ export async function publicSite(c: C, tenantId: string, previewToken?: string, 
     const qaT = await (require("./qa-context") as typeof import("./qa-context")).qaLinkBusiness(c, previewToken)
     if (!qaT || qaT.id !== tenantId) throw new FouladError("unauthenticated", "Invalid or expired preview token")
   }
+  // Website Studio render token (website-preview.ts): this business's draft, for two minutes.
+  const render = typeof previewToken === "string" && previewToken.startsWith("rp_") && (require("./website-preview") as typeof import("./website-preview")).verifyRenderToken((require("./qa-context") as typeof import("./qa-context")).jwtSecretOf(c), tenantId, previewToken)
   if (previewToken && !(qaLink && site.published && !site.unpublished_at)) {
-    const ok = qaLink || (site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken!)), Buffer.from(site.preview_token_hash)))
+    const ok = qaLink || render || (site.preview_token_hash && site.preview_expires_at && new Date(site.preview_expires_at) > new Date() && crypto.timingSafeEqual(Buffer.from(sha(previewToken!)), Buffer.from(site.preview_token_hash)))
     if (!ok) throw new FouladError("unauthenticated", "Invalid or expired preview token")
-    const pp = site.preview_params as PreviewParams | null
+    const pp = (render ? null : site.preview_params) as PreviewParams | null
     // A token created before ADR 0020 may name a retired theme: it falls back to previewing the draft.
     const other = pp?.theme_id && isThemeSelectable(site, pp.theme_id) ? themeOf(pp.theme_id) : null
     if (other) {
@@ -956,7 +968,7 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   const patch = input.patch
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) { issues.push({ pointer: "", code: "invalid_type", message: "The patch must be an object" }); return done(null) }
   // People may type the approved business-profile tokens ({{trading_name}} ...); AI may not (closed list, WS-01).
-  issues.push(...scanUnsafe(ai ? patch : stripProfileTokens(patch)), ...hrefIssues(patch))
+  issues.push(...scanUnsafe(patch, { profileTokens: !ai }))
   if (issues.length) return done(null)
   const media = await resolveMediaIds(c, tenantId, patch)
   issues.push(...media.issues)
@@ -993,7 +1005,6 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
     else {
       const touched = new Set(Object.keys(normalized))
       for (const x of compatIssues(theme, merged.data, await activeModules(c, tenantId))) (touched.has(x.pointer.split("/")[1]) && !scope.compatAsWarnings ? issues : warnings).push(x)
-      issues.push(...fontIssues(normalized.branding, draft?.branding))
       // The legal footer links are part of every draft: an edit that would leave no room for them is refused.
       if (normalized.navigation && ensureLegalLinks(JSON.parse(JSON.stringify(merged.data))).full) issues.push(legalFooterFullIssue())
       const ids = merged.data.home.sections.map((s) => s.id).filter(Boolean)
@@ -1040,7 +1051,10 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   // Mobile-first limits are advisory recommendations (warnings for everyone); only mandatory limit codes are errors for AI.
   for (const x of limitList) (ai && MANDATORY_LIMIT_CODES.has(x.code) && !isKept(x.pointer) ? issues : warnings).push(x)
   if (!issues.length) {
-    issues.push(...(await imageUrlIssues(c, tenantId, normalized, existing)))
+    // The same content rules update_draft and publish apply, so a dry run never accepts what they refuse.
+    const next = target === "site" ? { ...(draft ?? {}), ...normalized } : normalized
+    issues.push(...(await contentIssues(c, tenantId, next, existing, { automated: ai })))
+    if (target === "site") issues.push(...legalIssues(next, row?.published, { automated: ai, current: draft }))
     if (ai) issues.push(...(await aiLinkIssues(c, tenantId, normalized)))
     issues.push(...(await referenceIssues({ container: c, tenantId, vendorId: scope.vendorId ?? null }, normalized)))
   }

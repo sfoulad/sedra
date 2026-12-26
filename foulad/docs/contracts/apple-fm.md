@@ -107,6 +107,9 @@ security boundary. API clients are always validated as AI (`assisted_by: "cloud"
     background and surface, button text on primary and accent) must reach 4.5:1: an error when an AI-assisted change sets
     colours, a warning otherwise.
 
+Steps 2, 8 and the link shape and protected-link rules apply to every writer, not only AI (docs/contracts/website-editing.md,
+"Content rules on every write path").
+
 `website.update_draft` with `dry_run` returns this same outcome (`valid`, `issues`, `warnings`, `normalized_patch`, ...), and
 the write is refused (400 `draft_validation_failed`) on the same `issues`; the old `errors` and `validation` fields remain
 as restatements.

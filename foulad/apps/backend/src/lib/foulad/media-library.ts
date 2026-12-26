@@ -10,7 +10,10 @@ import { storeObject } from "./profile"
 import { entitlementsOf } from "./business-modules"
 import { defaultMediaAllowanceMb } from "./entitlement-catalog"
 import { TenantScope } from "./scope"
-import { writeSiteJson } from "./website"
+import { draftRevision, updateDraft, type ChangedBy } from "./website"
+import { imageUrls } from "./apple-fm/resolve"
+import { contentError } from "./website-content"
+import { PROFILE_OWNED_BRANDING_KEYS, isAiAssisted } from "./apple-fm/shapes"
 
 /**
  * Media library for storefront images (logos, banners, product photos, AI-generated art).
@@ -227,42 +230,24 @@ export async function deleteUnusedAsset(c: C, tenantId: string, id: string) {
   return { removed: a.id, freed_bytes: a.total_bytes }
 }
 
-/** The image fields of a website configuration (the same key set the library-only check uses); gallery images carry `url`. */
-const REPLACE_KEYS = new Set(["image_url", "image_mobile_url", "logo_dark", "favicon_url", "logo_url"])
-/** The business profile owns these: an AI client may not change them through the website (the same rule as website.update_draft). */
-const PROFILE_OWNED_IMAGE_KEYS = new Set(["logo_url", "favicon_url"])
-
 /**
- * Replaces one image URL by another in the website DRAFT (published site unchanged until publish). Only values of image fields
- * that EQUAL `fromUrl` change (never a substring of a link, a text or a profile-owned logo/favicon for AI clients), the result
- * goes through the same validator and the one draft write path (attribution, if_revision, schedule voiding) (WS-04).
+ * Replaces one image URL by another in every image field of the website DRAFT that holds exactly that URL (published
+ * site unchanged until publish). Only image values change; the result goes through updateDraft like any other edit.
  */
-export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string, o: { ifRevision?: string | null; changedBy?: any; ai?: boolean } = {}) {
+export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string, changedBy: ChangedBy, ifRevision?: string | null) {
   const [site] = await svc(c).listWebsites({ tenant_id: tenantId }, { take: 1 })
   if (!site) throw new FouladError("not_found", "No website yet")
-  const { draftRevision, updateDraft, validateDraft } = require("./website") as typeof import("./website")
   const rev = draftRevision(site.draft)
-  if (o.ifRevision && o.ifRevision !== rev) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: rev })
+  // Compare-and-swap (WS-04): a caller that read the draft earlier passes its revision; a concurrent edit is never overwritten.
+  if (ifRevision && ifRevision !== rev) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: rev })
   const draft = JSON.parse(JSON.stringify(site.draft))
-  let count = 0
-  const walk = (v: any, key: string | null, parentIsImages: boolean) => {
-    if (Array.isArray(v)) { v.forEach((x, i) => { if (x && typeof x === "object" && !Array.isArray(x)) walkObj(x, key === "images") ; else walk(x, key, false) }); return }
-    if (v && typeof v === "object") walkObj(v, false)
-  }
-  const walkObj = (o2: any, inGallery: boolean) => {
-    for (const k of Object.keys(o2)) {
-      const v = o2[k]
-      const isImageField = REPLACE_KEYS.has(k) || (inGallery && k === "url")
-      if (typeof v === "string") {
-        if (isImageField && v === fromUrl && !(o.ai && PROFILE_OWNED_IMAGE_KEYS.has(k))) { o2[k] = toUrl; count++ }
-      } else walk(v, k, false)
-    }
-  }
-  walkObj(draft, false)
-  if (!count) return { replaced: 0 }
-  const changed = Object.fromEntries(Object.keys(draft).filter((k) => JSON.stringify(draft[k]) !== JSON.stringify(site.draft?.[k])).map((k) => [k, draft[k]]))
-  const v = await validateDraft(c, tenantId, { patch: changed, assisted_by: "manual" }, { compatAsWarnings: true })
-  if (!v.valid) throw new FouladError("invalid_input", "The change did not pass validation", { reason: "draft_validation_failed", issues: v.issues })
-  await updateDraft(c, tenantId, v.normalized_patch as any, undefined, o.ifRevision, o.changedBy)
-  return { replaced: count }
+  const found = imageUrls(draft).filter((f) => f.url === fromUrl)
+  if (!found.length) return { replaced: 0 }
+  // The logo and favicon belong to the business profile for automated changes, as in website.update_draft.
+  const automated = changedBy.type === "ai_assistant" || isAiAssisted(changedBy.assisted_by)
+  const owned = automated ? found.filter((f) => f.path[0] === "branding" && (PROFILE_OWNED_BRANDING_KEYS as readonly string[]).includes(String(f.path[1]))) : []
+  if (owned.length) throw contentError(owned.map((f) => ({ pointer: "/" + f.path.join("/"), code: "profile_owned_key", message: `${f.path.join(".")} belongs to the business profile. Change it with business.profile.update` })))
+  for (const f of found) f.path.slice(0, -1).reduce((v: any, k) => v[k], draft)[f.path[f.path.length - 1]] = toUrl
+  await updateDraft(c, tenantId, draft, undefined, rev, changedBy)
+  return { replaced: found.length }
 }

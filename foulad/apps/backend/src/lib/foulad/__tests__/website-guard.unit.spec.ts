@@ -1,6 +1,6 @@
 import { Modules } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
-import { FONTS, LEGAL_LINKS, ensureLegalLinks, fontIssues, hrefIssues, legalContinuityIssues, scanWholeConfig, stripProfileTokens } from "../website-guard"
+import { FONTS, LEGAL_LINKS, contentIssues, ensureLegalLinks, fontIssues, legalIssues } from "../website-content"
 import { scanUnsafe } from "../apple-fm/safety"
 import { THEMES } from "../website"
 import { LATEST } from "../themes"
@@ -13,7 +13,8 @@ describe("fonts: a closed approved list", () => {
     expect(bad.map((x) => [x.pointer, x.code])).toEqual([["/branding/font_latin", "font_not_approved"], ["/branding/heading_font", "font_not_approved"], ["/branding/font_arabic", "font_not_approved"]])
   })
   it("a stored value that did not change is not blamed on the edit", () => {
-    expect(fontIssues({ font_latin: "Legacy Font" }, { font_latin: "Legacy Font" })).toEqual([])
+    expect(fontIssues({ font_latin: "Legacy Font" }, [{ branding: { font_latin: "Legacy Font" } }])).toEqual([])
+    expect(fontIssues({ font_latin: "Legacy Font" }, [{ branding: { font_latin: "Inter" } }]).map((x) => x.code)).toEqual(["font_not_approved"])
   })
   it("every font a theme default or manifest uses is approved (the list never breaks a stock theme)", () => {
     for (const t of THEMES) {
@@ -25,20 +26,36 @@ describe("fonts: a closed approved list", () => {
   })
 })
 
-describe("links and tokens", () => {
-  it("refuses protocol-relative and backslash links for everyone, keeps paths, https, mailto and tel", () => {
-    for (const h of ["//evil.example", "/\\evil.example", "\\\\evil", "/ /evil"]) expect(hrefIssues({ a: [{ href: h }] })).toHaveLength(1)
-    for (const h of ["/products", "/#contact", "https://x.example/a", "mailto:a@b.co", "tel:+97312345678"]) expect(hrefIssues({ href: h })).toEqual([])
+describe("tokens and whole-configuration scan", () => {
+  // The link rule (// and backslash, userinfo, protected sign-in links) lives in website-content linkIssues; it is covered through
+  // every door by the WS-01 protocol-relative and backslash cases and "legitimate manual payloads" in website-studio-security.spec.ts.
+  it("only the closed list of profile tokens may use {{ }}, and only for a person; every other template syntax is refused", () => {
+    expect(scanUnsafe({ en: "Welcome to {{trading_name}} - {{ contact_phone }}" }, { profileTokens: true })).toEqual([])
+    for (const text of ["{{ constructor }}", "{{unknown}}", "{{ a.b }}", "{{trading_name}} ${x}", "{{trading_name_x}}"]) {
+      for (const profileTokens of [true, false]) expect({ text, profileTokens, codes: scanUnsafe({ en: text }, { profileTokens }).map((x) => x.code) }).toEqual({ text, profileTokens, codes: ["unsafe_template"] })
+    }
   })
-  it("only the approved profile tokens may use {{ }}; every other template syntax is still refused", () => {
-    expect(scanUnsafe(stripProfileTokens({ en: "Welcome to {{trading_name}} - {{ contact_phone }}" }))).toEqual([])
-    expect(scanUnsafe(stripProfileTokens({ en: "{{ constructor }}" })).map((x) => x.code)).toEqual(["unsafe_template"])
-    expect(scanUnsafe(stripProfileTokens({ en: "{{trading_name}} ${x}" })).map((x) => x.code)).toEqual(["unsafe_template"])
+  it("a protocol-relative or backslash link is refused even when it is already stored or live (not grandfathered)", async () => {
+    for (const href of ["//evil.example", "/\\evil.example", "\\\\evil"]) {
+      const cfg = { navigation: { header: [{ label: { en: "x" }, href }], footer: [] } }
+      expect((await contentIssues({}, "ten_a", cfg, [cfg])).map((x) => x.code)).toEqual(["link_not_allowed"])
+    }
+    const ok = { navigation: { header: [{ label: { en: "x" }, href: "/products" }, { label: { en: "m" }, href: "mailto:a@b.co" }], footer: [] } }
+    expect(await contentIssues({}, "ten_a", ok, [ok])).toEqual([])
   })
-  it("scans a whole configuration beyond the 64 KB patch cap, section by section", () => {
+  it("no profile token for an AI client or product text: the default scan refuses even the approved tokens", () => {
+    expect(scanUnsafe({ en: "{{legal_name}}" }).map((x) => x.code)).toEqual(["unsafe_template"])
+  })
+  it("an automated writer gets no profile tokens in a whole configuration, a person does", async () => {
+    const cfg = { announcement: { en: "Welcome to {{trading_name}}" } }
+    expect(await contentIssues({}, "ten_a", cfg, [])).toEqual([])
+    expect((await contentIssues({}, "ten_a", cfg, [], { automated: true })).map((x) => x.code)).toEqual(["unsafe_template"])
+    expect((await contentIssues({}, "ten_a", { announcement: { en: "{{unknown}}" } }, [])).map((x) => x.code)).toEqual(["unsafe_template"])
+  })
+  it("scans a whole configuration beyond the 64 KB patch cap", () => {
     const big = { home: { sections: Array.from({ length: 30 }, () => ({ type: "text", body: { en: "x".repeat(4900) } })) }, announcement: { en: "<script>x</script>" } }
     expect(scanUnsafe(big).map((x) => x.code)).toEqual(["too_large"])
-    expect(scanWholeConfig(big).map((x) => x.code)).toEqual(["unsafe_markup"])
+    expect(scanUnsafe(big, { maxBytes: Infinity }).map((x) => x.code)).toEqual(["unsafe_markup"])
   })
 })
 
@@ -57,10 +74,15 @@ describe("mandatory legal notices", () => {
     expect(cfg.navigation.footer).toHaveLength(19)
   })
   it("a legal link kind the live website shows cannot disappear; a different link of the same kind is fine", () => {
-    const pub = { navigation: { footer: [{ label: { en: "Returns policy" }, href: "/pages/returns" }, { label: { en: "Our story" }, href: "/about" }] }, pages: [{ slug: "refund-policy" }] }
-    expect(legalContinuityIssues(pub, { navigation: { footer: [] }, pages: [] }).map((x) => x.code)).toEqual(["mandatory_component_removed", "mandatory_component_removed"])
-    expect(legalContinuityIssues(pub, { navigation: { footer: [{ label: { en: "Refunds" }, href: "/refunds-new" }] }, pages: [{ slug: "refund-policy" }] })).toEqual([])
-    expect(legalContinuityIssues(null, { navigation: { footer: [] } })).toEqual([])
+    const text = [{ type: "text", body: { en: "Refunds within 14 days" } }]
+    const pub = { navigation: { footer: [{ label: { en: "Returns policy" }, href: "/pages/returns" }, { label: { en: "Our story" }, href: "/about" }] }, pages: [{ slug: "refund-policy", title: { en: "Refunds" }, sections: text }] }
+    expect(legalIssues({ navigation: { footer: [] }, pages: [] }, pub).map((x) => x.code)).toEqual(["protected_content", "protected_content"])
+    expect(legalIssues({ navigation: { footer: [{ label: { en: "Refunds" }, href: "/refunds-new" }] }, pages: [{ slug: "refund-policy", title: { en: "Refunds" }, sections: text }] }, pub)).toEqual([])
+    expect(legalIssues({ navigation: { footer: [] } }, null)).toEqual([])
+  })
+  it("shipping and cookie notices the live website shows are kept as well", () => {
+    const pub = { navigation: { footer: [{ label: { en: "Shipping policy" }, href: "/pages/shipping" }] }, pages: [{ slug: "cookies", title: { en: "Cookies" }, sections: [{ type: "text", body: { en: "We use none" } }] }] }
+    expect(legalIssues({ navigation: { footer: [] }, pages: [] }, pub).map((x) => x.code)).toEqual(["protected_content", "protected_content"])
   })
 })
 
