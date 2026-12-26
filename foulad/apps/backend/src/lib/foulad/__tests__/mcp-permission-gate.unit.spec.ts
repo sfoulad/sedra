@@ -200,7 +200,7 @@ const APPROVAL_CLASSES = {
     support.messages.send
     support.messages.update
     support.settings.set
-    website.apply_template
+    website.apply_template website.design.update
     website.discard_draft
     website.editor.apply
     website.media.assign

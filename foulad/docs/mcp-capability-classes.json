@@ -9,22 +9,22 @@
   "prohibited": "Intentionally prohibited"
  },
  "totals": {
-  "capabilities": 352,
+  "capabilities": 354,
   "assistant": {
-   "read_only": 149,
-   "direct": 90,
+   "read_only": 150,
+   "direct": 91,
    "approval": 57,
    "disabled": 5,
    "missing": 0,
    "prohibited": 51
   },
   "read_only": {
-   "read_only": 112,
+   "read_only": 113,
    "direct": 0,
    "approval": 0,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 240
+   "prohibited": 241
   }
  },
  "domains": [
@@ -400,8 +400,8 @@
   },
   {
    "domain": "website",
-   "read_only": 12,
-   "direct": 7,
+   "read_only": 13,
+   "direct": 8,
    "approval": 5,
    "disabled": 0,
    "missing": 0,
@@ -5169,6 +5169,35 @@
   {
    "capability": "website.apply_template",
    "tool": "website_apply_template",
+   "scope": "storefront:write",
+   "min_role": "manager",
+   "assistant": {
+    "class": "direct",
+    "rule": "write executes directly (audited, idempotent, dry_run)"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "scope storefront:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope storefront:write"
+   }
+  },
+  {
+   "capability": "website.design.get",
+   "tool": "website_design_get",
+   "scope": "storefront:read",
+   "min_role": "viewer",
+   "assistant": {
+    "class": "read_only",
+    "rule": "registry.action=read"
+   },
+   "read_only": {
+    "class": "read_only",
+    "rule": "registry.action=read"
+   }
+  },
+  {
+   "capability": "website.design.update",
+   "tool": "website_design_update",
    "scope": "storefront:write",
    "min_role": "manager",
    "assistant": {
