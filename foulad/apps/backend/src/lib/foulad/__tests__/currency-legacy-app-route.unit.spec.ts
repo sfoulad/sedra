@@ -4,9 +4,12 @@ jest.mock("../capabilities", () => ({}))
 jest.mock("../app-auth", () => ({ appActor: async () => ({ actor: {}, sessionId: "s" }) }))
 jest.mock("../authz", () => ({ withRequestContext: (a: any) => a }))
 jest.mock("../act-as", () => ({ applyActAs: async (_s: any, a: any) => a }))
+const mockAudit = jest.fn()
+jest.mock("../admin-audit", () => ({ audit: (...a: any[]) => mockAudit(...a) }))
 jest.mock("../registry", () => ({ getCapability: () => ({}) }))
 jest.mock("../pipeline", () => ({ invoke: async () => ({ ok: true, status: "success", data: (global as any).__legacyData ?? mockData }), resolveTenant: async () => ({ default_currency_code: "bhd" }) }))
 
+beforeEach(() => mockAudit.mockClear())
 import { POST } from "../../../api/foulad/app/invoke/[capability]/route"
 
 async function call(headers: Record<string, string>, capability = "reports.sales_summary", scope: any = {}) {
@@ -37,7 +40,38 @@ describe("app invoke: refusal trace and the mixed daily briefing", () => {
     expect(r.status).toBe(403)
     expect(info).toHaveBeenCalledTimes(1)
     const line = JSON.parse(info.mock.calls[0][0])
-    expect(line).toEqual({ event: "legacy_currency_view_refused", capability: "reports.sales_summary", tenant: "x" })
+    expect(line).toEqual({ event: "legacy_currency_view_refused", capability: "reports.sales_summary", actor: undefined, tenant: "x", client_sends_grouped: false })
+  })
+  it("audits the refusal: actor, capability, tenant, reason, never an amount", async () => {
+    const r = await call({}, "reports.sales_summary", { resolve: () => ({ info: jest.fn() }) })
+    expect(r.status).toBe(403)
+    expect(mockAudit).toHaveBeenCalledTimes(1)
+    const [, , tenantId, action, cls, input, result] = mockAudit.mock.calls[0]
+    expect(tenantId).toBeNull()
+    expect([action, cls]).toEqual(["app.legacy_currency_view_refused", "read"])
+    expect(input).toEqual({ capability: "reports.sales_summary", reason: "app_update_required", client_sends_grouped: false, client_sends_completeness: false })
+    expect(result).toEqual({ refused: true })
+    expect(JSON.stringify(mockAudit.mock.calls[0])).not.toMatch(/1\.000/)
+  })
+  it("a build that sends only `grouped` is refused an INCOMPLETE report (it cannot read completeness); one that sends `grouped, completeness` gets it", async () => {
+    ;(global as any).__legacyData = { completeness: "incomplete", truncated: true, mixed_currency: false, revenue: null, orders: 40, currencies: [{ currency_code: "bhd", orders: 40, revenue: null, partial_revenue: "9.000" }] }
+    const only = await call({ "x-sedra-currency-reports": "grouped" })
+    expect(only.status).toBe(403)
+    expect(only.body.error.details).toMatchObject({ reason: "app_update_required" })
+    expect(JSON.stringify(only.body)).not.toMatch(/9\.000|"orders":40/)
+    expect(mockAudit).toHaveBeenCalledTimes(1)
+    expect(mockAudit.mock.calls[0][5]).toMatchObject({ client_sends_grouped: true, client_sends_completeness: false })
+    const aware = await call({ "x-sedra-currency-reports": "grouped, completeness" })
+    expect(aware.status).toBe(200)
+    expect(aware.body.data.completeness).toBe("incomplete")
+    expect(mockAudit).toHaveBeenCalledTimes(1)
+    // a complete report passes unchanged to a grouped-only build
+    ;(global as any).__legacyData = { completeness: "complete", truncated: false, mixed_currency: false, revenue: 1, orders: 1, currencies: [] }
+    expect((await call({ "x-sedra-currency-reports": "grouped" })).status).toBe(200)
+    // the briefing of a grouped-only build: today and yesterday null, never revenue null beside real counts
+    ;(global as any).__legacyData = { completeness: "incomplete", truncated: true, mixed_currency: false, today: { orders: 3, revenue: null }, yesterday: { orders: 2, revenue: null }, to_fulfill: { count: 1 } }
+    const b = await call({ "x-sedra-currency-reports": "grouped" }, "reports.daily_briefing")
+    expect(b.body.data).toMatchObject({ today: null, yesterday: null, completeness: "incomplete", to_fulfill: { count: 1 } })
   })
   it("a failing logger never changes the answer", async () => {
     const r = await call({}, "reports.sales_summary", { resolve: () => { throw new Error("no logger") } })

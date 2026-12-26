@@ -160,7 +160,7 @@ A report total is either EXACT over the whole period or it is declared INCOMPLET
   past the cap the report is incomplete (`row_cap`). (2) Business orders without a readable engine total (no `order_summary` row, or a non-numeric total):
   `order_totals_unavailable`. (3) A refund or quantity or price that is not a decimal number, or a refund recorded in another currency than its order:
   `invalid_amounts` (also counted in `invalid_amounts`). Such amounts are never read as 0.
-- **Older Apple builds** (no `X-Sedra-Currency-Reports: grouped`): an incomplete `reports.sales_summary` or `reports.compare_businesses` is refused like a mixed
+- **Older Apple builds** (no `X-Sedra-Currency-Reports: grouped, completeness`; see "Completeness header" below): an incomplete `reports.sales_summary` or `reports.compare_businesses` is refused like a mixed
   one (403 `forbidden`, `details.reason: app_update_required`, no figures in the refusal); an incomplete `reports.daily_briefing` returns `today` and
   `yesterday` as null. Complete single-currency answers are unchanged.
 - **Consumers.** Workforce skills (`sales_trend`, `daily_demand_outlook`, `sales_anomaly_watch`, `strategic_insights`, `financial_health_watch`,
@@ -168,6 +168,26 @@ A report total is either EXACT over the whole period or it is declared INCOMPLET
   not shown" and raises no drop alert; the Sedra admin page shows "Incomplete, not shown". MCP and agent routes return the capability result unchanged. The
   platform analytics (`salesByBusiness`, app admin overview) were already exact SQL aggregates and are unaffected.
 - A vendor's order shares are read in capped, de-duplicated pages (a share returned twice because new orders arrived during the read is counted once).
+- **Completeness header (S6).** A build that sends only `X-Sedra-Currency-Reports: grouped` predates `completeness` and would read `revenue: null` beside real
+  order counts as zero revenue. The additive opt-in is therefore the exact value `X-Sedra-Currency-Reports: grouped, completeness` (whitespace-normalised;
+  `grouped, grouped`, `completeness` alone or any other form is not an opt-in). Only that value receives an incomplete report with null money. A `grouped`-only
+  or header-less client asking for an incomplete `reports.sales_summary`, `reports.compare_businesses`, `marketplace.payouts.summary` or
+  `marketplace.vendors.list` gets 403 `forbidden`, `details.reason: app_update_required` with no figures; its `reports.daily_briefing` returns `today` and
+  `yesterday` null. Each refusal writes an audit row `app.legacy_currency_view_refused` (actor, tenant, capability, reason, whether the client sends `grouped`)
+  as well as a log line. Needs Apple adoption of the new header value (owner/Apple decision); kill switch `LEGACY_CURRENCY_REPORTS_FALLBACK` is unchanged.
+- **Caps that declare themselves (S3).** `reports.compare_businesses` lists at most 100 businesses (fetches 101): over that its `totals_by_currency` revenue is null
+  and the response is `incomplete` with `completeness_reason: business_list_cap` and `businesses_listed`. The admin overview adds `tenants_truncated: true`,
+  `tenants_cap` and the Sedra admin page shows a notice. `marketplace.vendors.list` returns at most 500 vendors (fetches 501): over that, every row carries
+  `list_truncated: true`, `list_cap: 500`. Neither is stamped complete silently.
+- **Vendor seats and bad data (S4).** A vendor seat is incomplete (`invalid_amounts`, null totals) when any share amount is unreadable; `marketplace.payouts.summary`
+  and `marketplace.vendors.list` do the same (`invalid_amounts` count, null money, `partial_*`) instead of failing with a 500: all numeric casts in the report SQL
+  are guarded by a numeric-text check. Top products count unreadable amounts for the whole currency, not only the displayed ten. `timed()` fails closed
+  (`unavailable`) when the database handle cannot run a transaction, so a statement timeout can never be skipped.
+- **Concurrency (S2).** Heavy report reads take a slot: 3 at a time in the process, 1 per business, waiting up to 15 s, then 429 `rate_limited`
+  (`details.reason: report_busy`). The daily briefing runs its windows one after another so one request holds one connection (pool size 5).
+- **Currency spelling (S5, decision).** Published billing, subscription and finance rows keep the spelling they had. `unknown_currency` is new, for a missing or
+  invalid code. The aggregate maps built in `reporting.ts` (orders, vendor shares, subscription MRR, recognised revenue, collected, overpaid,
+  `refunds_and_credits`) still emit lowercase normalised codes; whether to keep that is an owner/Apple decision.
 - Apple: when `completeness` is `incomplete`, show "figures incomplete" and no total; never show `partial_*` as a total.
 
 ## Exact decimals and currency codes (R3 follow-up)

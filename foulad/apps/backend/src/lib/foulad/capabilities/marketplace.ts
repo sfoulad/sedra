@@ -1,7 +1,7 @@
 import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { Modules } from "@medusajs/framework/utils"
-import { briefingFigures, briefingWindow, payoutLinesFromGroups, vendorSalesFromGroups } from "../currency-reports"
+import { briefingFigures, briefingWindow, nullPayoutMoney, payoutLinesFromGroups, vendorSalesFromGroups } from "../currency-reports"
 import { memberPermissions } from "../permissions"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
@@ -22,6 +22,8 @@ import { assertWithinLimit, staffUsage } from "../business-modules"
 import { assertQaActorMayAct } from "../qa-scope"
 
 const period = z.object({ from: z.iso.datetime().optional(), to: z.iso.datetime().optional() }).strict()
+/** Vendors listed by `marketplace.vendors.list` (more is declared with `list_truncated`). */
+const VENDOR_LIST_CAP = 500
 const range = (i: { from?: string; to?: string }) => ({ from: i.from ? new Date(i.from) : new Date(Date.now() - 30 * 864e5), to: i.to ? new Date(i.to) : new Date() })
 
 async function assertMarketplace(ctx: any) {
@@ -51,7 +53,10 @@ defineCapability({
   handler: async (ctx, input) => {
     await assertMarketplace(ctx)
     const mk = ctx.container.resolve(MARKETPLACE_MODULE)
-    const vendors = await mk.listVendors({ tenant_id: ctx.tenantId!, ...(input.status ? { status: input.status } : {}) }, { take: 500, order: { name: "ASC" } })
+    const vendors = await mk.listVendors({ tenant_id: ctx.tenantId!, ...(input.status ? { status: input.status } : {}) }, { take: VENDOR_LIST_CAP + 1, order: { name: "ASC" } })
+    // More vendors than the list holds: say so on every row (the figures of each listed vendor are exact; the LIST is not whole).
+    const listTruncated = vendors.length > VENDOR_LIST_CAP
+    if (listTruncated) vendors.length = VENDOR_LIST_CAP
     const since = new Date(Date.now() - 30 * 864e5)
     // Exact SQL groups over every share of the period (no row cap): per vendor and currency.
     const groups = await vendorSalesGroupsFromDb(ctx, since)
@@ -62,7 +67,7 @@ defineCapability({
         products: (await vendorProductIds(ctx.container, v.id)).length,
         ...vendorSalesFromGroups(mine),
         orders_30d: mine.reduce((n, g) => n + g.orders, 0),
-        completeness: "complete",
+        ...(listTruncated ? { list_truncated: true, list_cap: VENDOR_LIST_CAP } : {}),
       }
     }))
   },
@@ -187,14 +192,19 @@ defineCapability({
   handler: async (ctx, input) => {
     const { from, to } = range(input)
     const mk = ctx.container.resolve(MARKETPLACE_MODULE)
-    const { lines, totals_by_currency } = payoutLinesFromGroups(await payoutGroupsFromDb(ctx, { from, to }))
+    const groups = await payoutGroupsFromDb(ctx, { from, to })
+    const invalid = groups.reduce((n, g) => n + (g.invalid ?? 0), 0)
+    const built = payoutLinesFromGroups(groups)
+    // An unreadable share amount is left out of the sums, so the report is incomplete: null money, read figures only in partial_*.
+    const { lines, totals_by_currency } = invalid ? nullPayoutMoney(built.lines, built.totals_by_currency) : built
     const vendors = lines.length ? await mk.listVendors({ id: lines.map((l) => l.vendor_id) }) : []
     return {
       period: { from, to },
       vendors: lines.map((b) => ({ ...b, name: vendors.find((v: any) => v.id === b.vendor_id)?.name })),
       totals_by_currency,
-      completeness: "complete",
-      truncated: false,
+      completeness: (invalid ? "incomplete" : "complete") as "complete" | "incomplete",
+      truncated: invalid > 0,
+      ...(invalid ? { completeness_reason: "invalid_amounts", invalid_amounts: invalid } : {}),
       note: "Payouts are not transferred automatically; settle them from your payment provider.",
     }
   },
@@ -386,10 +396,11 @@ defineCapability({
       const ok = read.rows.filter((o: any) => o.status !== "canceled")
       return { ...briefingWindow(ok), truncated: read.truncated }
     }
-    const [today, yesterday, todayLw, yesterdayLw] = await Promise.all([
-      sum(dayStart(0), new Date()), sum(dayStart(1), dayStart(0)),
-      sum(dayStart(7), new Date(Date.now() - 7 * 864e5)), sum(dayStart(8), dayStart(7)),
-    ])
+    // One window at a time: each is a transaction holding a pooled connection, and the pool is small and shared with the storefront API.
+    const today = await sum(dayStart(0), new Date())
+    const yesterday = await sum(dayStart(1), dayStart(0))
+    const todayLw = await sum(dayStart(7), new Date(Date.now() - 7 * 864e5))
+    const yesterdayLw = await sum(dayStart(8), dayStart(7))
     const { rows: open } = await listTenantOrders(ctx, {}, 200, 0, ["id", "display_id", "status", "fulfillment_status", "created_at"])
     const toFulfill = open.filter((o: any) => o.status !== "canceled" && ["not_fulfilled", "partially_fulfilled"].includes(o.fulfillment_status))
     const inv = await tenantInventory(ctx, { low_stock_threshold: input.low_stock_threshold })

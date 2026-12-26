@@ -54,7 +54,7 @@ describe("currency codes: one normalisation, an explicit unknown group", () => {
   })
   it("groups BHD spellings together and keeps null, empty and invalid codes in their own group", () => {
     const g = groupByCurrency([{ c: "BHD" }, { c: " bhd " }, { c: null }, { c: "" }, { c: "xx" }, { c: "usd" }], (r) => r.c)
-    expect(g.map((x) => [x.currency_code, x.rows.length])).toEqual([["bhd", 2], ["unknown_currency", 3], ["usd", 1]])
+    expect(g.map((x) => [x.currency_code, x.rows.length])).toEqual([["BHD", 2], ["unknown_currency", 3], ["usd", 1]])
   })
   it("a sales summary with a null-code order is mixed with the real currency, never merged into it", () => {
     const s = summariseSales([ord("bhd", "1.000"), ord(null, "5.000"), ord("", "7.000")], FROM, TO)
@@ -149,12 +149,16 @@ describe("percent change: exact, deterministic rounding, never -0", () => {
 describe("non-numeric money in reports", () => {
   it("is excluded from the sums and reported as invalid_amounts, never counted as 0", () => {
     const s = summariseSales([ord("bhd", "1.000"), ord("bhd", "garbage"), ord("bhd", "2.000", { payment_collections: [{ refunded_amount: "x" }] })], FROM, TO)
-    expect(s.currencies[0]).toMatchObject({ revenue: "3.000", orders: 3, invalid_amounts: 2 })
+    // The unreadable amounts are left out of the sums, so the report is INCOMPLETE: null totals, the read figures only as partial_*.
+    expect(s).toMatchObject({ completeness: "incomplete", completeness_reason: "invalid_amounts", truncated: true, revenue: null, net_revenue: null })
+    expect(s.currencies[0]).toMatchObject({ revenue: null, partial: true, partial_revenue: "3.000", orders: 3, invalid_amounts: 2 })
     expect(s.invalid_amounts).toBe(2)
   })
   it("a product line with a non-numeric price is excluded from top_products revenue and counted", () => {
     const s = summariseSales([ord("usd", "10.00", { items: [{ title: "Tea", quantity: 2, unit_price: "5.00" }, { title: "Tea", quantity: 1, unit_price: "free" }] })], FROM, TO)
-    expect(s.currencies[0].top_products[0]).toMatchObject({ title: "Tea", revenue: "10.00" })
+    expect(s.completeness).toBe("incomplete")
+    expect(s.currencies[0].top_products).toEqual([])
+    expect(s.currencies[0].partial_top_products[0]).toMatchObject({ title: "Tea", revenue: "10.00" })
     expect(s.currencies[0].invalid_amounts).toBe(1)
   })
   it("payout lines carry the marker per vendor currency and in the totals", () => {
@@ -165,7 +169,9 @@ describe("non-numeric money in reports", () => {
   it("the briefing exposes the count per currency", () => {
     const w = (rs: any[]) => briefingWindow(rs)
     const f = briefingFigures({ today: w([ord("bhd", "1.000"), ord("bhd", "bad")]), yesterday: w([]), todayLw: w([]), yesterdayLw: w([]) }, "bhd")
-    expect(f.today.by_currency[0]).toMatchObject({ revenue: "1.000", invalid_amounts: 1 })
+    expect(f.completeness).toBe("incomplete")
+    expect(f.today.revenue).toBeNull()
+    expect(f.today.by_currency[0]).toMatchObject({ revenue: null, partial_revenue: "1.000", invalid_amounts: 1 })
   })
   it("fixedMoney of valid numbers is identical to before", () => {
     expect(fixedMoney("1.0005", "bhd")).toBe("1.001")

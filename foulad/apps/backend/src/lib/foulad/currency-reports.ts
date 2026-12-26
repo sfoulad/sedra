@@ -53,11 +53,15 @@ export function summariseSales(rows: any[], from: Date, to: Date, read: { trunca
       top_products: [...products.entries()].sort((a, b) => (MathBN.gt(b[1].revenue.value(), a[1].revenue.value()) ? 1 : MathBN.lt(b[1].revenue.value(), a[1].revenue.value()) ? -1 : 0)).slice(0, 10).map(([title, v]) => ({ title, units: v.units, revenue: v.revenue.format(cur) })),
     }
   })
-  return assembleSalesSummary(currencies, rows.length - valid.length, from, to, {
-    incomplete: read.truncated === true,
-    reason: read.truncated === true ? "row_cap" : undefined,
+  // A non-numeric amount is excluded from the sums, so the figures would undercount: the report is incomplete (null totals), never "complete".
+  const invalidAmounts = currencies.reduce((n, c: any) => n + (c.invalid_amounts ?? 0), 0)
+  const incomplete = read.truncated === true || invalidAmounts > 0
+  const out = assembleSalesSummary(currencies, rows.length - valid.length, from, to, {
+    incomplete,
+    reason: read.truncated === true ? "row_cap" : invalidAmounts > 0 ? "invalid_amounts" : undefined,
     coveredOrders: valid.length,
   })
+  return out
 }
 
 /** How complete a report's figures are (additive on every report that sums orders). `complete`: every order of the period is in the figures. */
@@ -210,13 +214,26 @@ export function payoutLines(rows: any[]) {
   return payoutLinesFromGroups([...g.values()].map((a) => ({ vendor_id: a.vendor_id, currency_code: a.code, orders: a.orders, sales: a.sales.value(), commission: a.commission.value(), payable: a.payable.value(), pending: a.pending.value(), invalid: a.sales.invalid + a.commission.invalid + a.payable.invalid + a.pending.invalid })))
 }
 
+/** Declares payout figures incomplete: every money field is null, the read figures only in labelled `partial_*` fields. */
+export function nullPayoutMoney<L extends { currencies: any[] }>(lines: L[], totals: any[]) {
+  const cur = (c: any) => ({ ...c, sales: null, commission: null, payable: null, pending: null, partial: true, partial_sales: c.sales, partial_commission: c.commission, partial_payable: c.payable, partial_pending: c.pending })
+  return {
+    lines: lines.map((l: any) => ({ ...l, currencies: l.currencies.map(cur), sales: null, commission: null, payable: null, pending: null })),
+    totals_by_currency: totals.map(cur),
+  }
+}
+
 /** A vendor's sales per currency from exact groups `{ currency_code, orders, sales }` (pure). */
-export function vendorSalesFromGroups(groups: Array<{ currency_code: unknown; orders: number; sales: unknown }>) {
+export function vendorSalesFromGroups(groups: Array<{ currency_code: unknown; orders: number; sales: unknown; invalid?: number }>) {
+  // An unreadable share amount makes the vendor's figures incomplete: null sales, the read figures only as partial_sales.
+  const invalid = groups.reduce((n, g) => n + (g.invalid ?? 0), 0)
   const m = new Map<string, { orders: number; sales: Sum }>()
   for (const g of groups) { const k = currencyKey(g.currency_code); const a = m.get(k) ?? { orders: 0, sales: new Sum() }; a.orders += g.orders; a.sales.add(g.sales); m.set(k, a) }
-  const by = [...m.entries()].sort(([x], [y]) => x.localeCompare(y)).map(([code, a]) => ({ currency_code: code, orders: a.orders, sales: a.sales.format(code) }))
+  const by = [...m.entries()].sort(([x], [y]) => x.localeCompare(y)).map(([code, a]) => (invalid
+    ? { currency_code: code, orders: a.orders, sales: null, partial: true, partial_sales: a.sales.format(code) }
+    : { currency_code: code, orders: a.orders, sales: a.sales.format(code) }))
   const mixed = by.length > 1
-  return { sales_30d: mixed ? null : by.length ? Number(by[0].sales) : 0, sales_30d_by_currency: by, mixed_currency: mixed }
+  return { sales_30d: invalid || mixed ? null : by.length ? Number(by[0].sales) : 0, sales_30d_by_currency: by, mixed_currency: mixed, completeness: (invalid ? "incomplete" : "complete") as Completeness, truncated: invalid > 0, ...(invalid ? { invalid_amounts: invalid, completeness_reason: "invalid_amounts" } : {}) }
 }
 
 /** Revenue of one briefing window per currency (pure). */
@@ -234,7 +251,7 @@ export function briefingFigures(w: { today: ReturnType<typeof briefingWindow>; y
   const codes = [...new Set(all.flatMap((x) => x.byCurrency.map((c) => currencyKey(c.currency_code))))].sort()
   const mixed = codes.length > 1
   // A window that was not read completely makes every figure of the briefing incomplete: money and percentages are null (partial_* carries what was read).
-  const incomplete = all.some((x: any) => x.truncated === true || x.incomplete === true)
+  const incomplete = all.some((x: any) => x.truncated === true || x.incomplete === true || (x.byCurrency ?? []).some((c: any) => (c.invalid ?? 0) > 0))
   const rev = (x: ReturnType<typeof briefingWindow>, code: string) => x.byCurrency.find((c) => currencyKey(c.currency_code) === currencyKey(code))?.revenue ?? "0"
   // Whole percent, exact, half away from zero (pctChange); null when last week's revenue was 0.
   const pct = (a: string, b: string) => pctChange(a, b, 0)
@@ -272,11 +289,31 @@ export const LEGACY_APP_REPORTS = new Set(["reports.sales_summary", "reports.com
 export const hasMixedBusiness = (rows: Array<{ tenant_id: string; currency_code: string }>): boolean =>
   new Set(rows.map((r) => `${r.tenant_id}|${currencyKey(r.currency_code)}`)).size > new Set(rows.map((r) => r.tenant_id)).size
 
+/** True when a report (any LEGACY_APP_REPORTS capability) declares its figures incomplete. */
+export function reportDeclaresIncomplete(capability: string, data: any): boolean {
+  if (capability === "reports.compare_businesses") return data?.completeness === "incomplete" || data?.businesses?.some((b: any) => b.completeness === "incomplete") === true
+  if (capability === "marketplace.vendors.list") return Array.isArray(data) && data.some((v: any) => v?.completeness === "incomplete" || v?.list_truncated === true)
+  return data?.completeness === "incomplete" || data?.truncated === true
+}
+
+/**
+ * Clients that send `X-Sedra-Currency-Reports: grouped` but not the `completeness` token (builds from #460) know per-currency
+ * groups, not `completeness`: an incomplete report has null money beside real order counts, which an `?? 0` reader would show
+ * as a false zero. They are refused (`app_update_required`) like header-less builds; the briefing returns today and yesterday
+ * as null. Complete reports pass unchanged. Clients that also send the `completeness` token never reach this function.
+ */
+export function groupedClientWithoutCompleteness(capability: string, data: any): { updateRequired: true } | { updateRequired: false; data: any } {
+  if (!reportDeclaresIncomplete(capability, data)) return { updateRequired: false, data }
+  if (capability === "reports.daily_briefing") return { updateRequired: false, data: { ...data, today: null, yesterday: null } }
+  return { updateRequired: true }
+}
+
 export function legacyAppReport(capability: string, data: any, defaultCurrency: string | null): { updateRequired: true } | { updateRequired: false; data: any } {
   const refused =
     (capability === "reports.sales_summary" && (data?.mixed_currency === true || data?.completeness === "incomplete")) ||
-    (capability === "reports.compare_businesses" && data?.businesses?.some((b: any) => b.mixed_currency || b.completeness === "incomplete")) ||
-    (capability === "marketplace.payouts.summary" && data?.vendors?.some((v: any) => v.mixed_currency))
+    (capability === "reports.compare_businesses" && (reportDeclaresIncomplete(capability, data) || data?.businesses?.some((b: any) => b.mixed_currency))) ||
+    (capability === "marketplace.payouts.summary" && (data?.completeness === "incomplete" || data?.vendors?.some((v: any) => v.mixed_currency))) ||
+    (capability === "marketplace.vendors.list" && reportDeclaresIncomplete(capability, data))
   if (refused) return { updateRequired: true }
   // Older builds read `today.revenue ?? 0` next to the order count, so a null revenue would show as a false zero beside real
   // orders. For a mixed business the whole money block is withheld (today and yesterday null; both are optional in those

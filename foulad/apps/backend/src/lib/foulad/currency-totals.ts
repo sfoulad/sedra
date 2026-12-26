@@ -110,16 +110,21 @@ export function pctChange(current: unknown, previous: unknown, decimals = 1): nu
   return out === 0 ? 0 : out
 }
 
-/** Groups rows by normalised currency (`normalizeCurrency`), sorted by code for stable output; null/empty/invalid codes form the `unknown_currency` group. */
+/**
+ * Groups rows by normalised currency (`normalizeCurrency`: case-insensitive, trimmed), sorted by code for stable output.
+ * A group of a real currency keeps the FIRST-SEEN spelling of its code (as stored, as published since #460): grouping
+ * never rewrites a published code's case. null, empty or malformed codes form the explicit `unknown_currency` group.
+ */
 export function groupByCurrency<R>(rows: R[], currencyOf: (r: R) => unknown): Array<{ currency_code: string; rows: R[] }> {
   const by = new Map<string, { currency_code: string; rows: R[] }>()
   for (const r of rows) {
-    const k = normalizeCurrency(currencyOf(r))
-    const g = by.get(k) ?? { currency_code: k, rows: [] }
+    const raw = currencyOf(r)
+    const k = normalizeCurrency(raw)
+    const g = by.get(k) ?? { currency_code: k === UNKNOWN_CURRENCY ? k : String(raw), rows: [] }
     g.rows.push(r)
     by.set(k, g)
   }
-  return [...by.values()].sort((a, b) => a.currency_code.localeCompare(b.currency_code))
+  return [...by.values()].sort((a, b) => normalizeCurrency(a.currency_code).localeCompare(normalizeCurrency(b.currency_code)))
 }
 
 /**

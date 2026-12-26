@@ -121,7 +121,7 @@ medusaIntegrationTestRunner({
         return t
       }
       const appCall = (cap: string, handle: string, input: any = {}, grouped = true) =>
-        api.post(`/sedra/app/invoke/${cap}`, { tenant: handle, input, idempotency_key: `ex-${Math.random()}` }, { headers: { authorization: `Bearer ${token}`, ...(grouped ? { "x-sedra-currency-reports": "grouped" } : {}) }, validateStatus: () => true })
+        api.post(`/sedra/app/invoke/${cap}`, { tenant: handle, input, idempotency_key: `ex-${Math.random()}` }, { headers: { authorization: `Bearer ${token}`, ...(grouped ? { "x-sedra-currency-reports": "grouped, completeness" } : {}) }, validateStatus: () => true })
       const agentCall = (cap: string, handle: string, input: any = {}) =>
         api.post(`/sedra/agent/invoke/${cap}`, { tenant: handle, input, idempotency_key: `ex-${Math.random()}` }, { headers: { authorization: `Bearer ${aiToken}` }, validateStatus: () => true })
 
@@ -272,6 +272,11 @@ medusaIntegrationTestRunner({
             expect(c.by_day ?? []).toEqual([])
             expect(typeof c.partial_revenue).toBe("string")
           }
+          // A build that sends only `grouped` (from before `completeness`) is refused too: it must never see null money beside real counts.
+          const groupedOnly = await api.post("/sedra/app/invoke/reports.sales_summary", { tenant: h, input: { from, to }, idempotency_key: `ex-${Math.random()}` }, { headers: { authorization: `Bearer ${token}`, "x-sedra-currency-reports": "grouped" }, validateStatus: () => true })
+          expect(groupedOnly.status).toBe(403)
+          expect(groupedOnly.data.error.details.reason).toBe("app_update_required")
+          expect(JSON.stringify(groupedOnly.data)).not.toMatch(/revenue|partial/)
           // An older Apple client (no header): refused, nothing that looks like a total.
           const legacy = await appCall("reports.sales_summary", h, { from, to }, false)
           expect(legacy.status).toBe(403)
@@ -347,14 +352,7 @@ medusaIntegrationTestRunner({
         expect(bad).toMatchObject({ completeness: "incomplete", truncated: true, revenue: null, net_revenue: null })
         for (const c of bad.currencies) expect(c.revenue).toBeNull()
       })
-
-      it("the timeout is a refusal, never a partial figure", async () => {
-        const db = pg()
-        await db.raw("select 1")
-        // The statement timeout is exercised in the unit suite (57014 -> report_window_too_large); here the route stays a single bounded read.
-        const r = await appCall("reports.sales_summary", tenants.multi10000.tenant.handle, { from, to })
-        expect(r.status).toBe(200)
-      })
+      // The statement timeout is tested against real Postgres in report-engine-vendor-incomplete.spec.ts (service level, pg_sleep).
     })
   },
 })
