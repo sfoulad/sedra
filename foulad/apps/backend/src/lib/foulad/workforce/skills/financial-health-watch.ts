@@ -1,3 +1,4 @@
+import { reportIncomplete } from "../../currency-totals"
 import { defineSkill } from "../engine"
 import { adviceNotice, adviceRecommendation, type Advice, taskAction, fact } from "../advice"
 import { fill } from "../text"
@@ -81,7 +82,8 @@ export default defineSkill({
       decision.books = { dead_letter: dead, mismatch, reconciliation_required: rec }
     } else decision.books = { available: false, state: sync.ok ? sync.data?.provisioning?.state ?? "none" : "unavailable" }
     const s: any = await ctx.tryCall("reports.sales_summary", {})
-    if (s.ok && s.data?.mixed_currency === true) decision.refund_share_skipped = "mixed_currency"
+    if (s.ok && reportIncomplete(s.data)) decision.refund_share_skipped = "incomplete_report"
+    else if (s.ok && s.data?.mixed_currency === true) decision.refund_share_skipped = "mixed_currency"
     else if (s.ok && Number(s.data?.orders) >= Number(ctx.params.min_orders) && Number(s.data?.revenue) > 0) {
       const share = Math.round((Number(s.data.refunded) / Number(s.data.revenue)) * 1000) / 10
       decision.refund_share = share

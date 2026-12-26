@@ -5,8 +5,9 @@ import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { MERCHANT_PAYMENTS_MODULE } from "../../../modules/merchant-payments"
 import { buildDashboard } from "../dashboard"
-import { commissionsReport, merchantMarketplaceSales, parseFilters, periodView, salesReport, salesTransactions } from "../reporting"
+import { commissionsReport, merchantMarketplaceSales, parseFilters, periodView, reportMaxOrders, salesReport, salesTransactions } from "../reporting"
 import { findOrderIds } from "../order-queries"
+import { vendorOrderShares } from "../scope"
 import { reconcile } from "../reconciliation"
 import { offsetFrom } from "../paging"
 import { getSite, publicSite, servingContext } from "../website"
@@ -14,10 +15,10 @@ import { domainSummary } from "../domain-status"
 import { availabilityView } from "../website-availability"
 import { WEBSITE_MODULE } from "../../../modules/website"
 import { websiteUrl } from "../website-address"
-import { decimalsOf, isExternalRefund } from "../offline-payments"
 import { pendingExternalRefunds } from "../external-refunds"
 import { withExpenses } from "../expenses"
-import { Sum, fixedMoney } from "../currency-totals"
+import { Sum, fixedMoney, pctChange, sameCurrency } from "../currency-totals"
+import { compareByCurrency, withAov } from "../currency-reports"
 
 /**
  * Business intelligence and finance for merchants and their AI assistants. Every number comes from the same
@@ -61,28 +62,24 @@ export function periodRange(p: z.infer<typeof Period> | undefined, tz: string, f
   }
 }
 
-const pct = (a: number, b: number) => (b === 0 ? null : Math.round(((a - b) / Math.abs(b)) * 1000) / 10)
-function compareByCurrency(cur: any[], prev: any[]) {
-  return cur.map((c) => {
-    const p = prev.find((x) => x.currency_code === c.currency_code)
-    const n = (o: any, k: string) => (o ? Number(o[k]) : 0)
-    return {
-      currency_code: c.currency_code,
-      total_sales_change_pct: p ? pct(n(c, "total_sales"), n(p, "total_sales")) : null,
-      net_sales_change_pct: p ? pct(n(c, "net_sales"), n(p, "net_sales")) : null,
-      orders_change_pct: p ? pct(c.orders_count, p.orders_count) : null,
-      previous: p ?? null,
-    }
-  })
+
+const windowTooLarge = () => new FouladError("report_window_too_large", "This period is too large to total; choose a shorter period.", { reason: "report_window_too_large", max_orders: reportMaxOrders() })
+
+/** Every matching order id, or 422 report_window_too_large: product and discount figures never cover only part of a period. */
+export async function allOrderIds(ctx: any, filters: Parameters<typeof findOrderIds>[1]): Promise<string[]> {
+  // A vendor seat's share list is itself bounded: if it was cut, older orders would be missing from the ids.
+  if (ctx.vendorId && (await vendorOrderShares(ctx))?.truncated) throw windowTooLarge()
+  const { ids, count } = await findOrderIds(ctx, filters, reportMaxOrders(), 0)
+  if (count > ids.length) throw windowTooLarge()
+  return ids
 }
-const withAov = (rows: any[]) => rows.map((r) => ({ ...r, average_order_value: r.orders_count + r.reservations_count ? (Number(r.total_sales) / (r.orders_count + r.reservations_count)).toFixed(decimalsOf(r.currency_code)) : null }))
 
 /**
  * Best sellers from real orders (reports.product_performance). `environment` is "production" for every report; the
  * campaign-opportunity job (D6) passes "sandbox" only for test businesses, whose orders are all sandbox orders.
  */
 export async function productPerformance(ctx: any, from: Date, to: Date, limit: number, sort: "revenue" | "units", environment: "production" | "sandbox" = "production") {
-  const { ids } = await findOrderIds(ctx, { from: from.toISOString(), to: to.toISOString(), environment }, 2000, 0)
+  const ids = await allOrderIds(ctx, { from: from.toISOString(), to: to.toISOString(), environment })
   const by = new Map<string, any>()
   const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
   for (let i = 0; i < ids.length; i += 200) {
@@ -97,9 +94,9 @@ export async function productPerformance(ctx: any, from: Date, to: Date, limit: 
       }
     }
   }
-  const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.format(r.currency_code)), orders: r.orders.size }))
+  const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.format(r.currency_code)), orders: r.orders.size, ...(r.revenue.invalid ? { invalid_amounts: r.revenue.invalid } : {}) }))
   rows.sort((a, b) => (sort === "units" ? b.units - a.units : b.revenue - a.revenue))
-  return { orders_considered: ids.length, products: rows.slice(0, limit), truncated: ids.length >= 2000 }
+  return { orders_considered: ids.length, products: rows.slice(0, limit), completeness: "complete", truncated: false }
 }
 
 /** website.status (also read by the campaign-opportunity job for readiness). */
@@ -230,22 +227,29 @@ defineCapability({
   handler: async (ctx, i) => {
     const t = await tenantOf(ctx)
     const r = periodRange(i.period, t.timezone ?? "Asia/Bahrain", i.from, i.to)
-    const rows = await ctx.container.resolve(MERCHANT_PAYMENTS_MODULE).listPaymentRecords({ tenant_id: ctx.tenantId, received_at: { $gte: r.from, $lt: r.to } }, { take: 5000 })
+    // Summed by the database over every record of the period. External (provider-portal) refunds are gateway money, not
+    // offline cash (isExternalRefund; see finance.reconciliation).
+    const { rows } = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+      `select method, currency_code, kind, count(*)::int as n,
+              count(*) filter (where confirmed_at is null and reversed_by_id is null)::int as unconfirmed,
+              sum(coalesce((raw_amount->>'value')::numeric, amount))::text as amount
+         from foulad_payment_record
+        where tenant_id = ? and deleted_at is null and received_at >= ? and received_at < ? and coalesce(source, '') not like 'external!_%' escape '!'
+        group by method, currency_code, kind order by method, currency_code, kind`, [ctx.tenantId, r.from.toISOString(), r.to.toISOString()])
     const by = new Map<string, any>()
-    for (const x of rows as any[]) {
-      if (isExternalRefund(x)) continue // provider-portal refunds are gateway money, not offline cash (see finance.reconciliation)
+    for (const x of rows) {
       const k = `${x.method}:${x.currency_code}`
       const a = by.get(k) ?? { method: x.method, currency_code: x.currency_code, payments: 0, refunds: 0, reversals: 0, net_received: 0, records: 0, unconfirmed: 0, _p: new Sum(), _r: new Sum(), _v: new Sum() }
-      const amt = x.amount
-      if (x.kind === "payment") { a._p.add(amt); if (!x.confirmed_at && !x.reversed_by_id) a.unconfirmed++ }
-      else if (x.kind === "refund") a._r.add(amt)
-      else a._v.add(amt)
-      a.records++
+      if (x.kind === "payment") { a._p.add(x.amount); a.unconfirmed += x.unconfirmed }
+      else if (x.kind === "refund") a._r.add(x.amount)
+      else a._v.add(x.amount)
+      a.records += x.n
       by.set(k, a)
     }
     const methods = [...by.values()].map((a) => {
       const { _p, _r, _v, ...rest } = a
-      return { ...rest, payments: _p.format(a.currency_code), refunds: _r.format(a.currency_code), reversals: _v.format(a.currency_code), net_received: fixedMoney(_p.value().minus(_r.value()).minus(_v.value()), a.currency_code) }
+      const bad = _p.invalid + _r.invalid + _v.invalid
+      return { ...rest, ...(bad ? { invalid_amounts: bad } : {}), payments: _p.format(a.currency_code), refunds: _r.format(a.currency_code), reversals: _v.format(a.currency_code), net_received: fixedMoney(_p.value().minus(_r.value()).minus(_v.value()), a.currency_code) }
     })
     const dash = await buildDashboard(ctx.container, ctx.actor, t, {})
     return { period: { label: r.label, from: r.from, to: r.to }, by_method: methods, awaiting_offline_payment: dash.attention.find((a: any) => a.kind === "awaiting_offline_payment")?.count ?? 0, note: "Manually recorded by the business, not verified by a payment provider. Amounts per currency." }
