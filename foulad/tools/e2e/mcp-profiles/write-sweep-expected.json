@@ -1,7 +1,5 @@
 {
-  "read_only": {
-    "approvals.revise": "refused:not_found"
-  },
+  "read_only": {},
   "catalogue_inventory": {
     "catalog.categories.create": "executed",
     "catalog.categories.update": "executed",
@@ -19,9 +17,6 @@
     "marketplace.vendors.set_status": "refused:forbidden",
     "participation.listings.submit": "refused:conflict",
     "participation.listings.unpublish": "refused:not_found",
-    "website.preview_link": "executed",
-    "domains.check": "refused:not_found",
-    "campaigns.preview_link": "refused:not_found",
     "catalog.variants.delete": "approval",
     "catalog.products.delete": "approval",
     "delivery.options.delete": "approval"
@@ -38,11 +33,6 @@
     "orders.customer_requests.update": "refused:invalid_input",
     "orders.customer_requests.decide": "refused:invalid_input",
     "orders.cancel": "refused:invalid_input",
-    "customers.business.create": "executed",
-    "customers.notes.update": "refused:forbidden/missing_permission",
-    "customers.kind.set": "executed",
-    "customers.contact.update": "approval",
-    "customers.relationship.set": "approval",
     "bookings.locations.upsert": "executed",
     "bookings.services.upsert": "approval",
     "bookings.staff.upsert": "executed",
@@ -61,9 +51,6 @@
     "bookings.reschedule": "executed",
     "bookings.no_show": "refused:conflict",
     "bookings.cancel_request": "refused:invalid_input",
-    "website.preview_link": "executed",
-    "domains.check": "refused:not_found",
-    "campaigns.preview_link": "refused:not_found",
     "payments.record": "approval",
     "payments.confirm": "approval",
     "payments.reverse": "refused:invalid_input",
@@ -121,11 +108,6 @@
     "orders.customer_requests.update": "refused:invalid_input",
     "orders.customer_requests.decide": "refused:invalid_input",
     "orders.cancel": "refused:invalid_input",
-    "customers.business.create": "executed",
-    "customers.notes.update": "refused:forbidden/missing_permission",
-    "customers.kind.set": "executed",
-    "customers.contact.update": "approval",
-    "customers.relationship.set": "approval",
     "payments.record": "approval",
     "payments.confirm": "approval",
     "payments.reverse": "refused:invalid_input",

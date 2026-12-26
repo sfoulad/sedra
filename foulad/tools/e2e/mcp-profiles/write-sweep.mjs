@@ -45,10 +45,16 @@ const assert = (c, m) => { if (!c) throw new Error(m) }
 // Governance, sign-in, engine bookkeeping and the internal specialist scheduler (foulad_workforce_*, which subscribers
 // write on their own time): checked separately (audit, idempotency, approvals) or not business data.
 const NOT_BUSINESS = /^(foulad_audit_log|foulad_idempotency_record|foulad_approval_request|foulad_api_client|foulad_job_run|workflow_execution|script_migrations|link_module_migrations|mikro_orm_migrations|foulad_app_session|sedra_rate|foulad_rate)|^foulad_workforce_|notification/
+// The specialists also raise and close their own tasks and alerts whenever they next run. Only rows they authored are
+// left out; a change made through a credential still writes an activity row under that credential.
+const OWN_TIME = {
+  foulad_business_activity: "where not (actor_type = 'system' and coalesce(actor_id,'') like 'sedra_workforce%')",
+  foulad_business_assignment: "where not (coalesce(source_type,'') = 'system' and coalesce(source_actor_id,'') like 'sedra_workforce%')",
+}
 let tables
 async function fingerprint() {
   tables ??= (await sql("select tablename from pg_tables where schemaname='public' order by 1")).map((r) => r[0]).filter((t) => !NOT_BUSINESS.test(t))
-  const q = tables.map((t) => `select '${t}', count(*)::text || ':' || md5(coalesce(string_agg(md5(x::text), '' order by md5(x::text)), '')) from "${t}" x`).join(" union all ")
+  const q = tables.map((t) => `select '${t}', count(*)::text || ':' || md5(coalesce(string_agg(md5(x::text), '' order by md5(x::text)), '')) from "${t}" x ${OWN_TIME[t] ?? ""}`).join(" union all ")
   return new Map(await sql(q))
 }
 const changed = (a, b) => [...b].filter(([t, h]) => a.get(t) !== h).map(([t]) => t).sort()
