@@ -2,15 +2,18 @@
 /**
  * AI connection profiles, black box through the MCP gateway, on a local stack only.
  *
- *   NODE_ENV=development MCP_PROFILES_OUTPUT=/tmp/mcp-profiles.json npx medusa exec ./src/scripts/ci-mcp-profiles-setup.ts
+ *   NODE_ENV=development FOULAD_SEED_OUTPUT=/tmp/mcp-profiles.json npx medusa exec ./src/scripts/ci-mcp-profiles-setup.ts
  *   GATEWAY=http://127.0.0.1:8790 BASE_URL=http://localhost:9000 MCP_PROFILES=/tmp/mcp-profiles.json \
- *   DATABASE_URL=postgres://... node mcp-profile-acceptance.mjs
+ *   DATABASE_URL=postgres://... node write-sweep.mjs
  *
  * For every profile, every write tool the connection is offered is called: for another profile's business (refused,
  * nothing changes), as a dry run, for real, and again with the same key. Each call is checked against the database
  * (all business tables), the audit log and the approval requests. Write tools the profile is not offered are called
- * too and must be refused. The outcome per tool is pinned in mcp-profile-expected.json (--record rewrites it, which
- * is a reviewed change). This is a script client, not Claude or ChatGPT.
+ * too and must be refused. The outcome per tool is pinned in write-sweep-expected.json (--record rewrites it, only
+ * after a fully passing run, and the rewrite is a reviewed change). Independently of that file, money writes must only
+ * ever create approval requests, and refusals of writes that are not offered must carry the reason the capability
+ * catalogue implies. The live, every-offered-write layer of the acceptance profiles (profiles.json, runner.mjs is the
+ * scenario layer). This is a script client, not Claude or ChatGPT.
  */
 import { execFile } from "node:child_process"
 import crypto from "node:crypto"
@@ -18,10 +21,10 @@ import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
-import { JOURNEYS } from "./mcp-profile-journeys.mjs"
+import { JOURNEYS } from "./write-sweep-journeys.mjs"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const EXPECTED = path.join(HERE, "mcp-profile-expected.json")
+const EXPECTED = path.join(HERE, "write-sweep-expected.json")
 const RECORD = process.argv.includes("--record")
 const GW = (process.env.GATEWAY || "http://127.0.0.1:8790").replace(/\/$/, "")
 const BASE = (process.env.BASE_URL || "http://localhost:9000").replace(/\/$/, "")
@@ -112,15 +115,32 @@ const WRITES = JOURNEYS.map((j) => j.name)
 const observed = {}
 const counts = {}
 
-async function catalog(token) {
+async function catalogOf(token) {
   const r = await app(token, "GET", "/sedra/agent/capabilities")
   assert(r.status === 200, `capability catalogue ${r.status}`)
-  return r.json.capabilities
+  return r.json
+}
+
+const RANK = { viewer: 0, operator: 1, manager: 2, owner: 3 }
+/** Why a write this connection is not offered must be refused, from the capability catalogue. Returns a problem or null. */
+function wrongRefusal(cat, tenantId, name, error) {
+  const cap = cat.capabilities.find((c) => c.name === name && !c.platform_only)
+  const got = `${error?.code}${error?.details?.reason ? `/${error.details.reason}` : ""} ${error?.message ?? ""}`
+  if (!cap) return error?.code === "not_found" ? null : `expected not_found, got ${got}`
+  if (cap.human_only) return error?.details?.reason === "human_only" ? null : `expected human_only, got ${got}`
+  if (!cat.actor.scopes.includes(cap.scope)) return error?.code === "forbidden" && error.message === `Missing scope ${cap.scope}` ? null : `expected missing scope ${cap.scope}, got ${got}`
+  if (RANK[cat.actor.memberships[tenantId]] < RANK[cap.min_role]) return error?.code === "tenant_forbidden" ? null : `expected tenant_forbidden, got ${got}`
+  return error?.code === "tenant_forbidden" || error?.details?.reason === "missing_permission" ? null : `expected a role or permission refusal, got ${got}`
 }
 
 // The business activity feed and its assignments are written by subscribers some time after a change, so they can land
 // during a later call. They are ignored except for the memory and office tools, whose own records they are.
 const FEED = /^foulad_business_(activity|assignment)$/
+// Money writes are proposal-only for every AI connection, whatever the pinned file says. The two exceptions move no money
+// and post nothing; a new one is a reviewed change to this list.
+const MONEY = /^(payments|finance|accounting)\./
+const DIRECT_MONEY_NAMED = { "finance.quotations.save": "a draft quotation", "finance.quotations.lost": "a quotation status" }
+
 async function writeJourney(profile, P, other, s, cred, journey, memo) {
   const { name } = journey
   const diff = (a, b) => changed(a, b).filter((t) => /^(memory|office)\./.test(name) || !FEED.test(t))
@@ -152,6 +172,7 @@ async function writeJourney(profile, P, other, s, cred, journey, memo) {
   const delta = diff(before, after)
   const outcome = !real.ok ? `refused:${real.error?.code}${real.error?.details?.reason ? `/${real.error.details.reason}` : ""}` : real.status === "pending_approval" ? "approval" : delta.length ? "executed" : "executed:no_business_data_change"
   observed[profile][name] = outcome
+  if (MONEY.test(name) && !DIRECT_MONEY_NAMED[name]) assert(!real.ok || real.status === "pending_approval", `money write ran directly (${real.status})`)
   if (!real.ok) assert(!delta.length, `refused (${outcome}) but changed ${delta}`)
   await auditOf(real, real.ok ? real.status : ["denied", "failed"])
   if (real.ok) memo[name] = real.data
@@ -186,7 +207,8 @@ async function profileRun(profile, P, other) {
   const s0 = await sessionOf(0)
   const tools = await s0.list()
   const names = new Set(tools.map((t) => t.name))
-  const usable = (await catalog(P.credentials[0].token)).filter((c) => c.usable)
+  const cat = await catalogOf(P.credentials[0].token)
+  const usable = cat.capabilities.filter((c) => c.usable)
   const writes = usable.filter((c) => c.action !== "read")
   counts[profile] = { tools: tools.length, read: usable.length - writes.length, write: writes.length }
 
@@ -205,6 +227,10 @@ async function profileRun(profile, P, other) {
     assert(!bad.length, `${bad}`)
   })
 
+  await check(profile, "every fixture was created", () => {
+    assert(!P.fixtures.errors?.length, P.fixtures.errors?.join("; "))
+  })
+
   const memo = {}
   let i = 0
   for (const journey of JOURNEYS) {
@@ -221,9 +247,10 @@ async function profileRun(profile, P, other) {
     for (const j of hidden) {
       const n = k++ % P.credentials.length
       const r = await (await sessionOf(n)).call(toolOf(j.name), { tenant: P.tenant.handle, ...j.args(P.fixtures, memo), idempotency_key: `hidden-${rid()}` })
-      if (r.body.ok) open.push(j.name)
+      const why = r.body.ok ? "accepted" : wrongRefusal(cat, P.tenant.id, j.name, r.body.error)
+      if (why) open.push(`${j.name}: ${why}`)
     }
-    assert(!open.length, `accepted: ${open}`)
+    assert(!open.length, open.join("; "))
     const d = changed(before, await settled())
     assert(!d.length, `changed ${d}`)
     return `${hidden.length} refused`
@@ -283,7 +310,7 @@ async function revoked(P, other) {
     const open = []
     for (const j of JOURNEYS) {
       const res = await s.call(toolOf(j.name), { tenant: P.tenant.handle, ...j.args(P.fixtures, {}), idempotency_key: `rev-${rid()}` })
-      if (res.body.ok) open.push(j.name)
+      if (res.body.ok || !(res.status === 401 || res.body.error?.code === "unauthenticated")) open.push(`${j.name}: ${res.status} ${res.body.status ?? res.body.error?.code}`)
     }
     assert(!open.length, `accepted after revocation: ${open}`)
     const fresh = await session(cred.token)
@@ -295,7 +322,7 @@ async function revoked(P, other) {
 }
 
 const P = S.profiles
-const only = (process.env.PROFILES || "read_only,catalogue_inventory,operations,finance_proposals,restricted_role,revoked").split(",")
+const only = (process.env.PROFILES || "read_only,catalogue_inventory,operations,finance_proposal_only,restricted_role,revoked,coverage_helper").split(",")
 for (const name of only) {
   const other = P[name === "operations" ? "catalogue_inventory" : "operations"]
   if (name === "revoked") await revoked(P.revoked, other)
@@ -303,7 +330,9 @@ for (const name of only) {
 }
 if (only.includes("catalogue_inventory")) await concurrency(P.catalogue_inventory)
 
-if (RECORD) {
+// A run with any failure records nothing, so a money write that ran directly can never be pinned.
+if (RECORD && failed) console.log("\nNot recorded: the run has failures")
+else if (RECORD) {
   delete observed.revoked
   fs.writeFileSync(EXPECTED, JSON.stringify(observed, null, 2) + "\n")
 }

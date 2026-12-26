@@ -6,3 +6,5 @@ qa: MCP acceptance profiles, authored catalogue and owner acceptance package
 - One synthetic acceptance business (deterministic seed plan, idempotent reset, six connection profiles, verify-env.mjs checks independent of the assistant); uses a permanent QA business with --business.
 - Acceptance package (docs/mcp-acceptance-package, built by build-package.mjs): English and Arabic owner instructions and prompts, evidence template and the scorer.
 - Coverage gate unit spec also validates every authored input against the capability's own schema.
+
+- The same profiles drive a sweep of every offered write on a local or CI stack (`tools/e2e/mcp-profiles/write-sweep.mjs`), with a CI step.

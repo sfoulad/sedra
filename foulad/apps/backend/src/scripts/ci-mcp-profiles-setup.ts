@@ -1,51 +1,47 @@
 import crypto from "crypto"
 import fs from "fs"
+import path from "path"
 import type { ExecArgs } from "@medusajs/framework/types"
 import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
 import "../lib/foulad/capabilities"
-import { createConnection, redeemConnectCode } from "../lib/foulad/ai-connections"
-import { issueApiClient } from "../lib/foulad/api-clients"
+import { authorizeAssistant } from "../lib/foulad/ai-authorization"
 import { issueSession } from "../lib/foulad/app-auth"
-import { GRANTABLE_SCOPES, type Actor } from "../lib/foulad/authz"
+import type { Actor } from "../lib/foulad/authz"
 import { invoke } from "../lib/foulad/pipeline"
 import { setModule } from "../lib/foulad/business-modules"
 import { ensureErpBusiness, setErpProvisioningState } from "../lib/foulad/erp/business"
 import { provisionTenant } from "../lib/foulad/provision"
+import { createUserSeat } from "../lib/foulad/tenant-owner-lock"
 import { BUSINESS_MODULE } from "../modules/business"
 import { TENANT_MODULE } from "../modules/tenant"
 import { refusal } from "./ci-platform-admin-session"
 
 /**
- * Synthetic businesses and AI connection profiles for tools/e2e/mcp-profile-acceptance.mjs.
+ * Synthetic businesses and AI connections for tools/e2e/mcp-profiles/write-sweep.mjs. The profiles (access level and
+ * permissions) are those of tools/e2e/mcp-profiles/profiles.json, authorized the way the consent page authorizes them.
  *
- *   NODE_ENV=development MCP_PROFILES_OUTPUT=/tmp/mcp-profiles.json npx medusa exec ./src/scripts/ci-mcp-profiles-setup.ts
+ *   NODE_ENV=development FOULAD_SEED_OUTPUT=/tmp/mcp-profiles.json npx medusa exec ./src/scripts/ci-mcp-profiles-setup.ts
  *
  * Every run creates new businesses with fictional data, one per profile, so a profile never sees another's records.
  * Refuses the same environments as ci-platform-admin-session.ts (only a local or CI database). Credentials and the
  * owner session go only into the output file (mode 0600) and are never printed.
  */
-export const PROFILES = {
-  read_only: { connect: "read_only" as const },
-  catalogue_inventory: { role: "manager", scopes: ["platform:read", "catalog:read", "catalog:write", "inventory:read", "inventory:write"] },
-  operations: { role: "operator", scopes: ["platform:read", "catalog:read", "inventory:read", "orders:read", "orders:write", "bookings:read", "bookings:write", "customers:read", "operations:read"] },
-  finance_proposals: { role: "viewer", scopes: ["platform:read", "orders:read", "orders:write", "reports:read"] },
-  restricted_role: { role: "viewer", scopes: GRANTABLE_SCOPES.filter((s) => s !== "payments:sensitive") },
-  revoked: { connect: "assistant" as const },
-}
-/** Identical credentials per scoped profile, so the per-credential write rate limit is never the thing under test. */
-const CREDENTIALS = 16
+const PROFILES_FILE = path.resolve(__dirname, "../../../../tools/e2e/mcp-profiles/profiles.json")
+/** Identical connections per profile, so the per-connection write rate limit is never the thing under test. */
+const CONNECTIONS = 16
 
 export default async function ciMcpProfilesSetup({ container }: ExecArgs) {
   const why = refusal()
   if (why) throw new Error(`Refusing to create synthetic MCP profiles: ${why}`)
-  const out = process.env.MCP_PROFILES_OUTPUT || ".mcp-profiles.json"
+  const out = process.env.FOULAD_SEED_OUTPUT || ".mcp-profiles.json"
   const run = crypto.randomBytes(3).toString("hex")
   const tenants: any = container.resolve(TENANT_MODULE)
   const business: any = container.resolve(BUSINESS_MODULE)
   const profiles: Record<string, any> = {}
 
-  for (const [key, spec] of Object.entries(PROFILES) as [string, any][]) {
-    const handle = `qa-ai-${key.replace(/_/g, "-")}-${run}`
+  for (const [pid, spec] of Object.entries(JSON.parse(fs.readFileSync(PROFILES_FILE, "utf8")).profiles) as [string, any][]) {
+    const key = spec.key
+    const handle = `${spec.handle}-${run}`
     const { tenant } = await provisionTenant(container, { handle, name: `QA AI ${key} ${run}` })
     for (const feature of ["features.ai_integrations", "features.website_publishing", "features.erp_accounting"]) {
       await business.createEntitlementOverrides({ tenant_id: tenant.id, key: feature, value: true, reason: "synthetic acceptance", granted_by: "ci" })
@@ -59,23 +55,21 @@ export default async function ciMcpProfilesSetup({ container }: ExecArgs) {
     const email = `owner-${handle}@example.test`
     const { result } = await createUsersWorkflow(container).run({ input: { users: [{ email }] } as any })
     const userId = result[0].id
-    await tenants.createTenantMembers([{ tenant_id: tenant.id, actor_type: "user", actor_id: userId, role: "owner" }])
+    await createUserSeat(container, { tenant_id: tenant.id, actor_id: userId, role: "owner" })
     const owner: Actor = { type: "user", id: userId, scopes: "*", platformAdmin: false, memberships: { [tenant.id]: "owner" } }
     await setModule(container, owner, tenant.id, "reservations", true)
     // A second owner only so that fixtures stay under the per-person write rate limit.
     const { result: helper } = await createUsersWorkflow(container).run({ input: { users: [{ email: `helper-${handle}@example.test` }] } as any })
-    await tenants.createTenantMembers([{ tenant_id: tenant.id, actor_type: "user", actor_id: helper[0].id, role: "owner" }])
+    await createUserSeat(container, { tenant_id: tenant.id, actor_id: helper[0].id, role: "owner" })
 
     const credentials: { id: string; token: string }[] = []
-    if (spec.connect) {
-      const c = await createConnection(container, owner, tenant.id, { name: `QA ${key}`, access: spec.connect, expires_in_days: 1 })
-      const redeemed = await redeemConnectCode(container, c.connect_code, `QA ${key}`)
-      credentials.push({ id: redeemed.api_client_id, token: redeemed.token })
-    } else {
-      for (let i = 0; i < CREDENTIALS; i++) {
-        const r = await issueApiClient(container, owner, { name: `QA ${key} ${i}`, kind: "ai_assistant", preset: "custom", scopes: spec.scopes, tenants: [{ tenant: handle, role: spec.role }], expires_in_days: 1 } as any)
-        credentials.push({ id: r.api_client.id, token: r.token })
-      }
+    for (let i = 0; i < (spec.revoke_after_issue ? 1 : CONNECTIONS); i++) {
+      const r = await authorizeAssistant(container, owner, {
+        tenant: handle, access: spec.access, expires_in_days: 1, connection_mode: "add",
+        ...(Array.isArray(spec.scopes) ? { scopes: spec.scopes } : {}),
+        client: { name: `QA ${pid} ${i}`, redirect_uri: "http://127.0.0.1:8976/callback" },
+      })
+      credentials.push({ id: r.connection.id, token: r.token })
     }
     profiles[key] = {
       tenant: { id: tenant.id, handle },

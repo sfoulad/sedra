@@ -291,7 +291,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     defaults: { run: { working-directory: foulad/apps/backend } }
     services:
       postgres:
@@ -395,7 +395,7 @@ jobs:
           (npx wrangler dev --ip 127.0.0.1 --port 8790 --local-upstream 127.0.0.1:8790 --var FOULAD_API_URL:http://localhost:9000 --var PUBLIC_URL:http://127.0.0.1:8790 > /tmp/mcp-gateway.log 2>&1 &)
           for i in $(seq 1 60); do curl -sf -o /dev/null 127.0.0.1:8790/.well-known/oauth-authorization-server && break; sleep 2; done
           cd ../../tools/e2e && GATEWAY=http://127.0.0.1:8790 BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$SEDRA_QA_AUTH_SECRET REPORT=/tmp/mcp-acceptance-report.json node mcp-acceptance.mjs
-      # Every write tool offered to each synthetic AI connection profile (foulad/docs/mcp-profile-acceptance.md). The server
+      # Every write tool offered to each synthetic AI connection profile (foulad/docs/mcp-acceptance-profiles.md). The server
       # is restarted with jobs off and an ERP gateway address that is a closed local port, so nothing leaves the runner and
       # no background delivery changes rows while the suite compares the database before and after each call.
       - name: MCP connection profile suite (synthetic businesses, every offered write)
@@ -411,8 +411,9 @@ jobs:
           for i in $(seq 1 30); do curl -sf localhost:9000/health > /dev/null || break; sleep 2; done
           (cd .medusa/server && (SEDRA_LOCAL_MEDIA=1 npx medusa start > /tmp/medusa-profiles.log 2>&1 &))
           for i in $(seq 1 60); do curl -sf localhost:9000/health > /dev/null && break; sleep 3; done
-          MCP_PROFILES_OUTPUT=/tmp/mcp-profiles.json npx medusa exec ./src/scripts/ci-mcp-profiles-setup.ts
-          cd ../../tools/e2e && GATEWAY=http://127.0.0.1:8790 BASE_URL=http://localhost:9000 MCP_PROFILES=/tmp/mcp-profiles.json REPORT=/tmp/mcp-profile-acceptance-report.json node mcp-profile-acceptance.mjs
+          FOULAD_SEED_OUTPUT=/tmp/mcp-profiles.json npx medusa exec ./src/scripts/ci-mcp-profiles-setup.ts
+          cd ../../tools/e2e/mcp-profiles && node --test ./*.test.mjs
+          GATEWAY=http://127.0.0.1:8790 BASE_URL=http://localhost:9000 MCP_PROFILES=/tmp/mcp-profiles.json REPORT=/tmp/mcp-profile-acceptance-report.json node write-sweep.mjs
       - name: Server log on failure
         if: failure()
         run: tail -200 /tmp/medusa.log || true; tail -200 /tmp/medusa-profiles.log 2>/dev/null || true; tail -50 /tmp/mcp-gateway.log 2>/dev/null || true

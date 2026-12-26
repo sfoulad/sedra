@@ -58,7 +58,8 @@ export const JOURNEYS = [
   J("bookings.exceptions.add", (f) => ({ owner_type: "location", owner_id: f.booking_location, kind: "holiday", starts_at: iso(40), ends_at: iso(41) })),
   J("bookings.exceptions.remove", (f, m) => ({ id: m["bookings.exceptions.add"]?.id ?? "exc_synthetic_missing" })),
   J("bookings.hold", (f) => ({ service_id: f.booking_service, location_id: f.booking_location, staff_id: f.booking_staff, starts_at: f.hold_slot, customer_id: f.customer })),
-  J("bookings.confirm", (f) => ({ id: f.booking_to_confirm, accept_policy: true })),
+  // The hold just made by this connection, so a long run never confirms an expired one.
+  J("bookings.confirm", (f, m) => ({ id: m["bookings.hold"]?.booking?.id ?? m["bookings.hold"]?.id ?? f.booking_to_confirm, accept_policy: true })),
   J("bookings.approve", (f) => ({ id: f.booking })),
   J("bookings.check_in", (f) => ({ id: f.booking_to_check_in })),
   J("bookings.start", (f) => ({ id: f.booking_to_start })),

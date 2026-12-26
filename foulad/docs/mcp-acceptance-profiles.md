@@ -164,3 +164,28 @@ and the gate says "declarations pending". Field names are one constant in the sp
   connection (qa-scope.ts), the authored input shapes, and the response shapes used to seed ids. If connection
   issuance is refused, a production seam would be needed (not made here).
 - The quality-gate owner entry and evidence registry live in `sedra-internal-contracts`; recording them is an owner action.
+
+## Every offered write, on a local or CI stack
+
+`tools/e2e/mcp-profiles/write-sweep.mjs` is the executed layer for writes. `ci-mcp-profiles-setup.ts` creates one fresh
+synthetic business per profile of `profiles.json` and authorizes it through the same service the consent page uses. The
+sweep calls every offered write through the gateway (arguments in `write-sweep-journeys.mjs`) and checks: another business
+is refused; a dry run changes nothing; one audit row per call; a proposal creates one pending request and changes no
+business data; the same key again changes nothing; writes not offered are refused for the reason the catalogue implies;
+the revoked connection is refused; the connection cannot decide an approval. Money writes (`payments.*`, `finance.*`,
+`accounting.*`) must only create approval requests, except a draft quotation and a quotation status; that rule does not
+read the pinned file. `write-sweep-expected.json` pins the outcome per profile and tool; `--record` rewrites it only after
+a fully passing run. A `refused:` outcome proves refusal and isolation only, not that the operation works.
+
+Left out of the before-and-after comparison: audit, idempotency and approval records (checked on their own), sessions,
+rate limits, notifications and engine bookkeeping; the internal specialist scheduler (`foulad_workforce_*`); and, except
+for the memory and office tools, the business activity feed, which subscribers write some time after a change.
+
+`runner.mjs` with `fixtures.mjs` (the scenario layer above) is separate from the sweep and has its own seeding.
+
+### Why two connections show different tool counts
+
+A connection lists what Core reports as usable for it, plus `select_business` and `current_business`. It depends on the
+permissions ticked at consent, the role of the access level (and of each business), people-only tools, release flags that
+are off in a deployment, and the deployed release (an assistant may keep an old list until it reconnects). Plan, modules
+and business policies do not change the list; they refuse the call with a reason.
