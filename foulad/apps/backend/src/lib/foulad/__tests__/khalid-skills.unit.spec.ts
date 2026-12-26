@@ -62,12 +62,11 @@ describe("Khalid: registration, least privilege and catalogue coverage", () => {
 describe("specialist role for the reads a skill declares", () => {
   it("every capability a skill declares is callable by its own actor (manager-level accounting and subscription reads included)", () => {
     for (const s of listSkills()) {
-      const a = specialistActor("ten_1", s)
-      for (const n of s.capabilities) expect([s.key, n, hasRole(a, "ten_1", getCapability(n)!.minRole)]).toEqual([s.key, n, true])
+      for (const n of s.capabilities) expect([s.key, n, hasRole(specialistActor("ten_1", s, n), "ten_1", getCapability(n)!.minRole)]).toEqual([s.key, n, true])
     }
-    expect(specialistRole(getSkill("manager.financial_health_watch")!)).toBe("manager")
-    expect(specialistRole(getSkill("manager.continuity_watch")!)).toBe("manager")
-    expect(specialistRole(getSkill("manager.team_watch")!)).toBe("operator")
+    expect(specialistRole("accounting.sync_status")).toBe("manager")
+    expect(specialistRole("subscription.get")).toBe("manager")
+    expect(specialistRole("memory.recommendations.propose")).toBe("operator")
   })
 })
 
