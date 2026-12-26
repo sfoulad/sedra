@@ -18,8 +18,8 @@ const sum = (rows: { read: number; write: number; approval: number }[]) => rows.
 describe.each(ACCESSES)("consent coverage: %s", (access) => {
   const cov = consentCoverage(presetScopes(access, DOC_ENV), ACCESS[access].role, DOC_ENV)
   const r = reconcile(accessActor(access), DOC_ENV)
-  // approvals.revise is not presented to a connection that holds no write scope (it has no proposal to revise).
-  const presented = r.usable.filter((c) => !LISTED_THOUGH_REFUSED.has(c.name)).length - (access === "read_only" ? 1 : 0)
+  // approvals.revise is not offered to a read-only connection at all (merchant-only.ts usableBy).
+  const presented = r.usable.filter((c) => !LISTED_THOUGH_REFUSED.has(c.name)).length
 
   it("counts every offered tool exactly once, by area and by scope", () => {
     expect(cov.tools).toBe(presented)
@@ -49,16 +49,14 @@ describe("consent coverage: no hidden grants", () => {
   it("Read only is presented as unable to change anything, and holds no payment scope", () => {
     const cov = consentCoverage(presetScopes("read_only", DOC_ENV), ACCESS.read_only.role, DOC_ENV)
     const changes = cov.areas.reduce((n, a) => n + a.write + a.approval, 0)
-    expect(changes).toBe(0) // approvals.revise (own earlier proposal; none exists under Read only) is not presented as a change
+    expect(changes).toBe(0)
     expect(presetScopes("read_only", DOC_ENV)).not.toContain("payments:sensitive")
     expect(presetScopes("assistant", DOC_ENV)).not.toContain("payments:sensitive")
   })
 
-  // A scope named *:read that nevertheless grants a change. Each is shown on the consent page (covers) and described in the
-  // scope's own text; adding one here needs that text. customers:read is an owner decision (a customers:write scope).
+  // A scope named *:read that is nevertheless listed with a change: only approvals.revise, which runs the original
+  // capability and therefore needs that capability's (write) scope. Adding one here needs that scope's text to say so.
   const READ_SCOPES_WITH_CHANGES: Record<string, RegExp> = {
-    "customers:read": /business customers/i,
-    "storefront:read": /preview/i,
     "operations:read": /request for changes/,
   }
   it("a read scope that grants changes says so in its text", () => {
