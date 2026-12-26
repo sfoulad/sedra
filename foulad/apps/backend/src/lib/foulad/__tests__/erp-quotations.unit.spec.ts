@@ -289,6 +289,13 @@ describe("send, lost and convert", () => {
     expect((await sendQuotation(ctx(w), IDS[0], D())).idempotent_replay).toBe(true)
     expect(qrows(w)).toHaveLength(2)
   })
+  it("an approved send does not send a draft saved after the reviewed one", async () => {
+    const w = await drafted()
+    await expect(sendQuotation(ctx(w), IDS[0], D(), { event_id: `${IDS[0]}:v0` })).rejects.toMatchObject({ details: { reason: "changed_since_request" } })
+    expect(qrows(w)).toHaveLength(1)
+    await sendQuotation(ctx(w), IDS[0], D(), { event_id: `${IDS[0]}:v1` })
+    expect(qrows(w)).toHaveLength(2)
+  })
   it("send is refused when ERP refused the draft, and for a lost quotation", async () => {
     const w = await drafted()
     qrows(w)[0].status = "failed_permanent"

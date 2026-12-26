@@ -213,8 +213,10 @@ defineCapability({
   preview: async (ctx, i) => professionalDraft(ctx.container, ctx.tenantId!, i),
   handler: async (ctx, i) => {
     if (i.theme_id && !themeOf(i.theme_id)) throw new FouladError("invalid_input", "Unknown theme")
+    // The template is built from the current draft: an edit saved while it is being built is a conflict, not overwritten.
+    const read = draftRevision((await getSite(ctx.container, ctx.tenantId!)).draft)
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
-    const r = await updateDraft(ctx.container, ctx.tenantId!, p.draft as any, p.theme_id, i.if_revision, changedBy(ctx))
+    const r = await updateDraft(ctx.container, ctx.tenantId!, p.draft as any, p.theme_id, i.if_revision ?? read, changedBy(ctx))
     return { theme_id: p.theme_id, facts_used: p.facts_used, sections: p.draft.home.sections.map((x: any) => x.type), warnings: r.warnings, draft_revision: r.revision }
   },
 })
@@ -293,7 +295,7 @@ defineCapability({
     const s = await getSite(ctx.container, ctx.tenantId!)
     return { run_at: i.run_at, theme_id: s.theme_id, revision_matches: i.if_revision === draftRevision(s.draft), diff: diffDraft(s.draft, s.published) }
   },
-  handler: async (ctx, i) => schedulePublish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i),
+  handler: async (ctx, i) => schedulePublish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, { ...i, reviewed_theme_id: (ctx.reviewedContent as { theme_id: string } | undefined)?.theme_id }),
 })
 
 defineCapability({

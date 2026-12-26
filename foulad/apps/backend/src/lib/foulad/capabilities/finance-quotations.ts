@@ -70,7 +70,7 @@ defineCapability({
       grand_total: current ? r.quotation?.grand_total ?? null : null, currency: current ? r.quotation?.currency ?? null : null,
       lines: latest?.draft?.lines ?? null, valid_until: latest?.draft?.valid_until ?? null }
   },
-  handler: async (ctx, i) => sendQuotation(qctx(ctx), i.id),
+  handler: async (ctx, i) => sendQuotation(qctx(ctx), i.id, {}, ctx.reviewedContent as { event_id: string } | undefined),
 })
 
 defineCapability({

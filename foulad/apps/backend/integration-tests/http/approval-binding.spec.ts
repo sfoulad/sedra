@@ -133,7 +133,7 @@ medusaIntegrationTestRunner({
         expect((await approve(await propose("catalog.products.update", { id, images: [url("d")] }))).status).toBe("executed")
       })
 
-      it("product publishing: a price a person approved keeps the request, a variant added since does not", async () => {
+      it("product publishing: a price changed or a variant added since the request needs a new approval", async () => {
         const make = async (title: string) => {
           const made = await ok(owner(), "catalog.products.create", { title, status: "draft", variants: [{ price: 7 }] })
           const id = made.data.id ?? made.data.product?.id
@@ -144,7 +144,8 @@ medusaIntegrationTestRunner({
         const publish = await propose("catalog.products.update", { id: lamp.id, status: "published" })
         const price = await propose("catalog.prices.bulk_update", { changes: [{ variant_id: lamp.variant, amount: 1 }] })
         expect((await approve(price)).status).toBe("executed")
-        expect((await approve(publish)).status).toBe("executed")
+        await refusedAsChanged(publish)
+        expect((await approve(await propose("catalog.products.update", { id: lamp.id, status: "published" }))).status).toBe("executed")
         const mat = await make("Mat")
         const stale = await propose("catalog.products.update", { id: mat.id, status: "published" })
         await ok(ai(), "catalog.variants.create", { product_id: mat.id, title: "Large", price: 99 })
@@ -213,6 +214,14 @@ medusaIntegrationTestRunner({
         await expect(site.discardDraft(c(), t, undefined, stale)).rejects.toMatchObject({ details: { reason: "changed_since_request" } })
         const fresh = await site.getSite(c(), t)
         await expect(site.discardDraft(c(), t, undefined, { revision: site.draftRevision(fresh.draft), theme_id: fresh.theme_id })).resolves.toBeTruthy()
+      })
+
+      it("schedule refuses at the write when the theme is no longer the reviewed one", async () => {
+        const { schedulePublish } = require("../../src/lib/foulad/theme-store")
+        const current = await getSite(c(), t)
+        const input = { run_at: new Date(Date.now() + 3600_000).toISOString(), if_revision: draftRevision(current.draft) }
+        await expect(schedulePublish(c(), t, "user:test", { ...input, reviewed_theme_id: "other" })).rejects.toMatchObject({ details: { reason: "changed_since_request" } })
+        await expect(schedulePublish(c(), t, "user:test", { ...input, reviewed_theme_id: current.theme_id })).resolves.toBeTruthy()
       })
     })
   },

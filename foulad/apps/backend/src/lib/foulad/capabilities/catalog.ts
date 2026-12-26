@@ -326,9 +326,7 @@ defineCapability({
     const p = await productPictures(ctx, i.id)
     return (i.thumbnail !== undefined && i.thumbnail !== p.thumbnail) || (!!i.images && i.images.join("\n") !== p.images.join("\n"))
   } },
-  // Publishing is approved for the product as it was: texts, images, categories and which variants it has.
-  // Amounts are left out: an assistant cannot change the price of an existing variant without its own approval, so a
-  // price that moved since the request was set or approved by a person. A variant added since then is a new id.
+  // Publishing is approved for the product as it was: texts, images, categories, variants and their prices.
   approvalBinding: async (ctx, i) => {
     if (i.status !== "published") {
       if (i.thumbnail === undefined && !i.images) return undefined
@@ -336,12 +334,12 @@ defineCapability({
       return productPictures(ctx, i.id)
     }
     await assertScopedProduct(ctx, i.id)
-    const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product", fields: ["title", "handle", "description", "thumbnail", "metadata", "images.url", "categories.id", "options.title", "options.values.value", "variants.id", "variants.title", "variants.sku", "variants.options.value", "variants.options.option_id"], filters: { id: i.id } })
+    const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product", fields: ["title", "handle", "description", "thumbnail", "metadata", "images.url", "categories.id", "options.title", "options.values.value", "variants.id", "variants.title", "variants.sku", "variants.options.value", "variants.options.option_id", "variants.prices.amount", "variants.prices.currency_code"], filters: { id: i.id } })
     const p: any = data[0]
     const by = (key: string) => (a: any, b: any) => String(a[key]).localeCompare(String(b[key]))
     return { title: p?.title, handle: p?.handle, options: (p?.options ?? []).map((o: any) => [o.title, (o.values ?? []).map((x: any) => x.value).sort()]).sort(), description: p?.description ?? null, thumbnail: p?.thumbnail ?? null, metadata: p?.metadata ?? null,
       images: (p?.images ?? []).map((x: any) => x.url).sort(), categories: (p?.categories ?? []).map((x: any) => x.id).sort(),
-      variants: [...(p?.variants ?? [])].sort(by("id")).map((v: any) => ({ id: v.id, title: v.title, sku: v.sku ?? null, options: (v.options ?? []).map((x: any) => `${x.option_id}=${x.value}`).sort() })) }
+      variants: [...(p?.variants ?? [])].sort(by("id")).map((v: any) => ({ id: v.id, title: v.title, sku: v.sku ?? null, options: (v.options ?? []).map((x: any) => `${x.option_id}=${x.value}`).sort(), prices: [...(v.prices ?? [])].sort(by("currency_code")).map((x: any) => [x.currency_code, Number(x.amount)]) })) }
   },
   preview: async (ctx, input) => {
     await assertScopedProduct(ctx, input.id)

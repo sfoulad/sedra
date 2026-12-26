@@ -424,7 +424,14 @@ await adminCheck("human approval executes the sensitive change", async () => {
 })
 await adminCheck("a qa-shop manager's approval publishes the AI's product (MCP-S-02, ADR 0015)", async () => {
   await asQaShopManager(async () => {
-    const r = await http("POST", `/admin/foulad/approvals/${ctx.publishApproval}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
+    // The price approved above changed the product after publication was requested: the old request is refused.
+    const stale = await http("POST", `/admin/foulad/approvals/${ctx.publishApproval}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
+    assert(stale.json.status === "failed" && stale.json.result?.error?.details?.reason === "changed_since_request", JSON.stringify(stale.json).slice(0, 400))
+    const unchanged = (await agent(OP, "catalog.products.get", "qa-shop", { id: ctx.lamp.id })).json.data
+    assert(unchanged.status === "draft", `published by a stale approval: ${unchanged.status}`)
+    const again = await agent(OP, "catalog.products.update", "qa-shop", { id: ctx.lamp.id, status: "published" }, { idempotency_key: rid() })
+    assert(again.status === 202 && again.json.status === "pending_approval", `${again.status} ${JSON.stringify(again.json).slice(0, 300)}`)
+    const r = await http("POST", `/admin/foulad/approvals/${again.json.approval_id}/decide`, { token: ctx.merchantToken, body: { decision: "approve" } })
     assert(r.json.status === "executed", JSON.stringify(r.json).slice(0, 400))
   })
   const p = (await agent(OP, "catalog.products.get", "qa-shop", { id: ctx.lamp.id })).json.data

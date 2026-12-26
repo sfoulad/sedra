@@ -154,7 +154,7 @@ async function publishable(c: C, tenantId: string, site: any) {
  * owner approves this frozen snapshot. Any later edit to the draft voids it at run time (state "void", reason
  * snapshot_changed); nothing else is published.
  */
-export async function schedulePublish(c: C, tenantId: string, by: string, i: { run_at: string; if_revision: string; note?: string; idempotency_key?: string }, now = new Date()) {
+export async function schedulePublish(c: C, tenantId: string, by: string, i: { run_at: string; if_revision: string; note?: string; idempotency_key?: string; reviewed_theme_id?: string }, now = new Date()) {
   const at = new Date(i.run_at)
   if (i.idempotency_key) {
     // A retry of the same request returns the schedule it created; the same key for a different request is refused.
@@ -170,6 +170,8 @@ export async function schedulePublish(c: C, tenantId: string, by: string, i: { r
   const site = await getSite(c, tenantId)
   const revision = draftRevision(site.draft)
   if (i.if_revision !== revision) throw new FouladError("conflict", "The website draft changed since you read it. Review it again before scheduling.", { reason: "revision_conflict", current_revision: revision })
+  // An approved schedule: the theme is not part of the revision, so it is compared on this same read.
+  if (i.reviewed_theme_id !== undefined && i.reviewed_theme_id !== site.theme_id) throw new FouladError("conflict", "What you reviewed has changed since this was requested. Nothing was changed; ask for a new approval.", { reason: "changed_since_request" })
   // An offline website comes back only by a person's decision (website.republish or publish), never on a timer.
   if (site.published && site.unpublished_at) throw new FouladError("conflict", "The website is offline. Bring it back online or publish now instead of scheduling.", { reason: "website_unpublished" })
   const cfg = await publishable(c, tenantId, site)
