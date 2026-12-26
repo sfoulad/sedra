@@ -11,6 +11,7 @@ import { editingContract } from "../apple-fm/contract"
 import { studioContract } from "../website-studio"
 import { PREVIEW_PATH, renderPage } from "../website-preview"
 import { jwtSecretOf } from "../qa-context"
+import { APPROVED_FONTS, templateIssues } from "../website-design"
 import { studioEnabled } from "../website-studio-access"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
@@ -116,8 +117,6 @@ defineCapability({
   },
 })
 
-const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat", "Instrument Sans", "Fraunces", "Readex Pro"], arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"] }
-
 defineCapability({
   name: "website.schema",
   title: "Website design schema",
@@ -129,7 +128,7 @@ defineCapability({
     const out: any = {
       format_version: 2,
       notes: ["Localized text is { en, ar }; give both for a bilingual site.", "Images are https URLs, preferably from the media library (media.search, media.import_url).", "Each section accepts optional style { background, align, spacing, width, animation } and anchor.", "branding.motion sets the overall animation level (none, subtle, expressive); visitors who prefer reduced motion never see animations."],
-      animations: SECTION_ANIMATIONS, feature_icons: FEATURE_ICONS, fonts: FONTS,
+      animations: SECTION_ANIMATIONS, feature_icons: FEATURE_ICONS, fonts: APPROVED_FONTS,
     }
     // Additive per theme (Sedra-Apple Builds 12-15 ignore them): manifest_version, name_ar, tags, limits, variants.
     if (i.part === "all" || i.part === "themes") out.themes = THEMES.map((t) => {
@@ -199,12 +198,19 @@ defineCapability({
   description: "Builds a professional website DRAFT for a theme from the business's real data. New websites use the Sedra theme (ADR 0020); theme_id other than sedra or the website's own current theme is refused with theme_retired (name, categories, products, delivery options, pickup points, enabled payment methods). Nothing is invented. The Sedra theme (the platform default) also applies the industry preset (artwork, accent, section order; pass industry to choose one). mode=switch is a theme switch that keeps all content and changes only the design tokens. Moving a website from a legacy theme to the Sedra theme cannot be reversed except by restoring an earlier published version: tell the merchant this and get their confirmation before switching. Use dry_run to see the proposed draft first; then refine it with website.update_draft. Nothing is published.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ theme_id: z.string().max(40).optional(), keep_colors: z.boolean().default(false), motion: z.enum(["none", "subtle", "expressive"]).optional(), if_revision: z.string().max(32).optional(), industry: z.string().max(40).optional().describe("Sedra theme: the industry preset to use (default: the business industry)"), mode: z.enum(["replace", "switch"]).default("replace").describe("switch keeps all content and changes only design tokens (theme switching)") }).strict(),
-  preview: async (ctx, i) => professionalDraft(ctx.container, ctx.tenantId!, i),
+  preview: async (ctx, i) => {
+    const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
+    const issues = (await studioEnabled(ctx.container, ctx.tenantId!)) ? templateIssues(p.draft.branding) : []
+    return { ...p, valid: issues.length === 0, issues }
+  },
   handler: async (ctx, i) => {
     if (i.theme_id && !themeOf(i.theme_id)) throw new FouladError("invalid_input", "Unknown theme")
     // The template is built from the current draft: an edit saved while it is being built is a conflict, not overwritten.
     const read = draftRevision((await getSite(ctx.container, ctx.tenantId!)).draft)
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
+    // Website Studio businesses only; everyone else keeps the behaviour they had.
+    const issues = (await studioEnabled(ctx.container, ctx.tenantId!)) ? templateIssues(p.draft.branding) : []
+    if (issues.length) throw new FouladError("invalid_input", "This design would hide buttons or text with the dark appearance. Set branding.appearance to light in the draft (website.update_draft), or use colours that stay visible.", { reason: "draft_validation_failed", issues })
     const r = await updateDraft(ctx.container, ctx.tenantId!, p.draft as any, p.theme_id, i.if_revision ?? read, changedBy(ctx))
     return { theme_id: p.theme_id, facts_used: p.facts_used, sections: p.draft.home.sections.map((x: any) => x.type), warnings: r.warnings, draft_revision: r.revision }
   },

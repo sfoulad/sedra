@@ -5,6 +5,7 @@ import { DEVICE_MODULE } from "../../modules/device"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { isTestBusiness } from "./test-business"
 import { isPerson } from "./ai-disclosure"
+import { canSeeContact } from "./customers"
 import { identitiesOrNull, requestSummary } from "./customer-requests"
 import { preparationEvents, preparationFilterSql, preparationOf, storedPreparation, type PreparationStatus, type PreparationView } from "./order-preparation"
 
@@ -57,8 +58,17 @@ export async function findOrderIds(ctx: Ctx, f: OrderFilters, limit: number, off
   } else if (f.q) {
     const q = f.q.trim().replace(/^#/, "")
     const like = `%${q.replace(/[%_\\]/g, "\\$&")}%`
-    where.push(`(o.display_id::text = ? or o.email ilike ? or concat_ws(' ', sa.first_name, sa.last_name) ilike ? or concat_ws(' ', cu.first_name, cu.last_name) ilike ?)`)
-    b.push(q, like, like, like)
+    if (ctx.actor && canSeeContact(ctx.actor, ctx.tenantId!)) {
+      where.push(`(o.display_id::text = ? or o.email ilike ? or concat_ws(' ', sa.first_name, sa.last_name) ilike ? or concat_ws(' ', cu.first_name, cu.last_name) ilike ?)`)
+      b.push(q, like, like, like)
+    } else {
+      // Same rule as the customer list (customers.ts): what this role does not see in full matches only on the whole
+      // value. The account first name is shown to every role, so it alone still matches in part.
+      const whole = like.slice(1, -1)
+      where.push(`(o.display_id::text = ? or o.email ilike ? or concat_ws(' ', sa.first_name, sa.last_name) ilike ? or sa.first_name ilike ? or sa.last_name ilike ?
+        or concat_ws(' ', cu.first_name, cu.last_name) ilike ? or cu.first_name ilike ? or cu.last_name ilike ?)`)
+      b.push(q, whole, whole, whole, whole, whole, like, whole)
+    }
   }
   if (f.channel) {
     const devices = await deviceChannelIds(c, ctx.tenantId!)

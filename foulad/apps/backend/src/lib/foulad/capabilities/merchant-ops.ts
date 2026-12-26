@@ -54,7 +54,7 @@ defineCapability({
 defineCapability({
   name: "customers.search",
   title: "Search customers",
-  description: "Searches this business's customers (name, email, company or CR number; phone and VAT number match for owners and managers only; people only, AI assistants cannot search by name, email or phone) with spending and activity, for segmentation (for example repeat buyers or customers who have not ordered for a while). For AI assistants names and contact details are withheld (has_email and has_phone say whether they exist).",
+  description: "Searches this business's customers (name, email, company or CR number; for viewers and operators email and last name match only when entered in full, and phone and VAT number match for owners and managers only; people only, AI assistants cannot search by name, email or phone) with spending and activity, for segmentation (for example repeat buyers or customers who have not ordered for a while). For AI assistants names and contact details are withheld (has_email and has_phone say whether they exist).",
   action: "read", scope: "customers:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({
     q: z.string().max(100).optional(),
