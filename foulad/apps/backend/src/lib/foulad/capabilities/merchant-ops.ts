@@ -18,7 +18,7 @@ import { businessRoles, channelsFor, operatorOf } from "../architecture"
 import { addDomain, checkDomain, instructionsWithProvider, servingContext, servingFor } from "../website"
 import { isApex, normalizeHostname, wwwOf } from "../custom-domain-policy"
 import { domainView } from "../domain-status"
-import { findOrderIds } from "../order-queries"
+import { allOrderIds } from "./intelligence"
 import { periodRange } from "./intelligence"
 import { decimalsOf } from "../offline-payments"
 import { mediaUsage } from "../media-library"
@@ -318,7 +318,7 @@ defineCapability({
   handler: async (ctx, i) => {
     const t = await ctx.container.resolve(TENANT_MODULE).retrieveTenant(ctx.tenantId!)
     const r = periodRange(i.period, t.timezone ?? "Asia/Bahrain", i.from, i.to)
-    const { ids } = await findOrderIds(ctx, { from: r.from.toISOString(), to: r.to.toISOString(), environment: "production" }, 2000, 0)
+    const ids = await allOrderIds(ctx, { from: r.from.toISOString(), to: r.to.toISOString(), environment: "production" })
     const by = new Map<string, any>()
     const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
     for (let k = 0; k < ids.length; k += 200) {
@@ -336,7 +336,7 @@ defineCapability({
         }
       }
     }
-    return { period: { label: r.label, from: r.from, to: r.to }, promotions: [...by.values()].map((x) => ({ ...x, discount_total: x.discount_total.format(x.currency_code), ...(x.discount_total.invalid ? { invalid_amounts: x.discount_total.invalid } : {}) })), orders_considered: ids.length }
+    return { period: { label: r.label, from: r.from, to: r.to }, promotions: [...by.values()].map((x) => ({ ...x, discount_total: x.discount_total.format(x.currency_code), ...(x.discount_total.invalid ? { invalid_amounts: x.discount_total.invalid } : {}) })), orders_considered: ids.length, completeness: "complete" }
   },
 })
 

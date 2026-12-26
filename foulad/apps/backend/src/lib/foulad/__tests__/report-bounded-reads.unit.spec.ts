@@ -139,10 +139,11 @@ describe("business reports are exact SQL aggregates: a fixed number of bounded s
     const r = await run("reports.sales_summary", ctx, { from: "1970-01-01T00:00:00.000Z" })
     expect(list).not.toHaveBeenCalled()
     const sqls = raw.mock.calls.map((c) => String(c[0]))
-    expect(sqls).toHaveLength(5)
-    expect(sqls[0]).toMatch(/set local statement_timeout = 20000/)
-    for (const q of sqls.slice(1)) { expect(q).toMatch(/o\.sales_channel_id = any\(\?\)/); expect(q).toMatch(/o\.created_at >= \? and o\.created_at <= \?/); expect(q).not.toMatch(/limit 10000|select \*/) }
-    expect(sqls[4]).toMatch(/rn <= 10/)
+    expect(sqls).toHaveLength(6)
+    expect(sqls[0]).toBe("set transaction isolation level repeatable read read only")
+    expect(sqls[1]).toMatch(/set local statement_timeout = 20000/)
+    for (const q of sqls.slice(2)) { expect(q).toMatch(/o\.sales_channel_id = any\(\?\)/); expect(q).toMatch(/o\.created_at >= \? and o\.created_at <= \?/); expect(q).not.toMatch(/limit 10000|select \*/) }
+    expect(sqls[5]).toMatch(/rn <= 10/)
     expect(r).toMatchObject({ completeness: "complete", truncated: false, mixed_currency: true, revenue: null, orders: 10004, canceled_orders: 3 })
     const by = (c: string) => r.currencies.find((x: any) => x.currency_code === c)
     expect(by("bhd")).toMatchObject({ orders: 10000, revenue: "12345.678", refunded: "1.001", net_revenue: "12344.677", average_order_value: "1.235", canceled_orders: 3 })

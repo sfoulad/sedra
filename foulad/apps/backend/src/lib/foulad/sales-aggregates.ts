@@ -34,6 +34,8 @@ export async function timed<T>(db: any, fn: (q: any) => Promise<T>): Promise<T> 
   try {
     if (typeof db.transaction === "function") {
       return await db.transaction(async (trx: any) => {
+        // One snapshot for every statement of the report: totals, refunds, days and products always agree with each other.
+        await trx.raw("set transaction isolation level repeatable read read only")
         await trx.raw(`set local statement_timeout = ${REPORT_STATEMENT_TIMEOUT_MS}`)
         return fn(trx)
       })

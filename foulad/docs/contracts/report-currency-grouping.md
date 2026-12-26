@@ -170,6 +170,14 @@ A report total is either EXACT over the whole period or it is declared INCOMPLET
 - A vendor's order shares are read in capped, de-duplicated pages (a share returned twice because new orders arrived during the read is counted once).
 - Apple: when `completeness` is `incomplete`, show "figures incomplete" and no total; never show `partial_*` as a total.
 
+- **Other money reports.** `reports.product_performance` and `promotions.performance` (also the best sellers in `reports.business_overview`)
+  cover every order of the period (`completeness: "complete"`) or return 422 `report_window_too_large` above `SEDRA_REPORT_MAX_ORDERS`.
+  `finance.offline_summary` is a database sum with no record cap; its open-order count comes from the dashboard, which can itself return
+  `report_window_too_large`. The subscriptions report refuses above its billing-record ceilings.
+- **One snapshot.** The aggregate statements of a report run in one `repeatable read, read only` transaction.
+- **Platform analytics `by_business`.** Additive `completeness`; with a missing engine total, `gross` and `refunded` are null. The admin
+  overview withholds the sales block from older builds in that case.
+
 ## Exact decimals and currency codes (R3 follow-up)
 
 - Average order value (business overview, app dashboard, sales summary), percent changes (briefing, overview comparison) and offline reversal sums are exact

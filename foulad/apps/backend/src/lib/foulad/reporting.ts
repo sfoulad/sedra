@@ -737,6 +737,10 @@ export const SUBSCRIPTION_DEFINITIONS = {
   environment: "production = live billing (none yet: live billing is not activated). sandbox = test invoices; never Sedra revenue.",
 }
 
+export const BILLING_ACCOUNTS_MAX = 5000
+export const BILLING_INVOICES_MAX = 10000
+const billingTooLarge = () => new FouladError("report_window_too_large", "There are too many billing records to report completely.", { reason: "report_window_too_large" })
+
 export function subscriptionsReport(c: C, f: Filters) {
   return once(f, `subscriptions:${filterKey(f)}`, () => buildSubscriptionsReport(c, f))
 }
@@ -744,7 +748,9 @@ export function subscriptionsReport(c: C, f: Filters) {
 async function buildSubscriptionsReport(c: C, f: Filters) {
   const mode = f.environment === "sandbox" ? "sandbox" : "live"
   const svc = c.resolve(BILLING_MODULE)
-  const [plans, accountsAll] = await Promise.all([c.resolve(BUSINESS_MODULE).listPlans({}, { take: 500 }), svc.listBillingAccounts({ mode }, { take: 5000 })])
+  const [plans, accountsAll] = await Promise.all([c.resolve(BUSINESS_MODULE).listPlans({}, { take: 500 }), svc.listBillingAccounts({ mode }, { take: BILLING_ACCOUNTS_MAX + 1 })])
+  // Never revenue computed from part of the accounts or invoices.
+  if (accountsAll.length > BILLING_ACCOUNTS_MAX) throw billingTooLarge()
   // Only the businesses that have a billing account matter here (test flag, plan code): load those, not every business.
   const accountTenantIds = [...new Set<string>(accountsAll.map((a: any) => a.tenant_id))]
   const tenants = accountTenantIds.length ? await c.resolve(TENANT_MODULE).listTenants({ id: accountTenantIds }, { take: accountTenantIds.length, select: ["id", "handle", "name", "settings"] }) : []
@@ -764,8 +770,9 @@ async function buildSubscriptionsReport(c: C, f: Filters) {
   }
   // Only the invoices of the selected accounts are read (filtered in the database, not after loading every invoice).
   const accountIds = new Set<string>(accounts.map((a: any) => a.tenant_id))
-  const invoices = (accountIds.size ? await svc.listBillingInvoices({ mode, tenant_id: [...accountIds], ...(f.currency ? { currency_code: f.currency } : {}) }, { take: 10000 }) : [])
+  const invoices = (accountIds.size ? await svc.listBillingInvoices({ mode, tenant_id: [...accountIds], ...(f.currency ? { currency_code: f.currency } : {}) }, { take: BILLING_INVOICES_MAX + 1 }) : [])
     .filter((i: any) => (!f.tenantId || i.tenant_id === f.tenantId) && (!f.currency || i.currency_code === f.currency) && accountIds.has(i.tenant_id))
+  if (invoices.length > BILLING_INVOICES_MAX) throw billingTooLarge()
   const inPeriod = (d: any) => d && new Date(d) >= f.from && new Date(d) < f.to
   const invFilter = (i: any) => !f.invoice_status || i.status === f.invoice_status
   const money = (rows: any[], pick: (i: any) => any = (i) => i.total) => {
