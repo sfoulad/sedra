@@ -414,7 +414,7 @@ defineCapability({
   name: "devices.vends.list",
   returnsUntrustedContent: true,
   title: "List vending transactions",
-  description: "Lists recent vending transactions (paid, dispensed, failed, refund requested) for the business's devices.",
+  description: "Lists recent vending transactions (paid, dispensed, failed, refund requested) for the business's devices. order_id and order_display_id (the order's reference number) exist once the terminal approves payment; a vend that never reached that has none.",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",
@@ -422,7 +422,10 @@ defineCapability({
   input: z.object({ status: z.enum(["created", "paid", "dispensed", "dispense_failed", "refund_requested", "refunded", "cancelled"]).optional(), limit: z.number().int().min(1).max(100).default(20) }).strict(),
   handler: async (ctx, input) => {
     const rows = await ctx.container.resolve(DEVICE_MODULE).listVendTransactions({ tenant_id: ctx.tenantId!, ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
-    return rows.map((v: any) => ({ id: v.id, device_id: v.device_id, status: v.status, order_id: v.order_id, amount: v.amount ? Number(v.amount) : null, currency_code: v.currency_code, failure_reason: v.failure_reason, created_at: v.created_at }))
+    const orderIds = rows.map((v: any) => v.order_id).filter(Boolean)
+    const orders = orderIds.length ? (await listTenantOrders(ctx, { id: orderIds }, orderIds.length, 0, ["id", "display_id"])).rows : []
+    const displayIds = new Map(orders.map((o: any) => [o.id, o.display_id]))
+    return rows.map((v: any) => ({ id: v.id, device_id: v.device_id, status: v.status, order_id: v.order_id, order_display_id: displayIds.get(v.order_id) ?? null, amount: v.amount ? Number(v.amount) : null, currency_code: v.currency_code, failure_reason: v.failure_reason, created_at: v.created_at }))
   },
 })
 
