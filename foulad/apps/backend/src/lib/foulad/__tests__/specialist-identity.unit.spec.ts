@@ -59,8 +59,6 @@ function container() {
       if (k === AGENT_GOVERNANCE_MODULE) return gov
       if (k === "__pg_connection__") return pg
       if (k === "logger") return { warn() {}, error() {}, info() {} }
-      // The pipeline's lock for writes with an idempotency key: infrastructure, not an AI dependency.
-      if (k === "locking") return undefined
       // Anything AI-related would be resolved here; it never is.
       ai.calls++
       return undefined

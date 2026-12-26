@@ -47,9 +47,6 @@ const UNTRUSTED_NOTICE =
 
 const LIMITS = { read: 120, write: 30, sensitive: 10 }
 const APPROVAL_TTL_MS = 24 * 3600 * 1000
-const IDEMPOTENCY_WAIT_SECONDS = 30
-
-type InvokeOptions = { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number }; rateBucket?: { name: string; perMinute: number } }
 
 type Container = CapabilityContext["container"]
 
@@ -82,29 +79,8 @@ export async function invoke(
   container: Container,
   actor: Actor,
   req: InvokeRequest,
-  opts: InvokeOptions = { channel: "rest" }
+  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number }; rateBucket?: { name: string; perMinute: number } } = { channel: "rest" }
 ): Promise<InvokeResult> {
-  // The idempotency record is written after the handler runs, so calls with the same key must not overlap: the later one
-  // waits, then finds the record and is answered as a replay. Across replicas through the Medusa locking module.
-  const cap = getCapability(req.capability)
-  const serialise = !!cap && cap.action !== "read" && !req.dry_run && !opts.approvedExecution && !!req.idempotency_key
-  let locking: any = null
-  if (serialise) try { locking = container.resolve(Modules.LOCKING) } catch {}
-  if (!locking || typeof locking.execute !== "function") return invokeSerialised(container, actor, req, opts)
-  let started = false
-  try {
-    return await locking.execute(`sedra:idempotency:${actor.type}:${actor.id}:${cap!.name}:${req.idempotency_key}`, () => {
-      started = true
-      return invokeSerialised(container, actor, req, opts)
-    }, { timeout: IDEMPOTENCY_WAIT_SECONDS })
-  } catch (e) {
-    if (started) throw e
-    // Not acquired: nothing runs.
-    return invokeSerialised(container, actor, req, opts, true)
-  }
-}
-
-async function invokeSerialised(container: Container, actor: Actor, req: InvokeRequest, opts: InvokeOptions, keyBusy = false): Promise<InvokeResult> {
   const started = Date.now()
   // ADR 0015: credentials and the MCP channel act with merchant permissions only, never platform powers.
   if (mustBeMerchantOnly(actor, opts.channel)) actor = merchantOnlyActor(actor)
@@ -288,7 +264,6 @@ async function invokeSerialised(container: Container, actor: Actor, req: InvokeR
         const audit_id = await audit(container, { ...base, tenant_id: tenantId, capability: cap.name, action_class: cap.action, status: "replayed", input_redacted: redactDeep(input), idempotency_key: req.idempotency_key, duration_ms: Date.now() - started })
         return { ...(prev.response as any), status: "replayed", meta: { ...(prev.response as any)?.meta, audit_id, request_id: requestId } }
       }
-      if (keyBusy) return await fail(new FouladError("conflict", "A request with this idempotency_key is still in progress. Try again in a moment", { reason: "request_in_progress", retryable: true }), "denied")
     }
     const g = await runGate()
     if (g.refusal) return g.refusal
