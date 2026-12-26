@@ -3846,7 +3846,7 @@
   {
    "capability": "office.personalisation.set",
    "tool": "office_personalisation_set",
-   "scope": "platform:read",
+   "scope": "platform:write",
    "min_role": "manager",
    "assistant": {
     "class": "prohibited",
@@ -4174,7 +4174,7 @@
   {
    "capability": "participation.apply",
    "tool": "participation_apply",
-   "scope": "platform:read",
+   "scope": "platform:write",
    "min_role": "owner",
    "assistant": {
     "class": "prohibited",
@@ -4190,7 +4190,7 @@
   {
    "capability": "participation.leave",
    "tool": "participation_leave",
-   "scope": "platform:read",
+   "scope": "platform:write",
    "min_role": "owner",
    "assistant": {
     "class": "prohibited",
@@ -4983,7 +4983,7 @@
   {
    "capability": "team.invitations.create",
    "tool": "team_invitations_create",
-   "scope": "platform:read",
+   "scope": "platform:write",
    "min_role": "owner",
    "assistant": {
     "class": "prohibited",
@@ -5015,7 +5015,7 @@
   {
    "capability": "team.invitations.revoke",
    "tool": "team_invitations_revoke",
-   "scope": "platform:read",
+   "scope": "platform:write",
    "min_role": "owner",
    "assistant": {
     "class": "prohibited",
@@ -5047,7 +5047,7 @@
   {
    "capability": "team.members.remove",
    "tool": "team_members_remove",
-   "scope": "platform:read",
+   "scope": "platform:write",
    "min_role": "owner",
    "assistant": {
     "class": "prohibited",
@@ -5063,7 +5063,7 @@
   {
    "capability": "team.members.set_role",
    "tool": "team_members_set_role",
-   "scope": "platform:read",
+   "scope": "platform:write",
    "min_role": "owner",
    "assistant": {
     "class": "prohibited",
@@ -5095,7 +5095,7 @@
   {
    "capability": "team.permissions.set",
    "tool": "team_permissions_set",
-   "scope": "platform:read",
+   "scope": "platform:write",
    "min_role": "owner",
    "assistant": {
     "class": "prohibited",
@@ -5402,7 +5402,7 @@
   {
    "capability": "website.themes.favourite",
    "tool": "website_themes_favourite",
-   "scope": "storefront:read",
+   "scope": "storefront:write",
    "min_role": "viewer",
    "assistant": {
     "class": "prohibited",
