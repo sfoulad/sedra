@@ -180,6 +180,8 @@ entry of `changes` has a stable `id` (`theme`, `token:<name>`, `setting:<key>`, 
 - Discard one change: `website.discard_draft` with `change_id` and `if_revision`. Only the draft changes.
 - Refine: `website.update_draft` with `if_revision`.
 - Earlier versions are compared only; restoring one is `website.rollback` (a person approves).
+- Approve and publish: send the compared `draft_revision` as `if_revision` to `website.publish`; the approved run is
+  refused once the draft changed.
 - A stale revision is refused with 409 `revision_conflict`; publishing is never part of comparing.
 
 ## Tests

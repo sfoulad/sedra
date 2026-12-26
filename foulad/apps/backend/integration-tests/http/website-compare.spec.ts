@@ -7,7 +7,6 @@ import { generateSecret } from "../../src/lib/foulad/keys"
 import { draftRevision, getSite, publish, updateDraft } from "../../src/lib/foulad/website"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { WEBSITE_MODULE } from "../../src/modules/website"
-import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { BUSINESS_MODULE } from "../../src/modules/business"
 
 jest.setTimeout(300 * 1000)
@@ -27,7 +26,7 @@ medusaIntegrationTestRunner({
       const P = "/sedra/app/businesses/offco/website"
       const apple = {
         diff: (q = "") => api.get(`${P}/diff${q}`, H(ctx.owner)),
-        edit: (patch: any, if_revision?: string) => api.post(`${P}/draft`, { patch, ...(if_revision ? { if_revision } : {}) }, H(ctx.owner)),
+        edit: (patch: any, if_revision?: string) => api.post(`${P}/draft`, { ...patch, ...(if_revision ? { if_revision } : {}) }, H(ctx.owner)),
         discard: (body: any) => api.post(`${P}/draft/discard`, body, H(ctx.owner)),
       }
       const ai = (who: "chatgpt" | "claude", cap: string, input: any, extra: any = {}) => api.post(`/sedra/agent/invoke/${cap}`, { tenant: "offco", input, idempotency_key: crypto.randomUUID(), ...extra }, H(ctx[who]))
@@ -51,7 +50,7 @@ medusaIntegrationTestRunner({
         ctx.owner = (await issueSession(c, result[0].id, "email")).access_token
         for (const who of ["chatgpt", "claude"]) {
           const s = generateSecret("fos_ai")
-          const client = await (c.resolve(AGENT_GOVERNANCE_MODULE) as any).createApiClients({ name: who, kind: "agent", key_prefix: s.prefix, key_hash: s.hash, scopes: ["*"] })
+          const client = await tenants.createApiClients({ name: who, key_prefix: s.prefix, key_hash: s.hash, scopes: { scopes: ["storefront:read", "storefront:write"] } })
           await tenants.createTenantMembers({ tenant_id: a.tenant.id, actor_type: "api_client", actor_id: client.id, role: "manager" })
           ctx[who] = s.token
         }
@@ -142,6 +141,25 @@ medusaIntegrationTestRunner({
           updateDraft(c, ctx.t.id, { announcement: { en: "second" } }, undefined, revision),
         ])
         expect(two.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"])
+      })
+
+      it("binds publishing and its approval to the compared draft", async () => {
+        const before = await live()
+        await apple.edit({ announcement: { en: "compared" } })
+        const compared = (await ai("chatgpt", "website.diff", {})).data.data.draft_revision
+        const asked = await ai("chatgpt", "website.publish", { if_revision: compared })
+        expect(asked.data.status).toBe("pending_approval")
+        await apple.edit({ announcement: { en: "edited after the comparison" } })
+        // Asking again with the old revision is refused, and so is approving the earlier request.
+        const again = await ai("claude", "website.publish", { if_revision: compared })
+        expect([again.status, reason(again)]).toEqual([409, "revision_conflict"])
+        const decided = await api.post(`/sedra/app/approvals/${asked.data.approval_id}/decide`, { decision: "approve" }, H(ctx.owner))
+        expect(JSON.stringify(decided.data)).toContain("revision_conflict")
+        const direct = await api.post(`${P}/publish`, { if_revision: compared }, H(ctx.owner))
+        expect([direct.status, reason(direct)]).toEqual([409, "revision_conflict"])
+        expect(await live()).toBe(before)
+        const now = (await apple.diff()).data.draft_revision
+        expect((await api.post(`${P}/publish`, { if_revision: now }, H(ctx.owner))).status).toBe(200)
       })
 
       it("compares with an earlier version, which can only be restored whole", async () => {

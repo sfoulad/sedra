@@ -73,16 +73,17 @@ defineCapability({
 
 defineCapability({
   name: "website.publish", title: "Publish the website",
-  description: "Publishes the current draft as a new version visible to customers (an offline website comes back online with it). AI assistants only create an approval request; a person approves it in the Sedra app.",
+  description: "Publishes the current draft as a new version visible to customers (an offline website comes back online with it). AI assistants only create an approval request; a person approves it in the Sedra app. Send the draft_revision you compared as if_revision: the request and its approval then publish exactly that draft, and are refused (409 revision_conflict) once it changed.",
   action: "sensitive", scope: "storefront:write", minRole: "manager", tenantScoped: true,
-  input: z.object({ note: z.string().max(200).optional() }).strict(),
-  preview: async (ctx) => {
+  input: z.object({ note: z.string().max(200).optional(), if_revision: z.string().max(32).optional() }).strict(),
+  preview: async (ctx, i) => {
     const s = await getSite(ctx.container, ctx.tenantId!)
+    if (i.if_revision && i.if_revision !== draftRevision(s.draft)) throw new FouladError("conflict", "The website draft changed since you compared it. Compare again.", { reason: "revision_conflict", current_revision: draftRevision(s.draft) })
     // Additive: publishing an offline website also brings it back online.
     return { next_version: (s.published_version ?? 0) + 1, theme_id: s.theme_id, brings_website_online: !!(s.published && s.unpublished_at) }
   },
   handler: async (ctx, i) => {
-    const r = await publish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i.note)
+    const r = await publish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`, i.note, true, undefined, i.if_revision)
     return { published_version: r.version }
   },
 })

@@ -292,8 +292,10 @@ async function assertPublishAllowed(c: C, tenantId: string, site: any) {
  * publishing always means "show this to customers". A scheduled publish never does: it is refused (409
  * website_unpublished) and the job voids the schedule, so an offline website only comes back by a person's decision.
  */
-export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string }) {
+export async function publish(c: C, tenantId: string, actor: string, note?: string, entCheck = true, expected?: { revision: string; theme_id: string }, reviewed?: string) {
   const site = await getSite(c, tenantId)
+  // `reviewed` is the draft_revision the publish was compared at: what is read here is exactly what gets published.
+  if (reviewed && draftRevision(site.draft) !== reviewed) throw revisionConflict(site.draft)
   if (expected && (draftRevision(site.draft) !== expected.revision || site.theme_id !== expected.theme_id)) {
     throw new FouladError("conflict", "The website draft changed after the publish was scheduled; nothing was published", { reason: "snapshot_changed" })
   }

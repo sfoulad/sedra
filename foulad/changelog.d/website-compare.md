@@ -7,5 +7,7 @@ website: before and after for the draft, undo one change at a time
   `if_revision` alone guards the full discard. Reasons: `revision_required`, `change_not_found`, `discard_conflict`.
 - App API: `GET website/diff` accepts the three inputs as query parameters; `POST website/draft/discard` accepts
   `change_id` and `if_revision`.
+- `website.publish` and `POST website/publish` (additive): optional `if_revision` binds the request, and its approval,
+  to the compared draft.
 - Draft writes are now compare-and-swap, so simultaneous edits from the app and AI assistants cannot silently
   overwrite each other.
