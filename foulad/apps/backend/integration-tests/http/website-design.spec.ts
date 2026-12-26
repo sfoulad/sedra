@@ -82,6 +82,11 @@ medusaIntegrationTestRunner({
         expect(refused.status).toBe(400)
         expect(JSON.stringify(refused.data)).toContain("control_not_visible")
         expect((await site()).draft).toEqual(before)
+        // Without Website Studio the template applies as before; #518's content rules apply on both paths.
+        delete process.env.WEBSITE_STUDIO_QA_BUSINESSES
+        expect((await invoke("website.apply_template", {})).status).toBe(200)
+        process.env.WEBSITE_STUDIO_QA_BUSINESSES = "qa-design"
+        expect((await invoke("website.update_draft", { patch: { branding: before.branding } })).status).toBe(200)
         // With the light appearance the same template applies.
         expect((await invoke("website.update_draft", { patch: { branding: { ...before.branding, appearance: "light" } } })).status).toBe(200)
         expect((await invoke("website.apply_template", {})).status).toBe(200)

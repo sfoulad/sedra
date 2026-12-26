@@ -200,7 +200,7 @@ defineCapability({
   input: z.object({ theme_id: z.string().max(40).optional(), keep_colors: z.boolean().default(false), motion: z.enum(["none", "subtle", "expressive"]).optional(), if_revision: z.string().max(32).optional(), industry: z.string().max(40).optional().describe("Sedra theme: the industry preset to use (default: the business industry)"), mode: z.enum(["replace", "switch"]).default("replace").describe("switch keeps all content and changes only design tokens (theme switching)") }).strict(),
   preview: async (ctx, i) => {
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
-    const issues = templateIssues(p.draft.branding)
+    const issues = (await studioEnabled(ctx.container, ctx.tenantId!)) ? templateIssues(p.draft.branding) : []
     return { ...p, valid: issues.length === 0, issues }
   },
   handler: async (ctx, i) => {
@@ -208,7 +208,8 @@ defineCapability({
     // The template is built from the current draft: an edit saved while it is being built is a conflict, not overwritten.
     const read = draftRevision((await getSite(ctx.container, ctx.tenantId!)).draft)
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
-    const issues = templateIssues(p.draft.branding)
+    // Website Studio businesses only; everyone else keeps the behaviour they had.
+    const issues = (await studioEnabled(ctx.container, ctx.tenantId!)) ? templateIssues(p.draft.branding) : []
     if (issues.length) throw new FouladError("invalid_input", "This design would hide buttons or text with the dark appearance. Set branding.appearance to light in the draft (website.update_draft), or use colours that stay visible.", { reason: "draft_validation_failed", issues })
     const r = await updateDraft(ctx.container, ctx.tenantId!, p.draft as any, p.theme_id, i.if_revision ?? read, changedBy(ctx))
     return { theme_id: p.theme_id, facts_used: p.facts_used, sections: p.draft.home.sections.map((x: any) => x.type), warnings: r.warnings, draft_revision: r.revision }
