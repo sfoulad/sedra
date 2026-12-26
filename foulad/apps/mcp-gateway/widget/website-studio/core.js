@@ -36,9 +36,9 @@
  */
 ;(function () {
   "use strict"
-  var WRITES = { website_update_draft: 1, website_preview_link: 1, website_discard_draft: 1, website_apply_template: 1, media_import_url: 1, media_upload_url_create: 1, media_update: 1, media_replace_in_draft: 1 }
+  var WRITES = { website_update_draft: 1, website_preview_link: 1, website_discard_draft: 1, website_apply_template: 1, website_design_update: 1, media_import_url: 1, media_upload_url_create: 1, media_update: 1, media_replace_in_draft: 1 }
   // Allowlist: website draft and media tools. No publish, rollback, unpublish, schedule, orders or payments.
-  var STUDIO_CALLS = ["website_get", "website_schema", "website_diff", "website_versions_list", "website_validate_draft", "website_preview_render", "website_themes_list", "website_themes_get", "media_search", "media_get", "media_library_search", "media_library_get", "media_usage"].concat(Object.keys(WRITES))
+  var STUDIO_CALLS = ["website_get", "website_design_get", "website_schema", "website_diff", "website_versions_list", "website_validate_draft", "website_preview_render", "website_themes_list", "website_themes_get", "media_search", "media_get", "media_library_search", "media_library_get", "media_usage"].concat(Object.keys(WRITES))
 
   var panels = []
   // A Map, so an id sent by the host can only ever find a reply handler the shell registered.

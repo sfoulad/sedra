@@ -1,0 +1,61 @@
+import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
+import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
+import { provisionTenant } from "../../src/lib/foulad/provision"
+import { issueSession } from "../../src/lib/foulad/app-auth"
+import { getSite } from "../../src/lib/foulad/website"
+import { createStarterDraft } from "../../src/lib/foulad/website-templates"
+import { TENANT_MODULE } from "../../src/modules/tenant"
+
+jest.setTimeout(300 * 1000)
+
+/** website.design.get / website.design.update over HTTP against Postgres. */
+medusaIntegrationTestRunner({
+  dbName: process.env.SEDRA_IT_DB_NAME,
+  env: {},
+  testSuite: ({ api, getContainer }) => {
+    describe("website design controls (draft only)", () => {
+      const ctx: Record<string, any> = {}
+      const invoke = (cap: string, input: any = {}) => api.post(`/sedra/app/invoke/${cap}`, { tenant: "designco", input, idempotency_key: `it-${Math.random().toString(36).slice(2)}-${Date.now()}` }, { headers: { authorization: `Bearer ${ctx.tok}` }, validateStatus: () => true })
+      const site = async () => (await getSite(getContainer(), ctx.id)) as any
+      const revision = async () => {
+        const r = await invoke("website.design.get")
+        if (r.status !== 200) throw new Error(JSON.stringify(r.data))
+        return (r.data.data ?? r.data.result ?? r.data).draft_revision as string
+      }
+
+      it("changes only the design, keeps content, refuses stale and unreadable changes, and never publishes", async () => {
+        const c = getContainer()
+        const a: any = await provisionTenant(c, { handle: "designco", name: "Design Co", industry: "cafe" })
+        const { result } = await createUsersWorkflow(c).run({ input: { users: [{ email: "owner@designco.test" }] } as any })
+        await (c.resolve(TENANT_MODULE) as any).createTenantMembers([{ tenant_id: a.tenant.id, actor_type: "user", actor_id: result[0].id, role: "owner" }])
+        Object.assign(ctx, { id: a.tenant.id, tok: (await issueSession(c, result[0].id, "email")).access_token })
+        await createStarterDraft(c, ctx.id, "cafe")
+        const before = await site()
+        const first = await revision()
+
+        const ok = await invoke("website.design.update", { if_revision: first, palette: "services", font_arabic: "Cairo", button_style: "pill" })
+        expect([ok.status, ok.data.error]).toEqual([200, undefined])
+        const after = await site()
+        expect(after.draft.branding).toMatchObject({ font_arabic: "Cairo", button_style: "pill", colors: { accent: "#1E4E8C" }, store_name: before.draft.branding.store_name })
+        for (const k of ["home", "pages", "navigation", "seo", "footer", "contact", "announcement"]) expect(after.draft[k]).toEqual(before.draft[k])
+        expect(after.published ?? null).toBeNull()
+        expect(after.published_version ?? 0).toBe(0)
+
+        // Another editor (the Apple app) saves in between: the stale revision loses, nothing is overwritten.
+        const seen = await revision()
+        expect((await invoke("website.update_draft", { patch: { announcement: { en: "Open late", ar: "نفتح متأخرًا" } }, if_revision: seen })).status).toBe(200)
+        const stale = await invoke("website.design.update", { if_revision: seen, radius: "4px" })
+        expect(stale.status).toBe(409)
+        expect(JSON.stringify(stale.data)).toContain("revision_conflict")
+
+        const current = await revision()
+        const black = await invoke("website.design.update", { if_revision: current, primary: "#FFFFFF" })
+        expect(black.status).toBe(400)
+        expect(JSON.stringify(black.data)).toContain("control_not_visible")
+        const end = await site()
+        expect(end.draft.announcement).toEqual({ en: "Open late", ar: "نفتح متأخرًا" })
+        expect(end.draft.branding).toEqual(after.draft.branding)
+      })
+    })
+  },
+})

@@ -11,6 +11,7 @@ import { editingContract } from "../apple-fm/contract"
 import { studioContract } from "../website-studio"
 import { PREVIEW_PATH, renderPage } from "../website-preview"
 import { jwtSecretOf } from "../qa-context"
+import { APPROVED_FONTS } from "../website-design"
 import { cancelSchedule, getSchedule, getTheme, listThemes, schedulePublish, setFavourite } from "../theme-store"
 import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
@@ -115,8 +116,6 @@ defineCapability({
   },
 })
 
-const FONTS = { latin: ["Figtree", "Inter", "DM Sans", "Playfair Display", "Lora", "Cormorant Garamond", "Montserrat", "Instrument Sans", "Fraunces", "Readex Pro"], arabic: ["Tajawal", "IBM Plex Sans Arabic", "Cairo", "Noto Kufi Arabic", "Amiri", "Readex Pro", "Noto Naskh Arabic"] }
-
 defineCapability({
   name: "website.schema",
   title: "Website design schema",
@@ -128,7 +127,7 @@ defineCapability({
     const out: any = {
       format_version: 2,
       notes: ["Localized text is { en, ar }; give both for a bilingual site.", "Images are https URLs, preferably from the media library (media.search, media.import_url).", "Each section accepts optional style { background, align, spacing, width, animation } and anchor.", "branding.motion sets the overall animation level (none, subtle, expressive); visitors who prefer reduced motion never see animations."],
-      animations: SECTION_ANIMATIONS, feature_icons: FEATURE_ICONS, fonts: FONTS,
+      animations: SECTION_ANIMATIONS, feature_icons: FEATURE_ICONS, fonts: APPROVED_FONTS,
     }
     // Additive per theme (Sedra-Apple Builds 12-15 ignore them): manifest_version, name_ar, tags, limits, variants.
     if (i.part === "all" || i.part === "themes") out.themes = THEMES.map((t) => {

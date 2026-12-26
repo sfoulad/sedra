@@ -13,6 +13,7 @@ import { activeModules, entitlementsOf } from "./business-modules"
 import { scanUnsafe, type DraftIssue } from "./apple-fm/safety"
 import { MANDATORY_LIMIT_CODES, limitIssues, limitsFor, siteLimitIssues, translationWarnings } from "./apple-fm/limits"
 import { brandingContrastIssues } from "./apple-fm/contract"
+import { designIssues } from "./website-design"
 import { AI_SITE_KEYS, PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
 import { aiLinkIssues, imageUrlIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
 import { availabilityView, publishedStateOf } from "./website-availability"
@@ -961,6 +962,8 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
       if (normalized.branding) {
         const colorsChanged = JSON.stringify(normalized.branding.colors ?? null) !== JSON.stringify(draft?.branding?.colors ?? null)
         for (const x of brandingContrastIssues((merged.data as any).branding)) (ai && colorsChanged ? issues : warnings).push(x)
+        // Approved fonts, and no colour or appearance that hides a button (errors for AI, warnings for people).
+        for (const x of designIssues(draft?.branding, merged.data.branding)) (ai ? issues : warnings).push(x)
       }
       normalized = Object.fromEntries(Object.keys(normalized).map((k) => [k, (merged.data as any)[k]]))
     }
