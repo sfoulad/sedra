@@ -178,13 +178,18 @@ A report total is either EXACT over the whole period or it is declared INCOMPLET
 - **Caps that declare themselves (S3).** `reports.compare_businesses` lists at most 100 businesses (fetches 101): over that its `totals_by_currency` revenue is null
   and the response is `incomplete` with `completeness_reason: business_list_cap` and `businesses_listed`. The admin overview adds `tenants_truncated: true`,
   `tenants_cap` and the Sedra admin page shows a notice. `marketplace.vendors.list` returns at most 500 vendors (fetches 501): over that, every row carries
-  `list_truncated: true`, `list_cap: 500`. Neither is stamped complete silently.
+  `list_truncated: true`, `list_cap: 500`. Neither is stamped complete silently. The vendors.list data stays a bare array (published shape); the cut is also
+  signalled on the response envelope: `meta.list_truncated: true`, `meta.list_cap: 500`, and the HTTP header `X-Sedra-List-Truncated: true` (app API). A client that
+  sums rows must check one of them; the per-row flags stay.
 - **Vendor seats and bad data (S4).** A vendor seat is incomplete (`invalid_amounts`, null totals) when any share amount is unreadable; `marketplace.payouts.summary`
   and `marketplace.vendors.list` do the same (`invalid_amounts` count, null money, `partial_*`) instead of failing with a 500: all numeric casts in the report SQL
   are guarded by a numeric-text check. Top products count unreadable amounts for the whole currency, not only the displayed ten. `timed()` fails closed
   (`unavailable`) when the database handle cannot run a transaction, so a statement timeout can never be skipped.
-- **Concurrency (S2).** Heavy report reads take a slot: 3 at a time in the process, 1 per business, waiting up to 15 s, then 429 `rate_limited`
-  (`details.reason: report_busy`). The daily briefing runs its windows one after another so one request holds one connection (pool size 5).
+- **Concurrency (S2).** Heavy report reads take a slot: 3 at a time, 1 per business, waiting up to 15 s, then 429 `rate_limited`
+  (`details.reason: report_busy`). The limit is per Core instance (in memory): with N instances up to 3N reads run at once, so it bounds one process and does NOT
+  protect the database pool across instances. Slotted: the SQL aggregates (sales summary, briefing windows, top products, payouts, vendor sales) and the
+  vendor-seat report read (`boundedPeriodOrders`). Unslotted: other order reads (orders list and get, dashboard, promotions and product reports); they are paged
+  and capped but not guarded. The daily briefing runs its windows one after another so one request holds one connection (pool size 5).
 - **Currency spelling (S5, decision).** Published billing, subscription and finance rows keep the spelling they had. `unknown_currency` is new, for a missing or
   invalid code. The aggregate maps built in `reporting.ts` (orders, vendor shares, subscription MRR, recognised revenue, collected, overpaid,
   `refunds_and_credits`) still emit lowercase normalised codes; whether to keep that is an owner/Apple decision.
@@ -206,3 +211,5 @@ A report total is either EXACT over the whole period or it is declared INCOMPLET
 - A present amount that is not a finite decimal number (text, NaN, Infinity) is excluded from the sum and counted: `invalid_amounts` appears (only when > 0) on
   the per-currency entries of the sales summary, payouts and briefing, and at the top level of the sales summary. It is never counted as 0. An absent
   amount (null, empty) is still a real zero.
+
+**Out-of-scope value changes found in review (not report totals).** ERP decimalize now uses each non-BHD currency's own minor units (it was always 3), and `discount_impact` proposals changed from "11.50" to "11.500" for BHD.

@@ -53,6 +53,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       r.data = legacy.data
     }
     res.setHeader("Cache-Control", "no-store")
+    if ((r as any).meta?.list_truncated) res.setHeader("X-Sedra-List-Truncated", "true")
     res.status(statusFor(r)).json(r)
   } catch (e) {
     sendError(res, e)

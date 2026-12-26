@@ -49,8 +49,12 @@ export async function timed<T>(db: any, fn: (q: any) => Promise<T>, o: { timeout
 
 /**
  * Concurrency guard for the heavy report reads. Each read holds one pooled connection for up to its statement timeout and
- * the pool is small (5) and shared with the storefront API, so at most REPORT_SLOTS_GLOBAL reads run at once in this process
- * and at most REPORT_SLOTS_PER_TENANT per business; the others wait (bounded), then are refused (429), never run unbounded.
+ * the pool is small (5) and shared with the storefront API, so at most REPORT_SLOTS_GLOBAL reads run at once IN THIS PROCESS
+ * and at most REPORT_SLOTS_PER_TENANT per business in this process; the others wait (bounded), then are refused (429).
+ * The limit is per Core instance (in-memory): N instances allow N times as many reads and it does NOT protect the database
+ * pool across instances. Slotted: the SQL aggregates (sales summary, briefing windows, top products, payouts, vendor sales)
+ * and the vendor-seat report read (boundedPeriodOrders). Not slotted: other order reads (orders.list/get, dashboard,
+ * promotions and product reports), which are paged and capped but unguarded.
  */
 export const REPORT_SLOTS_GLOBAL = 3
 export const REPORT_SLOTS_PER_TENANT = 1

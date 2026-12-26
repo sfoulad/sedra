@@ -149,6 +149,34 @@ medusaIntegrationTestRunner({
       }
 
       {
+        // A business with more vendors than the list cap: the bare array keeps its shape, the envelope meta and a header say it is cut.
+        let t: any, owner: string
+        setups.push(async () => {
+          const c = getContainer()
+          t = await provisionTenant(c, { handle: `rvcap${Date.now()}`, name: "Many Vendors", currency_code: "bhd" } as any)
+          await (c.resolve(TENANT_MODULE) as any).updateTenants({ id: t.tenant.id, mode: "marketplace", settings: { accepting_vendors: true } })
+          await (c.resolve(BUSINESS_MODULE) as any).createEntitlementOverrides({ tenant_id: t.tenant.id, key: "modules.marketplace", value: true, reason: "integration test", granted_by: "system:test" })
+          await syncMarketplaceModule(c, t.tenant.id, "marketplace")
+          await (c.resolve(MARKETPLACE_MODULE) as any).createVendors(Array.from({ length: 501 }, (_, i) => ({ tenant_id: t.tenant.id, handle: `mv${i}-${Date.now()}`, name: `Vendor ${i}`, commission_rate: 10 })))
+          owner = await session(`rv-cap-${Date.now()}@example.test`, [{ tenant_id: t.tenant.id, role: "owner" }])
+        })
+
+        it("vendors.list over 500 vendors: still a bare array of 500 rows, flagged per row, in meta.list_truncated and in the X-Sedra-List-Truncated header", async () => {
+          const token = (await issueSession(getContainer(), owner, "email")).access_token
+          const r = await api.post("/sedra/app/invoke/marketplace.vendors.list", { tenant: t.tenant.handle, input: {}, idempotency_key: `cap-${Math.random()}` }, { headers: { authorization: `Bearer ${token}`, ...AWARE }, validateStatus: () => true })
+          expect(r.status).toBe(200)
+          expect(Array.isArray(r.data.data)).toBe(true)
+          expect(r.data.data).toHaveLength(500)
+          expect(r.data.data.every((v: any) => v.list_truncated === true && v.list_cap === 500)).toBe(true)
+          expect(r.data.meta).toMatchObject({ list_truncated: true, list_cap: 500 })
+          expect(r.headers["x-sedra-list-truncated"]).toBe("true")
+          const small = await call(owner, "marketplace.vendors.list", t.tenant.handle, { status: "suspended" })
+          expect(small.data.meta.list_truncated).toBeUndefined()
+          expect(small.headers["x-sedra-list-truncated"]).toBeUndefined()
+        })
+      }
+
+      {
         let t: any, token: string
         const expectedMilli = { revenue: 0n, orders: 0 }
         let editedId = ""

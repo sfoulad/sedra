@@ -329,3 +329,14 @@ export function legacyAppReport(capability: string, data: any, defaultCurrency: 
   }
   return { updateRequired: false, data }
 }
+
+/**
+ * `marketplace.vendors.list` returns a bare array (published shape, unchanged). When its 500-vendor cap is hit the response
+ * envelope's `meta` says so too (`list_truncated`, `list_cap`), beside the per-row flags, so a client that only reads the
+ * envelope or sums the rows can still see that the list is not whole.
+ */
+export function listTruncationMeta(capability: string, data: unknown): { list_truncated?: true; list_cap?: number } {
+  if (capability !== "marketplace.vendors.list" || !Array.isArray(data)) return {}
+  const row: any = data.find((v: any) => v?.list_truncated === true)
+  return row ? { list_truncated: true, list_cap: typeof row.list_cap === "number" ? row.list_cap : data.length } : {}
+}

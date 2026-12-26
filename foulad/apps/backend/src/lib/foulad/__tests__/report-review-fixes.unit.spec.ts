@@ -154,4 +154,13 @@ describe("S6 grouped-only clients", () => {
     const b: any = groupedClientWithoutCompleteness("reports.daily_briefing", { completeness: "incomplete", today: { orders: 1 }, yesterday: { orders: 1 } })
     expect(b.data).toMatchObject({ today: null, yesterday: null })
   })
+
+  it("listTruncationMeta: only a truncated vendors.list gets the envelope signal", () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { listTruncationMeta } = require("../currency-reports")
+    expect(listTruncationMeta("marketplace.vendors.list", [{ id: "a", list_truncated: true, list_cap: 500 }])).toEqual({ list_truncated: true, list_cap: 500 })
+    expect(listTruncationMeta("marketplace.vendors.list", [{ id: "a" }])).toEqual({})
+    expect(listTruncationMeta("reports.sales_summary", [{ list_truncated: true }])).toEqual({})
+    expect(listTruncationMeta("marketplace.vendors.list", { not: "array" })).toEqual({})
+  })
 })
