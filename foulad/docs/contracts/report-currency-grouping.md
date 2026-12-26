@@ -201,7 +201,15 @@ A report total is either EXACT over the whole period or it is declared INCOMPLET
   `report_window_too_large`. The subscriptions report refuses above its billing-record ceilings.
 - **One snapshot.** The aggregate statements of a report run in one `repeatable read, read only` transaction.
 - **Platform analytics `by_business`.** Additive `completeness`; with a missing engine total, `gross` and `refunded` are null. The admin
-  overview withholds the sales block from older builds in that case.
+  overview withholds the sales block from every client in that case.
+
+- **Unreadable amounts.** `reports.product_performance` and `promotions.performance` answer `completeness: "incomplete"` with an empty
+  `products` / `promotions` list and the read figures in `partial_products` / `partial_promotions`; `reports.business_overview` adds
+  `top_products_completeness`. `finance.offline_summary` adds `completeness` and nulls its money fields (`partial_*`).
+- **Changing data.** Product and promotion reads are refused (`unavailable`, `details.reason: report_data_changed`) if the orders change
+  twice while they are read; retry.
+- **Platform routes.** Analytics series, `by_business` and finance `merchant_sales` rows carry `completeness`; incomplete rows have null
+  money. The admin overview omits `sales` and sets `sales_incomplete: true` for every client.
 
 ## Exact decimals and currency codes (R3 follow-up)
 

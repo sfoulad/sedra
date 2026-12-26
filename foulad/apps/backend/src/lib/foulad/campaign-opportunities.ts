@@ -258,6 +258,8 @@ async function stockFor(c: C, tenantId: string, only?: string[]): Promise<Produc
 
 async function salesFor(c: C, tenantId: string, env: "production" | "sandbox", from: Date, to: Date) {
   const r = await productPerformance(ctxOf(c, tenantId), from, to, 100, "units", env)
+  // Incomplete sales figures are never read as "nothing sold": this business is skipped this run.
+  if (r.completeness === "incomplete") throw new FouladError("unavailable", "Sales figures are incomplete")
   return { from: from.toISOString(), to: to.toISOString(), environment: env, orders_considered: r.orders_considered, products: r.products.map((p: any) => ({ product_id: p.product_id, units: p.units })) }
 }
 

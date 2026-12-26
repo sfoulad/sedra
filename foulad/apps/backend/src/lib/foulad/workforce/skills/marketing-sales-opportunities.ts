@@ -1,4 +1,5 @@
 import { defineSkill } from "../engine"
+import { reportIncomplete } from "../../currency-totals"
 import { fact } from "../advice"
 import { mkadvice, mkbreach, mknotice, mktask } from "../marketing-kit"
 import type { Breach } from "../types"
@@ -36,7 +37,7 @@ export default defineSkill({
       ctx.tryCall("reports.product_performance", { from: mid.toISOString(), to: to.toISOString(), sort: "units", limit: 20 }),
       ctx.tryCall("reports.product_performance", { from: from.toISOString(), to: mid.toISOString(), sort: "units", limit: 100 }),
     ])
-    if (!now30.ok || !prev30.ok) return { breaches: [], decision: { available: false } }
+    if (!now30.ok || !prev30.ok || reportIncomplete(now30.data) || reportIncomplete(prev30.data)) return { breaches: [], decision: { available: false } }
     const prev = new Map<string, number>()
     for (const r of prev30.data?.products ?? []) if (r.product_id) prev.set(r.product_id, (prev.get(r.product_id) ?? 0) + Number(r.units ?? 0))
     const cur = new Map<string, { units: number; title: string }>()

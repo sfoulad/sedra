@@ -107,7 +107,10 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
     // Temporary (REMOVE-WHEN: see LEGACY_CURRENCY_REPORTS_FALLBACK): an older build shows a business's first row as that
     // business's sales. With a mixed-currency business the whole block is withheld (it is optional to those builds):
     // dropping only its rows would understate the per-currency platform totals.
-    ...(LEGACY_CURRENCY_REPORTS_FALLBACK && !clientReadsCurrencyReports(req.headers as any) && (hasMixedBusiness(byBusiness) || byBusiness.some((r: any) => r.completeness === "incomplete"))
+    // An incomplete block (null money) is withheld from EVERY client: a build that reads currency rows but not completeness would show 0.
+    ...(byBusiness.some((r: any) => r.completeness === "incomplete")
+      ? { sales_incomplete: true }
+      : LEGACY_CURRENCY_REPORTS_FALLBACK && !clientReadsCurrencyReports(req.headers as any) && hasMixedBusiness(byBusiness)
       ? { legacy_currency_view: true }
       : {
         sales: {
