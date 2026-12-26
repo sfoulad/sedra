@@ -1,0 +1,2 @@
+scenario_id,client,client_version,profile,date_bahrain,operator,tools_seen,observed_outcome,verifier_result_file,transcript_file,screenshot_file,notes
+ACC-AL-P2-catalog.products.update,chatgpt,example,P2,2026-12-26,owner,112,allowed,acc-real-chatgpt.json,transcripts/chatgpt/ACC-AL-P2-catalog.products.update.md,screenshots/chatgpt/ACC-AL-P2-catalog.products.update-1.png,example row: replace

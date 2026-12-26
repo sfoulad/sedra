@@ -1,0 +1,9309 @@
+{
+ "approvals.revise": {
+  "type": "object",
+  "properties": {
+   "approval_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "input": {
+    "type": "object",
+    "propertyNames": {
+     "type": "string"
+    },
+    "additionalProperties": {}
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "approval_id",
+   "input"
+  ],
+  "additionalProperties": false
+ },
+ "catalog.products.create": {
+  "type": "object",
+  "properties": {
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 200
+   },
+   "title_ar": {
+    "description": "Arabic title (stored in product metadata)",
+    "type": "string",
+    "maxLength": 200
+   },
+   "handle": {
+    "type": "string",
+    "maxLength": 120,
+    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+   },
+   "description": {
+    "type": "string",
+    "maxLength": 5000
+   },
+   "description_ar": {
+    "type": "string",
+    "maxLength": 5000
+   },
+   "status": {
+    "default": "draft",
+    "type": "string",
+    "enum": [
+     "draft",
+     "published"
+    ]
+   },
+   "thumbnail": {
+    "type": "string",
+    "format": "uri"
+   },
+   "images": {
+    "description": "Additional image URLs (https), in display order",
+    "maxItems": 20,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "format": "uri"
+    }
+   },
+   "external_id": {
+    "description": "Your own id for this product (for example from a previous shop); stored for imports and reconciliation",
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 120
+   },
+   "category_ids": {
+    "default": [],
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
+   },
+   "variants": {
+    "minItems": 1,
+    "maxItems": 50,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "title": {
+       "default": "Default",
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100
+      },
+      "sku": {
+       "type": "string",
+       "maxLength": 64
+      },
+      "price": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1000000,
+       "description": "Amount in major units, e.g. 12.5 = 12.500 BHD"
+      },
+      "initial_stock": {
+       "default": 0,
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 1000000
+      },
+      "barcode": {
+       "description": "Your own or the retail barcode; unique within this business (any of barcode, EAN, UPC)",
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 64,
+       "pattern": "^[\\x21-\\x7E]+(?: [\\x21-\\x7E]+)*$"
+      },
+      "ean": {
+       "description": "EAN-8 or EAN-13 with a valid check digit",
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 13
+      },
+      "upc": {
+       "description": "UPC-A (12 digits) with a valid check digit",
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 12
+      },
+      "weight": {
+       "description": "Weight in grams",
+       "type": "number",
+       "minimum": 0,
+       "maximum": 10000000
+      },
+      "length": {
+       "description": "Length in centimetres",
+       "type": "number",
+       "minimum": 0,
+       "maximum": 100000
+      },
+      "width": {
+       "description": "Width in centimetres",
+       "type": "number",
+       "minimum": 0,
+       "maximum": 100000
+      },
+      "height": {
+       "description": "Height in centimetres",
+       "type": "number",
+       "minimum": 0,
+       "maximum": 100000
+      },
+      "hs_code": {
+       "description": "Customs HS code",
+       "type": "string",
+       "maxLength": 14,
+       "pattern": "^\\d{4}(?:[.\\s]?\\d{2}){0,3}$"
+      },
+      "origin_country": {
+       "description": "Country of origin, ISO 3166-1 alpha-2",
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 2,
+       "pattern": "^[A-Za-z]{2}$"
+      }
+     },
+     "required": [
+      "price"
+     ]
+    }
+   }
+  },
+  "required": [
+   "title",
+   "variants"
+  ],
+  "additionalProperties": false
+ },
+ "catalog.products.update": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 200
+   },
+   "title_ar": {
+    "type": "string",
+    "maxLength": 200
+   },
+   "description": {
+    "type": "string",
+    "maxLength": 5000
+   },
+   "description_ar": {
+    "type": "string",
+    "maxLength": 5000
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "draft",
+     "published"
+    ]
+   },
+   "thumbnail": {
+    "description": "null removes the thumbnail",
+    "anyOf": [
+     {
+      "type": "string",
+      "format": "uri"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "images": {
+    "description": "Full ordered image list (replaces the current images); upload with POST /businesses/{t}/media",
+    "maxItems": 20,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "format": "uri"
+    }
+   },
+   "category_ids": {
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "catalog.products.delete": {
+  "type": "object",
+  "properties": {
+   "ids": {
+    "minItems": 1,
+    "maxItems": 50,
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
+   }
+  },
+  "required": [
+   "ids"
+  ],
+  "additionalProperties": false
+ },
+ "catalog.prices.bulk_update": {
+  "type": "object",
+  "properties": {
+   "changes": {
+    "minItems": 1,
+    "maxItems": 500,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "variant_id": {
+       "type": "string"
+      },
+      "amount": {
+       "anyOf": [
+        {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 1000000,
+         "description": "Amount in major units, e.g. 12.5 = 12.500 BHD"
+        },
+        {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 40
+        }
+       ],
+       "description": "Amount in major units: a JSON number or an exact decimal string such as \"12.345\""
+      }
+     },
+     "required": [
+      "variant_id",
+      "amount"
+     ]
+    }
+   }
+  },
+  "required": [
+   "changes"
+  ],
+  "additionalProperties": false
+ },
+ "catalog.categories.create": {
+  "type": "object",
+  "properties": {
+   "name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 120
+   },
+   "name_ar": {
+    "type": "string",
+    "maxLength": 120
+   },
+   "handle": {
+    "type": "string",
+    "maxLength": 120,
+    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+   },
+   "parent_category_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "name"
+  ],
+  "additionalProperties": false
+ },
+ "catalog.categories.update": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 120
+   },
+   "name_ar": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 120
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "is_active": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "inventory.levels.set": {
+  "type": "object",
+  "properties": {
+   "variant_id": {
+    "type": "string"
+   },
+   "location_id": {
+    "type": "string"
+   },
+   "stocked_quantity": {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 1000000
+   },
+   "adjust_by": {
+    "type": "integer",
+    "minimum": -1000000,
+    "maximum": 1000000
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "variant_id",
+   "location_id"
+  ],
+  "additionalProperties": false
+ },
+ "inventory.levels.bulk_set": {
+  "type": "object",
+  "properties": {
+   "rows": {
+    "minItems": 1,
+    "maxItems": 500,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "variant_id": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100
+      },
+      "sku": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 64
+      },
+      "location_id": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 100
+      },
+      "location_code": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 200
+      },
+      "stocked_quantity": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 1000000
+      },
+      "adjust_by": {
+       "type": "integer",
+       "minimum": -1000000,
+       "maximum": 1000000
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "default_location_id": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 100
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "rows"
+  ],
+  "additionalProperties": false
+ },
+ "orders.fulfillment.create": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string"
+   },
+   "items": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string"
+      },
+      "quantity": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 9007199254740991
+      }
+     },
+     "required": [
+      "id",
+      "quantity"
+     ]
+    }
+   },
+   "location_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "order_id"
+  ],
+  "additionalProperties": false
+ },
+ "orders.refund": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string"
+   },
+   "amount": {
+    "description": "Amount in major units: a JSON number or an exact decimal string such as \"12.345\" (at most the currency's decimals)",
+    "anyOf": [
+     {
+      "type": "number",
+      "exclusiveMinimum": 0
+     },
+     {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+     }
+    ]
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "order_id"
+  ],
+  "additionalProperties": false
+ },
+ "orders.create": {
+  "type": "object",
+  "properties": {
+   "customer_id": {
+    "type": "string"
+   },
+   "contact": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "email": {
+      "type": "string",
+      "format": "email",
+      "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+     },
+     "phone": {
+      "type": "string",
+      "maxLength": 40
+     }
+    },
+    "additionalProperties": false
+   },
+   "guest": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "email": {
+      "type": "string",
+      "format": "email",
+      "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+     },
+     "phone": {
+      "type": "string",
+      "maxLength": 40
+     }
+    },
+    "additionalProperties": false
+   },
+   "items": {
+    "minItems": 1,
+    "maxItems": 50,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "variant_id": {
+       "type": "string"
+      },
+      "quantity": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 999
+      }
+     },
+     "required": [
+      "variant_id",
+      "quantity"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "shipping_address": {
+    "type": "object",
+    "properties": {
+     "first_name": {
+      "type": "string",
+      "maxLength": 80
+     },
+     "last_name": {
+      "type": "string",
+      "maxLength": 80
+     },
+     "phone": {
+      "type": "string",
+      "maxLength": 40
+     },
+     "address_1": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "address_2": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "city": {
+      "type": "string",
+      "maxLength": 80
+     },
+     "postal_code": {
+      "type": "string",
+      "maxLength": 20
+     },
+     "country_code": {
+      "default": "bh",
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 2
+     }
+    },
+    "additionalProperties": false
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 1000
+   },
+   "bill_to": {
+    "type": "string",
+    "enum": [
+     "personal",
+     "business"
+    ]
+   },
+   "installments": {
+    "type": "object",
+    "properties": {
+     "count": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 12
+     },
+     "interval_days": {
+      "type": "integer",
+      "minimum": 7,
+      "maximum": 92
+     }
+    },
+    "required": [
+     "count",
+     "interval_days"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "required": [
+   "items"
+  ],
+  "additionalProperties": false
+ },
+ "orders.cancel": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string"
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "order_id",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "orders.accept": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "order_id"
+  ],
+  "additionalProperties": false
+ },
+ "orders.prepare": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "order_id"
+  ],
+  "additionalProperties": false
+ },
+ "orders.ready": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "ready_for": {
+    "description": "pickup (the customer collects it) or dispatch (it goes out for delivery)",
+    "type": "string",
+    "enum": [
+     "pickup",
+     "dispatch"
+    ]
+   }
+  },
+  "required": [
+   "order_id"
+  ],
+  "additionalProperties": false
+ },
+ "orders.returns.confirm_receipt": {
+  "type": "object",
+  "properties": {
+   "return_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "lines": {
+    "minItems": 1,
+    "maxItems": 100,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "item_id": {
+       "type": "string",
+       "minLength": 3,
+       "maxLength": 64,
+       "description": "The order line item id of the returned line"
+      },
+      "received_quantity": {
+       "default": 0,
+       "description": "Arrived in good condition: goes back into stock",
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 100000
+      },
+      "damaged_quantity": {
+       "default": 0,
+       "description": "Arrived damaged: received, not restocked",
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 100000
+      }
+     },
+     "required": [
+      "item_id"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "location_id": {
+    "description": "Stock location the goods go back to; needed only when the business has more than one (a customer's return has none yet)",
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "note": {
+    "description": "Internal note kept with the receipt",
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "return_id",
+   "lines"
+  ],
+  "additionalProperties": false
+ },
+ "orders.customer_requests.update": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "request_id": {
+    "type": "string",
+    "pattern": "^creq_[a-z0-9]{4,40}$"
+   },
+   "status": {
+    "type": "string",
+    "const": "in_review"
+   },
+   "note": {
+    "description": "Internal note for the team; never shown to the customer",
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 1000
+   }
+  },
+  "required": [
+   "order_id",
+   "request_id"
+  ],
+  "additionalProperties": false
+ },
+ "orders.customer_requests.decide": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "request_id": {
+    "type": "string",
+    "pattern": "^creq_[a-z0-9]{4,40}$"
+   },
+   "decision": {
+    "type": "string",
+    "enum": [
+     "accept",
+     "decline",
+     "resolve"
+    ]
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 500
+   },
+   "items": {
+    "description": "Accepting a return only: the lines and quantities coming back. No default: without it no return is created",
+    "minItems": 1,
+    "maxItems": 100,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "item_id": {
+       "type": "string",
+       "minLength": 3,
+       "maxLength": 64,
+       "description": "Order line item id"
+      },
+      "quantity": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 100000
+      }
+     },
+     "required": [
+      "item_id",
+      "quantity"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "replace_return_id": {
+    "description": "Accepting a return only, with items: the open return these lines replace (nothing received yet)",
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "order_id",
+   "request_id",
+   "decision",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "catalog.variants.create": {
+  "type": "object",
+  "properties": {
+   "product_id": {
+    "type": "string"
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 100
+   },
+   "options": {
+    "description": "e.g. {\"Size\":\"M\"}. Omit for single-option products (the title becomes the value)",
+    "type": "object",
+    "propertyNames": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 40
+    },
+    "additionalProperties": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 60
+    }
+   },
+   "sku": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "price": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1000000
+   },
+   "manage_inventory": {
+    "default": true,
+    "type": "boolean"
+   },
+   "initial_stock": {
+    "default": 0,
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 1000000
+   },
+   "barcode": {
+    "description": "Your own or the retail barcode; unique within this business (any of barcode, EAN, UPC)",
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 64,
+    "pattern": "^[\\x21-\\x7E]+(?: [\\x21-\\x7E]+)*$"
+   },
+   "ean": {
+    "description": "EAN-8 or EAN-13 with a valid check digit",
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 13
+   },
+   "upc": {
+    "description": "UPC-A (12 digits) with a valid check digit",
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 12
+   },
+   "weight": {
+    "description": "Weight in grams",
+    "type": "number",
+    "minimum": 0,
+    "maximum": 10000000
+   },
+   "length": {
+    "description": "Length in centimetres",
+    "type": "number",
+    "minimum": 0,
+    "maximum": 100000
+   },
+   "width": {
+    "description": "Width in centimetres",
+    "type": "number",
+    "minimum": 0,
+    "maximum": 100000
+   },
+   "height": {
+    "description": "Height in centimetres",
+    "type": "number",
+    "minimum": 0,
+    "maximum": 100000
+   },
+   "hs_code": {
+    "description": "Customs HS code",
+    "type": "string",
+    "maxLength": 14,
+    "pattern": "^\\d{4}(?:[.\\s]?\\d{2}){0,3}$"
+   },
+   "origin_country": {
+    "description": "Country of origin, ISO 3166-1 alpha-2",
+    "type": "string",
+    "minLength": 2,
+    "maxLength": 2,
+    "pattern": "^[A-Za-z]{2}$"
+   }
+  },
+  "required": [
+   "product_id",
+   "title",
+   "price"
+  ],
+  "additionalProperties": false
+ },
+ "catalog.variants.update": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 100
+   },
+   "sku": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 64
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "price": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1000000
+   },
+   "manage_inventory": {
+    "type": "boolean"
+   },
+   "barcode": {
+    "anyOf": [
+     {
+      "description": "Your own or the retail barcode; unique within this business (any of barcode, EAN, UPC)",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[\\x21-\\x7E]+(?: [\\x21-\\x7E]+)*$"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "ean": {
+    "anyOf": [
+     {
+      "description": "EAN-8 or EAN-13 with a valid check digit",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 13
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "upc": {
+    "anyOf": [
+     {
+      "description": "UPC-A (12 digits) with a valid check digit",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 12
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "weight": {
+    "anyOf": [
+     {
+      "description": "Weight in grams",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10000000
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "length": {
+    "anyOf": [
+     {
+      "description": "Length in centimetres",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "width": {
+    "anyOf": [
+     {
+      "description": "Width in centimetres",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "height": {
+    "anyOf": [
+     {
+      "description": "Height in centimetres",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "hs_code": {
+    "anyOf": [
+     {
+      "description": "Customs HS code",
+      "type": "string",
+      "maxLength": 14,
+      "pattern": "^\\d{4}(?:[.\\s]?\\d{2}){0,3}$"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "origin_country": {
+    "anyOf": [
+     {
+      "description": "Country of origin, ISO 3166-1 alpha-2",
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 2,
+      "pattern": "^[A-Za-z]{2}$"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "catalog.variants.delete": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "delivery.options.create": {
+  "type": "object",
+  "properties": {
+   "kind": {
+    "type": "string",
+    "enum": [
+     "delivery",
+     "pickup"
+    ]
+   },
+   "name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 80
+   },
+   "name_ar": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 80
+   },
+   "description": {
+    "type": "string",
+    "maxLength": 200
+   },
+   "amount": {
+    "default": 0,
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1000
+   },
+   "enabled": {
+    "default": true,
+    "type": "boolean"
+   },
+   "pickup": {
+    "description": "Required for kind=pickup",
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+     },
+     "address": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "city": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+     },
+     "hours": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "phone": {
+      "type": "string",
+      "maxLength": 30
+     },
+     "map_url": {
+      "type": "string",
+      "maxLength": 300,
+      "format": "uri"
+     }
+    },
+    "required": [
+     "name",
+     "address"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "required": [
+   "kind",
+   "name"
+  ],
+  "additionalProperties": false
+ },
+ "delivery.options.update": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 80
+   },
+   "name_ar": {
+    "anyOf": [
+     {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "description": {
+    "type": "string",
+    "maxLength": 200
+   },
+   "amount": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1000
+   },
+   "enabled": {
+    "type": "boolean"
+   },
+   "pickup": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+     },
+     "address": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "city": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+     },
+     "hours": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "phone": {
+      "type": "string",
+      "maxLength": 30
+     },
+     "map_url": {
+      "type": "string",
+      "maxLength": 300,
+      "format": "uri"
+     }
+    },
+    "required": [
+     "name",
+     "address"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "delivery.options.delete": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "website.update_draft": {
+  "type": "object",
+  "properties": {
+   "theme_id": {
+    "type": "string"
+   },
+   "patch": {
+    "type": "object",
+    "propertyNames": {
+     "type": "string"
+    },
+    "additionalProperties": {}
+   },
+   "if_revision": {
+    "type": "string",
+    "maxLength": 32
+   },
+   "assisted_by": {
+    "type": "string",
+    "enum": [
+     "on_device",
+     "cloud",
+     "template",
+     "manual"
+    ]
+   }
+  },
+  "required": [
+   "patch"
+  ],
+  "additionalProperties": false
+ },
+ "website.publish": {
+  "type": "object",
+  "properties": {
+   "note": {
+    "type": "string",
+    "maxLength": 200
+   }
+  },
+  "additionalProperties": false
+ },
+ "website.unpublish": {
+  "type": "object",
+  "properties": {
+   "note": {
+    "type": "string",
+    "maxLength": 200
+   }
+  },
+  "additionalProperties": false
+ },
+ "website.republish": {
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+ },
+ "website.preview_link": {
+  "type": "object",
+  "properties": {
+   "theme_id": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "theme_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   }
+  },
+  "additionalProperties": false
+ },
+ "website.rollback": {
+  "type": "object",
+  "properties": {
+   "version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   }
+  },
+  "required": [
+   "version"
+  ],
+  "additionalProperties": false
+ },
+ "website.apply_template": {
+  "type": "object",
+  "properties": {
+   "theme_id": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "keep_colors": {
+    "default": false,
+    "type": "boolean"
+   },
+   "motion": {
+    "type": "string",
+    "enum": [
+     "none",
+     "subtle",
+     "expressive"
+    ]
+   },
+   "if_revision": {
+    "type": "string",
+    "maxLength": 32
+   },
+   "industry": {
+    "description": "Sedra theme: the industry preset to use (default: the business industry)",
+    "type": "string",
+    "maxLength": 40
+   },
+   "mode": {
+    "default": "replace",
+    "description": "switch keeps all content and changes only design tokens (theme switching)",
+    "type": "string",
+    "enum": [
+     "replace",
+     "switch"
+    ]
+   }
+  },
+  "additionalProperties": false
+ },
+ "website.discard_draft": {
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+ },
+ "website.themes.favourite": {
+  "type": "object",
+  "properties": {
+   "theme_id": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "favourite": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "theme_id",
+   "favourite"
+  ],
+  "additionalProperties": false
+ },
+ "website.schedule_publish": {
+  "type": "object",
+  "properties": {
+   "run_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "if_revision": {
+    "type": "string",
+    "maxLength": 32
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 200
+   }
+  },
+  "required": [
+   "run_at",
+   "if_revision"
+  ],
+  "additionalProperties": false
+ },
+ "website.schedule.cancel": {
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+ },
+ "promotions.create": {
+  "type": "object",
+  "properties": {
+   "code": {
+    "type": "string",
+    "pattern": "^[A-Z0-9_-]{3,32}$",
+    "description": "Upper-case code, 3-32 chars"
+   },
+   "type": {
+    "type": "string",
+    "enum": [
+     "percentage",
+     "fixed"
+    ]
+   },
+   "value": {
+    "anyOf": [
+     {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100000
+     },
+     {
+      "type": "string",
+      "pattern": "^\\d{1,6}(\\.\\d+)?$"
+     }
+    ],
+    "description": "A JSON number or an exact decimal string; a fixed value has at most the currency's decimals"
+   },
+   "activate": {
+    "default": false,
+    "type": "boolean"
+   },
+   "starts_at": {
+    "description": "Optional ISO date-time with offset when the code starts to apply",
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 40
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "ends_at": {
+    "description": "Optional ISO date-time with offset after which the code no longer applies",
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 40
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "code",
+   "type",
+   "value"
+  ],
+  "additionalProperties": false
+ },
+ "promotions.update": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "value": {
+    "anyOf": [
+     {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100000
+     },
+     {
+      "type": "string",
+      "pattern": "^\\d{1,6}(\\.\\d+)?$"
+     }
+    ]
+   },
+   "starts_at": {
+    "description": "ISO date-time with offset; null removes the start date",
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 40
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "ends_at": {
+    "description": "ISO date-time with offset; null removes the end date",
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 40
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "promotions.delete": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "promotions.set_status": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "active",
+     "inactive",
+     "draft"
+    ]
+   }
+  },
+  "required": [
+   "id",
+   "status"
+  ],
+  "additionalProperties": false
+ },
+ "storefront.content.update": {
+  "type": "object",
+  "properties": {
+   "announcement": {
+    "type": "object",
+    "properties": {
+     "en": {
+      "type": "string",
+      "maxLength": 500
+     },
+     "ar": {
+      "type": "string",
+      "maxLength": 500
+     }
+    },
+    "additionalProperties": false
+   },
+   "hero_title": {
+    "type": "object",
+    "properties": {
+     "en": {
+      "type": "string",
+      "maxLength": 500
+     },
+     "ar": {
+      "type": "string",
+      "maxLength": 500
+     }
+    },
+    "additionalProperties": false
+   },
+   "hero_subtitle": {
+    "type": "object",
+    "properties": {
+     "en": {
+      "type": "string",
+      "maxLength": 500
+     },
+     "ar": {
+      "type": "string",
+      "maxLength": 500
+     }
+    },
+    "additionalProperties": false
+   },
+   "seo_description": {
+    "type": "object",
+    "properties": {
+     "en": {
+      "type": "string",
+      "maxLength": 500
+     },
+     "ar": {
+      "type": "string",
+      "maxLength": 500
+     }
+    },
+    "additionalProperties": false
+   },
+   "theme_tokens": {
+    "type": "object",
+    "propertyNames": {
+     "type": "string",
+     "enum": [
+      "primary",
+      "accent",
+      "background",
+      "surface",
+      "text",
+      "muted"
+     ]
+    },
+    "additionalProperties": {
+     "type": "string",
+     "pattern": "^#[0-9a-fA-F]{6}$"
+    }
+   }
+  },
+  "additionalProperties": false
+ },
+ "devices.config.update": {
+  "type": "object",
+  "properties": {
+   "device_id": {
+    "type": "string"
+   },
+   "display_message": {
+    "type": "object",
+    "properties": {
+     "en": {
+      "type": "string",
+      "maxLength": 500
+     },
+     "ar": {
+      "type": "string",
+      "maxLength": 500
+     }
+    },
+    "additionalProperties": false
+   },
+   "maintenance_mode": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "device_id"
+  ],
+  "additionalProperties": false
+ },
+ "marketplace.participants.approve": {
+  "type": "object",
+  "properties": {
+   "participation_id": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 64
+   },
+   "commission_rate": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 50
+   }
+  },
+  "required": [
+   "participation_id"
+  ],
+  "additionalProperties": false
+ },
+ "marketplace.vendors.set_status": {
+  "type": "object",
+  "properties": {
+   "vendor_id": {
+    "type": "string"
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "active",
+     "suspended"
+    ]
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 300
+   }
+  },
+  "required": [
+   "vendor_id",
+   "status"
+  ],
+  "additionalProperties": false
+ },
+ "marketplace.vendors.set_commission": {
+  "type": "object",
+  "properties": {
+   "vendor_id": {
+    "type": "string"
+   },
+   "commission_rate": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 50
+   }
+  },
+  "required": [
+   "vendor_id",
+   "commission_rate"
+  ],
+  "additionalProperties": false
+ },
+ "team.invitations.create": {
+  "type": "object",
+  "properties": {
+   "email": {
+    "type": "string",
+    "format": "email",
+    "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+   },
+   "role": {
+    "type": "string",
+    "enum": [
+     "viewer",
+     "operator",
+     "manager",
+     "owner"
+    ]
+   },
+   "vendor_id": {
+    "description": "Marketplace operators: invite into a vendor seat",
+    "type": "string"
+   }
+  },
+  "required": [
+   "role"
+  ],
+  "additionalProperties": false
+ },
+ "team.invitations.revoke": {
+  "type": "object",
+  "properties": {
+   "invitation_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "invitation_id"
+  ],
+  "additionalProperties": false
+ },
+ "team.members.remove": {
+  "type": "object",
+  "properties": {
+   "member_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "member_id"
+  ],
+  "additionalProperties": false
+ },
+ "team.members.set_role": {
+  "type": "object",
+  "properties": {
+   "member_id": {
+    "type": "string"
+   },
+   "role": {
+    "type": "string",
+    "enum": [
+     "viewer",
+     "operator",
+     "manager",
+     "owner"
+    ]
+   }
+  },
+  "required": [
+   "member_id",
+   "role"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.locations.upsert": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bloc_[0-9A-Z]{26}$"
+   },
+   "name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 120
+   },
+   "name_ar": {
+    "type": "string",
+    "maxLength": 120
+   },
+   "timezone": {
+    "default": "Asia/Bahrain",
+    "type": "string"
+   },
+   "phone": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "address": {
+    "type": "object",
+    "propertyNames": {
+     "type": "string"
+    },
+    "additionalProperties": {
+     "type": "string",
+     "maxLength": 200
+    }
+   },
+   "structured_address": {
+    "description": "Sedra structured address (validated like every Sedra address; Bahrain: building, road, block and a map point)",
+    "type": "object",
+    "properties": {
+     "country_code": {
+      "type": "string",
+      "pattern": "^[A-Za-z]{2}$"
+     },
+     "recipient_name": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 120
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 30
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "area": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 80
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "block": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 10
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "road": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 10
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "building": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 10
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "flat": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 20
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "floor": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 10
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "instructions": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "address_1": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "address_2": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "city": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 80
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "province": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 80
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "postal_code": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 20
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "location": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+         },
+         "lng": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+         },
+         "source": {
+          "default": "pin",
+          "type": "string",
+          "enum": [
+           "pin",
+           "device_gps",
+           "official_locator",
+           "building_cache",
+           "block_centre"
+          ]
+         },
+         "confirmed": {
+          "default": false,
+          "description": "The person confirmed this point on the map",
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "lat",
+         "lng"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "country_code"
+    ],
+    "additionalProperties": false
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "active",
+     "inactive"
+    ]
+   }
+  },
+  "required": [
+   "name"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.services.upsert": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bsvc_[0-9A-Z]{26}$"
+   },
+   "name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 120
+   },
+   "name_ar": {
+    "type": "string",
+    "maxLength": 120
+   },
+   "description": {
+    "type": "string",
+    "maxLength": 4000
+   },
+   "description_ar": {
+    "type": "string",
+    "maxLength": 4000
+   },
+   "category": {
+    "type": "string",
+    "maxLength": 80
+   },
+   "images": {
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "format": "uri"
+    }
+   },
+   "price": {
+    "anyOf": [
+     {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1000000
+     },
+     {
+      "type": "string",
+      "pattern": "^\\d{1,7}(\\.\\d{1,3})?$"
+     }
+    ]
+   },
+   "currency_code": {
+    "description": "Defaults to bhd when creating; an update keeps the stored currency unless this is sent",
+    "type": "string",
+    "enum": [
+     "bhd",
+     "usd",
+     "sar",
+     "aed",
+     "kwd",
+     "qar",
+     "omr"
+    ]
+   },
+   "tax_inclusive": {
+    "type": "boolean"
+   },
+   "duration_min": {
+    "type": "integer",
+    "minimum": 5,
+    "maximum": 1440
+   },
+   "prep_min": {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 240
+   },
+   "cleanup_min": {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 240
+   },
+   "buffer_min": {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 240
+   },
+   "slot_interval_min": {
+    "type": "integer",
+    "minimum": 5,
+    "maximum": 240
+   },
+   "min_notice_min": {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 43200
+   },
+   "max_advance_days": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 365
+   },
+   "location_ids": {
+    "minItems": 1,
+    "maxItems": 50,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "pattern": "^bloc_[0-9A-Z]{26}$"
+    }
+   },
+   "staff_ids": {
+    "anyOf": [
+     {
+      "maxItems": 200,
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^bstf_[0-9A-Z]{26}$"
+      }
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "resource_requirements": {
+    "maxItems": 5,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "type": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 40
+      },
+      "quantity": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 20
+      }
+     },
+     "required": [
+      "type",
+      "quantity"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "deposit": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "none",
+       "fixed",
+       "percent",
+       "full"
+      ]
+     },
+     "value": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+     }
+    },
+    "required": [
+     "type"
+    ],
+    "additionalProperties": false
+   },
+   "cancellation_policy": {
+    "type": "object",
+    "properties": {
+     "free_until_hours": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 720
+     },
+     "fee_type": {
+      "default": "none",
+      "type": "string",
+      "enum": [
+       "none",
+       "fixed",
+       "percent",
+       "deposit"
+      ]
+     },
+     "fee_value": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+     }
+    },
+    "additionalProperties": false
+   },
+   "reschedule_policy": {
+    "type": "object",
+    "properties": {
+     "allowed_until_hours": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 720
+     }
+    },
+    "additionalProperties": false
+   },
+   "online_bookable": {
+    "type": "boolean"
+   },
+   "marketplace_visible": {
+    "type": "boolean"
+   },
+   "requires_confirmation": {
+    "type": "boolean"
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "active",
+     "inactive"
+    ]
+   }
+  },
+  "required": [
+   "name",
+   "price",
+   "duration_min",
+   "location_ids"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.staff.upsert": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bstf_[0-9A-Z]{26}$"
+   },
+   "user_id": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 60
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "display_name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 80
+   },
+   "title": {
+    "type": "string",
+    "maxLength": 80
+   },
+   "bio": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "specialties": {
+    "maxItems": 20,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "maxLength": 60
+    }
+   },
+   "location_ids": {
+    "minItems": 1,
+    "maxItems": 50,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "pattern": "^bloc_[0-9A-Z]{26}$"
+    }
+   },
+   "bookable": {
+    "type": "boolean"
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "active",
+     "inactive"
+    ]
+   }
+  },
+  "required": [
+   "display_name",
+   "location_ids"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.resources.upsert": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bres_[0-9A-Z]{26}$"
+   },
+   "location_id": {
+    "type": "string",
+    "pattern": "^bloc_[0-9A-Z]{26}$"
+   },
+   "name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 80
+   },
+   "type": {
+    "type": "string",
+    "pattern": "^[a-z0-9_-]{2,40}$"
+   },
+   "capacity": {
+    "default": 1,
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 100
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "active",
+     "maintenance",
+     "inactive"
+    ]
+   }
+  },
+  "required": [
+   "location_id",
+   "name",
+   "type"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.schedule.set": {
+  "type": "object",
+  "properties": {
+   "owner_type": {
+    "type": "string",
+    "enum": [
+     "location",
+     "staff",
+     "resource"
+    ]
+   },
+   "owner_id": {
+    "type": "string"
+   },
+   "location_id": {
+    "type": "string",
+    "pattern": "^bloc_[0-9A-Z]{26}$"
+   },
+   "hours": {
+    "maxItems": 70,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "weekday": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 6
+      },
+      "start_time": {
+       "type": "string",
+       "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$|^24:00$"
+      },
+      "end_time": {
+       "type": "string",
+       "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$|^24:00$"
+      }
+     },
+     "required": [
+      "weekday",
+      "start_time",
+      "end_time"
+     ],
+     "additionalProperties": false
+    }
+   }
+  },
+  "required": [
+   "owner_type",
+   "owner_id",
+   "hours"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.exceptions.add": {
+  "type": "object",
+  "properties": {
+   "owner_type": {
+    "type": "string",
+    "enum": [
+     "location",
+     "staff",
+     "resource"
+    ]
+   },
+   "owner_id": {
+    "type": "string"
+   },
+   "kind": {
+    "type": "string",
+    "enum": [
+     "time_off",
+     "holiday",
+     "maintenance",
+     "extra_availability"
+    ]
+   },
+   "starts_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "ends_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 200
+   }
+  },
+  "required": [
+   "owner_type",
+   "owner_id",
+   "kind",
+   "starts_at",
+   "ends_at"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.exceptions.remove": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bexc_[0-9A-Z]{26}$"
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.hold": {
+  "type": "object",
+  "properties": {
+   "service_id": {
+    "type": "string",
+    "pattern": "^bsvc_[0-9A-Z]{26}$"
+   },
+   "location_id": {
+    "type": "string",
+    "pattern": "^bloc_[0-9A-Z]{26}$"
+   },
+   "staff_id": {
+    "type": "string",
+    "pattern": "^bstf_[0-9A-Z]{26}$"
+   },
+   "starts_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "customer_id": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "contact": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "email": {
+      "type": "string",
+      "format": "email",
+      "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+     },
+     "phone": {
+      "type": "string",
+      "maxLength": 40
+     }
+    },
+    "additionalProperties": false
+   },
+   "guest": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+     },
+     "email": {
+      "type": "string",
+      "format": "email",
+      "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+     },
+     "phone": {
+      "type": "string",
+      "maxLength": 40
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "additionalProperties": false
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 1000
+   },
+   "hold_minutes": {
+    "type": "integer",
+    "minimum": 2,
+    "maximum": 30
+   }
+  },
+  "required": [
+   "service_id",
+   "location_id",
+   "starts_at"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.confirm": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "accept_policy": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.approve": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.check_in": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.start": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.complete": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.no_show": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.reschedule": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "starts_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "staff_id": {
+    "type": "string",
+    "pattern": "^bstf_[0-9A-Z]{26}$"
+   }
+  },
+  "required": [
+   "id",
+   "starts_at"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.assign": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "staff_id": {
+    "type": "string",
+    "pattern": "^bstf_[0-9A-Z]{26}$"
+   }
+  },
+  "required": [
+   "id",
+   "staff_id"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.note": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "note": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 2000
+   }
+  },
+  "required": [
+   "id",
+   "note"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.cancel": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.cancel_request": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "id",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "bookings.payment.record": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^bkg_[0-9A-Z]{26}$"
+   },
+   "amount": {
+    "anyOf": [
+     {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1000000
+     },
+     {
+      "type": "string",
+      "pattern": "^\\d{1,7}(\\.\\d{1,3})?$"
+     }
+    ]
+   },
+   "method": {
+    "type": "string",
+    "enum": [
+     "cash",
+     "card_terminal",
+     "other"
+    ]
+   }
+  },
+  "required": [
+   "id",
+   "amount",
+   "method"
+  ],
+  "additionalProperties": false
+ },
+ "payments.paid_session.complete": {
+  "type": "object",
+  "properties": {
+   "session_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "session_id"
+  ],
+  "additionalProperties": false
+ },
+ "payments.record": {
+  "type": "object",
+  "properties": {
+   "target": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "order",
+       "booking"
+      ]
+     },
+     "id": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 64
+     }
+    },
+    "required": [
+     "type",
+     "id"
+    ],
+    "additionalProperties": false
+   },
+   "order_id": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "booking_id": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "amount": {
+    "type": "number",
+    "exclusiveMinimum": 0,
+    "maximum": 10000000
+   },
+   "method": {
+    "type": "string",
+    "enum": [
+     "cash_on_delivery",
+     "cash_at_pickup",
+     "bank_transfer",
+     "card_terminal",
+     "cash_in_store"
+    ]
+   },
+   "reference": {
+    "type": "string",
+    "maxLength": 120
+   },
+   "received_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 500
+   },
+   "attachment": {
+    "type": "object",
+    "properties": {
+     "data_base64": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 2900000
+     },
+     "filename": {
+      "type": "string",
+      "maxLength": 120
+     }
+    },
+    "required": [
+     "data_base64"
+    ],
+    "additionalProperties": false
+   },
+   "allow_duplicate": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "amount",
+   "method"
+  ],
+  "additionalProperties": false
+ },
+ "payments.refund_record": {
+  "type": "object",
+  "properties": {
+   "target": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "order",
+       "booking"
+      ]
+     },
+     "id": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 64
+     }
+    },
+    "required": [
+     "type",
+     "id"
+    ],
+    "additionalProperties": false
+   },
+   "order_id": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "booking_id": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "amount": {
+    "type": "number",
+    "exclusiveMinimum": 0,
+    "maximum": 10000000
+   },
+   "method": {
+    "type": "string",
+    "enum": [
+     "cash_on_delivery",
+     "cash_at_pickup",
+     "bank_transfer",
+     "card_terminal",
+     "cash_in_store"
+    ]
+   },
+   "reference": {
+    "type": "string",
+    "maxLength": 120
+   },
+   "received_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "note": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "amount",
+   "method",
+   "note"
+  ],
+  "additionalProperties": false
+ },
+ "payments.refund_record_external": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "provider": {
+    "type": "string",
+    "enum": [
+     "benefit",
+     "tap",
+     "credimax"
+    ]
+   },
+   "provider_refund_reference": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 120
+   },
+   "amount": {
+    "type": "number",
+    "exclusiveMinimum": 0,
+    "maximum": 10000000
+   },
+   "currency_code": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 3
+   },
+   "confirmation_note": {
+    "type": "string",
+    "minLength": 5,
+    "maxLength": 500
+   },
+   "refunded_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   }
+  },
+  "required": [
+   "order_id",
+   "provider",
+   "provider_refund_reference",
+   "amount",
+   "currency_code",
+   "confirmation_note"
+  ],
+  "additionalProperties": false
+ },
+ "payments.refund_external_confirm": {
+  "type": "object",
+  "properties": {
+   "record_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "confirmation_note": {
+    "type": "string",
+    "minLength": 5,
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "record_id",
+   "confirmation_note"
+  ],
+  "additionalProperties": false
+ },
+ "payments.reverse": {
+  "type": "object",
+  "properties": {
+   "record_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "record_id",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "payments.confirm": {
+  "type": "object",
+  "properties": {
+   "record_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "record_id"
+  ],
+  "additionalProperties": false
+ },
+ "payments.records.attach": {
+  "type": "object",
+  "properties": {
+   "record_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "attachment": {
+    "type": "object",
+    "properties": {
+     "data_base64": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 2900000
+     },
+     "filename": {
+      "type": "string",
+      "maxLength": 120
+     }
+    },
+    "required": [
+     "data_base64"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "required": [
+   "record_id",
+   "attachment"
+  ],
+  "additionalProperties": false
+ },
+ "payments.offline_methods.set": {
+  "type": "object",
+  "properties": {
+   "methods": {
+    "type": "object",
+    "properties": {
+     "cash_on_delivery": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "offer_at_checkout": {
+        "type": "boolean"
+       },
+       "label_en": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 60
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "label_ar": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 60
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "instructions_en": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "instructions_ar": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "bank": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "bank_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+           },
+           "account_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+           },
+           "iban": {
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 40
+           },
+           "swift": {
+            "anyOf": [
+             {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{8}([A-Z0-9]{3})?$"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "reference_instructions_en": {
+            "anyOf": [
+             {
+              "type": "string",
+              "maxLength": 300
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "reference_instructions_ar": {
+            "anyOf": [
+             {
+              "type": "string",
+              "maxLength": 300
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "bank_name",
+           "account_name",
+           "iban"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "additionalProperties": false
+     },
+     "cash_at_pickup": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "offer_at_checkout": {
+        "type": "boolean"
+       },
+       "label_en": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 60
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "label_ar": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 60
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "instructions_en": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "instructions_ar": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "bank": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "bank_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+           },
+           "account_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+           },
+           "iban": {
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 40
+           },
+           "swift": {
+            "anyOf": [
+             {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{8}([A-Z0-9]{3})?$"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "reference_instructions_en": {
+            "anyOf": [
+             {
+              "type": "string",
+              "maxLength": 300
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "reference_instructions_ar": {
+            "anyOf": [
+             {
+              "type": "string",
+              "maxLength": 300
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "bank_name",
+           "account_name",
+           "iban"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "additionalProperties": false
+     },
+     "bank_transfer": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "offer_at_checkout": {
+        "type": "boolean"
+       },
+       "label_en": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 60
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "label_ar": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 60
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "instructions_en": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "instructions_ar": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "bank": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "bank_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+           },
+           "account_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+           },
+           "iban": {
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 40
+           },
+           "swift": {
+            "anyOf": [
+             {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{8}([A-Z0-9]{3})?$"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "reference_instructions_en": {
+            "anyOf": [
+             {
+              "type": "string",
+              "maxLength": 300
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "reference_instructions_ar": {
+            "anyOf": [
+             {
+              "type": "string",
+              "maxLength": 300
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "bank_name",
+           "account_name",
+           "iban"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "additionalProperties": false
+     },
+     "card_terminal": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "offer_at_checkout": {
+        "type": "boolean"
+       },
+       "label_en": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 60
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "label_ar": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 60
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "instructions_en": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "instructions_ar": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "bank": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "bank_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+           },
+           "account_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+           },
+           "iban": {
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 40
+           },
+           "swift": {
+            "anyOf": [
+             {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{8}([A-Z0-9]{3})?$"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "reference_instructions_en": {
+            "anyOf": [
+             {
+              "type": "string",
+              "maxLength": 300
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "reference_instructions_ar": {
+            "anyOf": [
+             {
+              "type": "string",
+              "maxLength": 300
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "bank_name",
+           "account_name",
+           "iban"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "additionalProperties": false
+     },
+     "cash_in_store": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "offer_at_checkout": {
+        "type": "boolean"
+       },
+       "label_en": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 60
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "label_ar": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 60
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "instructions_en": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "instructions_ar": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 500
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "bank": {
+        "anyOf": [
+         {
+          "type": "object",
+          "properties": {
+           "bank_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+           },
+           "account_name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+           },
+           "iban": {
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 40
+           },
+           "swift": {
+            "anyOf": [
+             {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{8}([A-Z0-9]{3})?$"
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "reference_instructions_en": {
+            "anyOf": [
+             {
+              "type": "string",
+              "maxLength": 300
+             },
+             {
+              "type": "null"
+             }
+            ]
+           },
+           "reference_instructions_ar": {
+            "anyOf": [
+             {
+              "type": "string",
+              "maxLength": 300
+             },
+             {
+              "type": "null"
+             }
+            ]
+           }
+          },
+          "required": [
+           "bank_name",
+           "account_name",
+           "iban"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "additionalProperties": false
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  "required": [
+   "methods"
+  ],
+  "additionalProperties": false
+ },
+ "team.permissions.set": {
+  "type": "object",
+  "properties": {
+   "member_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "permission": {
+    "type": "string",
+    "enum": [
+     "payments.record",
+     "payments.confirm",
+     "payments.refund_record",
+     "payments.refund_record_external",
+     "payments.refund_external_confirm",
+     "payments.reverse",
+     "payments.complete_paid_session",
+     "orders.returns.receive",
+     "expenses.record",
+     "invoices.issue",
+     "quotations.manage",
+     "departments.manage",
+     "assets.manage",
+     "budgets.manage",
+     "banking.manage",
+     "banking.reconcile",
+     "purchasing.manage",
+     "finance.documents.download",
+     "support.view",
+     "support.reply",
+     "support.manage",
+     "customers.manage",
+     "vat.manage"
+    ]
+   },
+   "allowed": {
+    "type": [
+     "boolean",
+     "null"
+    ]
+   }
+  },
+  "required": [
+   "member_id",
+   "permission",
+   "allowed"
+  ],
+  "additionalProperties": false
+ },
+ "finance.expenses.create": {
+  "type": "object",
+  "properties": {
+   "date": {
+    "type": "string",
+    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+   },
+   "amount": {
+    "anyOf": [
+     {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100000000
+     },
+     {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+     }
+    ]
+   },
+   "currency_code": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 3
+   },
+   "category": {
+    "type": "string",
+    "enum": [
+     "inventory_purchase",
+     "rent",
+     "salaries",
+     "utilities",
+     "marketing",
+     "delivery",
+     "fees",
+     "equipment",
+     "other"
+    ]
+   },
+   "payment_method": {
+    "type": "string",
+    "enum": [
+     "cash",
+     "bank_transfer",
+     "card",
+     "other"
+    ]
+   },
+   "supplier": {
+    "type": "string",
+    "maxLength": 120
+   },
+   "description": {
+    "type": "string",
+    "maxLength": 500
+   },
+   "attachment": {
+    "type": "object",
+    "properties": {
+     "data_base64": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 2900000
+     },
+     "filename": {
+      "type": "string",
+      "maxLength": 120
+     }
+    },
+    "required": [
+     "data_base64"
+    ],
+    "additionalProperties": false
+   },
+   "vat_amount": {
+    "anyOf": [
+     {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100000000
+     },
+     {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+     }
+    ]
+   },
+   "supplier_vat_number": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "document_number": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "vat_recoverable": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "date",
+   "amount",
+   "category",
+   "payment_method"
+  ],
+  "additionalProperties": false
+ },
+ "finance.expenses.update": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_revision": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "date": {
+    "type": "string",
+    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+   },
+   "amount": {
+    "anyOf": [
+     {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 100000000
+     },
+     {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+     }
+    ]
+   },
+   "currency_code": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 3
+   },
+   "category": {
+    "type": "string",
+    "enum": [
+     "inventory_purchase",
+     "rent",
+     "salaries",
+     "utilities",
+     "marketing",
+     "delivery",
+     "fees",
+     "equipment",
+     "other"
+    ]
+   },
+   "payment_method": {
+    "type": "string",
+    "enum": [
+     "cash",
+     "bank_transfer",
+     "card",
+     "other"
+    ]
+   },
+   "supplier": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 120
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "description": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 500
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "attachment": {
+    "type": "object",
+    "properties": {
+     "data_base64": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 2900000
+     },
+     "filename": {
+      "type": "string",
+      "maxLength": 120
+     }
+    },
+    "required": [
+     "data_base64"
+    ],
+    "additionalProperties": false
+   },
+   "vat_amount": {
+    "anyOf": [
+     {
+      "anyOf": [
+       {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 100000000
+       },
+       {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40
+       }
+      ]
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "supplier_vat_number": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 40
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "document_number": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 60
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "vat_recoverable": {
+    "type": "boolean"
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "finance.expenses.delete": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchases.invoice": {
+  "type": "object",
+  "properties": {
+   "date": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "supplier_id": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "supplier_name": {
+    "type": "string",
+    "maxLength": 140
+   },
+   "bill_no": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "vat": {
+    "type": "boolean"
+   },
+   "purchase_order_event_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96
+   },
+   "lines": {
+    "maxItems": 200,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "sku": {
+       "type": "string",
+       "maxLength": 64
+      },
+      "qty": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32
+        },
+        {
+         "type": "number"
+        }
+       ]
+      },
+      "price": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32
+        },
+        {
+         "type": "number"
+        }
+       ]
+      }
+     },
+     "required": [
+      "sku",
+      "qty",
+      "price"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "advances": {
+    "minItems": 1,
+    "maxItems": 20,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "advance_event_id": {
+       "type": "string",
+       "minLength": 8,
+       "maxLength": 96
+      },
+      "amount": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32
+        },
+        {
+         "type": "number"
+        }
+       ]
+      }
+     },
+     "required": [
+      "advance_event_id",
+      "amount"
+     ],
+     "additionalProperties": false
+    }
+   }
+  },
+  "required": [
+   "date",
+   "supplier_id",
+   "bill_no",
+   "lines"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchases.pay": {
+  "type": "object",
+  "properties": {
+   "date": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "purchase_event_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96
+   },
+   "amount": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 32
+     },
+     {
+      "type": "number"
+     }
+    ]
+   },
+   "paid_from": {
+    "type": "string",
+    "enum": [
+     "bank",
+     "cash"
+    ]
+   }
+  },
+  "required": [
+   "date",
+   "purchase_event_id",
+   "amount"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchases.suppliers.upsert": {
+  "type": "object",
+  "properties": {
+   "supplier_id": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "name_en": {
+    "type": "string",
+    "maxLength": 140
+   },
+   "name_ar": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 140
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "vat_number": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 20
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "commercial_registration": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 30
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "email": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 190
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "phone": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 24
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "billing_address": {
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "line1": {
+        "type": "string",
+        "maxLength": 140
+       },
+       "line2": {
+        "type": "string",
+        "maxLength": 140
+       },
+       "city": {
+        "type": "string",
+        "maxLength": 140
+       },
+       "po_box": {
+        "type": "string",
+        "maxLength": 140
+       }
+      },
+      "required": [
+       "line1",
+       "city"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "supplier_id",
+   "name_en"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchases.return": {
+  "type": "object",
+  "properties": {
+   "date": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "purchase_event_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96
+   },
+   "lines": {
+    "maxItems": 200,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "sku": {
+       "type": "string",
+       "maxLength": 64
+      },
+      "qty": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32
+        },
+        {
+         "type": "number"
+        }
+       ]
+      }
+     },
+     "required": [
+      "sku",
+      "qty"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 140
+   }
+  },
+  "required": [
+   "date",
+   "purchase_event_id",
+   "lines"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchases.refund": {
+  "type": "object",
+  "properties": {
+   "date": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "purchase_return_event_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96
+   },
+   "amount": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 32
+     },
+     {
+      "type": "number"
+     }
+    ]
+   },
+   "paid_to": {
+    "type": "string",
+    "enum": [
+     "bank",
+     "cash"
+    ]
+   }
+  },
+  "required": [
+   "date",
+   "purchase_return_event_id",
+   "amount"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchases.advance": {
+  "type": "object",
+  "properties": {
+   "date": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "supplier_id": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "supplier_name": {
+    "type": "string",
+    "maxLength": 140
+   },
+   "amount": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 32
+     },
+     {
+      "type": "number"
+     }
+    ]
+   },
+   "paid_from": {
+    "type": "string",
+    "enum": [
+     "bank",
+     "cash"
+    ]
+   },
+   "reference": {
+    "type": "string",
+    "maxLength": 140
+   }
+  },
+  "required": [
+   "date",
+   "supplier_id",
+   "amount"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchases.advance_allocate": {
+  "type": "object",
+  "properties": {
+   "date": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "advance_event_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96
+   },
+   "purchase_event_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96
+   },
+   "amount": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 32
+     },
+     {
+      "type": "number"
+     }
+    ]
+   }
+  },
+  "required": [
+   "date",
+   "advance_event_id",
+   "purchase_event_id",
+   "amount"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchase_orders.create": {
+  "type": "object",
+  "properties": {
+   "date": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "required_by": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "supplier_id": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "supplier_name": {
+    "type": "string",
+    "maxLength": 140
+   },
+   "lines": {
+    "minItems": 1,
+    "maxItems": 200,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "sku": {
+       "type": "string",
+       "maxLength": 64
+      },
+      "qty": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32
+        },
+        {
+         "type": "number"
+        }
+       ]
+      },
+      "price": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32
+        },
+        {
+         "type": "number"
+        }
+       ]
+      }
+     },
+     "required": [
+      "sku",
+      "qty",
+      "price"
+     ],
+     "additionalProperties": false
+    }
+   }
+  },
+  "required": [
+   "date",
+   "supplier_id",
+   "lines"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchase_orders.update": {
+  "type": "object",
+  "properties": {
+   "po_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96
+   },
+   "date": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "required_by": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "supplier_id": {
+    "type": "string",
+    "maxLength": 64
+   },
+   "supplier_name": {
+    "type": "string",
+    "maxLength": 140
+   },
+   "lines": {
+    "minItems": 1,
+    "maxItems": 200,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "sku": {
+       "type": "string",
+       "maxLength": 64
+      },
+      "qty": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32
+        },
+        {
+         "type": "number"
+        }
+       ]
+      },
+      "price": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32
+        },
+        {
+         "type": "number"
+        }
+       ]
+      }
+     },
+     "required": [
+      "sku",
+      "qty",
+      "price"
+     ],
+     "additionalProperties": false
+    }
+   }
+  },
+  "required": [
+   "po_id"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchase_orders.open": {
+  "type": "object",
+  "properties": {
+   "po_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96
+   }
+  },
+  "required": [
+   "po_id"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchase_orders.cancel": {
+  "type": "object",
+  "properties": {
+   "po_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96
+   }
+  },
+  "required": [
+   "po_id"
+  ],
+  "additionalProperties": false
+ },
+ "finance.purchase_orders.receive": {
+  "type": "object",
+  "properties": {
+   "po_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96
+   },
+   "received_at": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "lines": {
+    "minItems": 1,
+    "maxItems": 200,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "sku": {
+       "type": "string",
+       "maxLength": 64
+      },
+      "quantity": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32
+        },
+        {
+         "type": "number"
+        }
+       ]
+      }
+     },
+     "required": [
+      "sku",
+      "quantity"
+     ],
+     "additionalProperties": false
+    }
+   }
+  },
+  "required": [
+   "po_id",
+   "received_at",
+   "lines"
+  ],
+  "additionalProperties": false
+ },
+ "finance.bank.clear": {
+  "type": "object",
+  "properties": {
+   "date": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "items": {
+    "maxItems": 200,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "minLength": 8,
+     "maxLength": 96
+    }
+   }
+  },
+  "required": [
+   "date",
+   "items"
+  ],
+  "additionalProperties": false
+ },
+ "finance.departments.upsert": {
+  "type": "object",
+  "properties": {
+   "code": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 30
+   },
+   "name_en": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 140
+   },
+   "parent_code": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 30
+   }
+  },
+  "required": [
+   "code",
+   "name_en"
+  ],
+  "additionalProperties": false
+ },
+ "finance.bank_accounts.upsert": {
+  "type": "object",
+  "properties": {
+   "code": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 30
+   },
+   "account_name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 140
+   },
+   "bank_name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 140
+   },
+   "iban": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "account_number": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "is_default": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "code",
+   "account_name",
+   "bank_name"
+  ],
+  "additionalProperties": false
+ },
+ "finance.bank_statements.import": {
+  "type": "object",
+  "properties": {
+   "bank_account_code": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 30
+   },
+   "lines": {
+    "minItems": 1,
+    "maxItems": 500,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "date": {
+       "type": "string",
+       "maxLength": 10
+      },
+      "description": {
+       "type": "string",
+       "maxLength": 140
+      },
+      "reference": {
+       "type": "string",
+       "maxLength": 140
+      },
+      "deposit": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32
+        },
+        {
+         "type": "number"
+        }
+       ]
+      },
+      "withdrawal": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32
+        },
+        {
+         "type": "number"
+        }
+       ]
+      }
+     },
+     "required": [
+      "date"
+     ],
+     "additionalProperties": false
+    }
+   }
+  },
+  "required": [
+   "bank_account_code",
+   "lines"
+  ],
+  "additionalProperties": false
+ },
+ "finance.vat.close_period": {
+  "type": "object",
+  "properties": {
+   "period_start": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "period_end": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "return_reference": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "period_start",
+   "period_end",
+   "return_reference"
+  ],
+  "additionalProperties": false
+ },
+ "finance.vat.record_payment": {
+  "type": "object",
+  "properties": {
+   "date": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "direction": {
+    "type": "string",
+    "enum": [
+     "pay",
+     "refund"
+    ]
+   },
+   "amount": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 32
+     },
+     {
+      "type": "number"
+     }
+    ]
+   },
+   "period_start": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "period_end": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "return_reference": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 64
+   },
+   "paid_from": {
+    "type": "string",
+    "enum": [
+     "bank",
+     "cash"
+    ]
+   },
+   "reference": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 140
+   }
+  },
+  "required": [
+   "date",
+   "direction",
+   "amount",
+   "period_start",
+   "period_end",
+   "return_reference"
+  ],
+  "additionalProperties": false
+ },
+ "finance.opening_receivables.import": {
+  "type": "object",
+  "properties": {
+   "dry_run": {
+    "type": "boolean"
+   },
+   "order_ids": {
+    "maxItems": 200,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "minLength": 8,
+     "maxLength": 96
+    }
+   },
+   "limit": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 200
+   }
+  },
+  "additionalProperties": false
+ },
+ "finance.cost_centers.upsert": {
+  "type": "object",
+  "properties": {
+   "code": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 30
+   },
+   "name_en": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 100
+   },
+   "parent_code": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 30
+   }
+  },
+  "required": [
+   "code",
+   "name_en"
+  ],
+  "additionalProperties": false
+ },
+ "finance.assets.acquire": {
+  "type": "object",
+  "properties": {
+   "date": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 140
+   },
+   "category": {
+    "type": "string",
+    "enum": [
+     "equipment",
+     "furniture",
+     "vehicle",
+     "it",
+     "other"
+    ]
+   },
+   "cost": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 32
+     },
+     {
+      "type": "number"
+     }
+    ]
+   },
+   "salvage_value": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 32
+     },
+     {
+      "type": "number"
+     }
+    ]
+   },
+   "useful_life_months": {
+    "type": "integer",
+    "minimum": 3,
+    "maximum": 600
+   },
+   "paid_from": {
+    "type": "string",
+    "enum": [
+     "bank",
+     "cash"
+    ]
+   },
+   "cost_center": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 30
+   }
+  },
+  "required": [
+   "date",
+   "name",
+   "category",
+   "cost",
+   "useful_life_months"
+  ],
+  "additionalProperties": false
+ },
+ "finance.budgets.set": {
+  "type": "object",
+  "properties": {
+   "category": {
+    "type": "string",
+    "enum": [
+     "rent",
+     "utilities",
+     "salaries",
+     "marketing",
+     "supplies",
+     "bank_fees",
+     "other"
+    ]
+   },
+   "year": {
+    "type": "integer",
+    "minimum": 2000,
+    "maximum": 2100
+   },
+   "amount": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 32
+     },
+     {
+      "type": "number"
+     }
+    ]
+   },
+   "cost_center": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 30
+   }
+  },
+  "required": [
+   "category",
+   "year",
+   "amount"
+  ],
+  "additionalProperties": false
+ },
+ "finance.bank.allocate": {
+  "type": "object",
+  "properties": {
+   "line_id": {
+    "type": "string",
+    "minLength": 10,
+    "maxLength": 96
+   },
+   "items": {
+    "minItems": 1,
+    "maxItems": 50,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "event_id": {
+       "type": "string",
+       "minLength": 8,
+       "maxLength": 96
+      },
+      "amount": {
+       "type": "string",
+       "maxLength": 32
+      }
+     },
+     "required": [
+      "event_id",
+      "amount"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "date": {
+    "type": "string",
+    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 140
+   }
+  },
+  "required": [
+   "line_id",
+   "items"
+  ],
+  "additionalProperties": false
+ },
+ "finance.bank.allocation.correct": {
+  "type": "object",
+  "properties": {
+   "allocation_id": {
+    "type": "string",
+    "pattern": "^alc_[0-9a-f]{24}$"
+   },
+   "items": {
+    "minItems": 1,
+    "maxItems": 50,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "event_id": {
+       "type": "string",
+       "minLength": 8,
+       "maxLength": 96
+      },
+      "amount": {
+       "type": "string",
+       "maxLength": 32
+      }
+     },
+     "required": [
+      "event_id",
+      "amount"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 140
+   },
+   "date": {
+    "type": "string",
+    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 140
+   },
+   "version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 999
+   }
+  },
+  "required": [
+   "allocation_id",
+   "items",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "finance.bank.allocation.reverse": {
+  "type": "object",
+  "properties": {
+   "allocation_id": {
+    "type": "string",
+    "pattern": "^alc_[0-9a-f]{24}$"
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 140
+   },
+   "date": {
+    "type": "string",
+    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+   },
+   "version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 999
+   }
+  },
+  "required": [
+   "allocation_id",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "finance.quotations.save": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^quo_[a-f0-9]{20}$"
+   },
+   "customer_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "customer_name": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 140
+   },
+   "date": {
+    "type": "string",
+    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+   },
+   "valid_until": {
+    "type": "string",
+    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+   },
+   "lines": {
+    "minItems": 1,
+    "maxItems": 200,
+    "type": "array",
+    "items": {
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "variant_id": {
+         "type": "string",
+         "minLength": 3,
+         "maxLength": 64
+        },
+        "qty": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "string",
+           "maxLength": 16
+          }
+         ]
+        },
+        "price": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "string",
+           "maxLength": 16
+          }
+         ]
+        }
+       },
+       "required": [
+        "variant_id",
+        "qty",
+        "price"
+       ],
+       "additionalProperties": false
+      },
+      {
+       "type": "object",
+       "properties": {
+        "description": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 140
+        },
+        "qty": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "string",
+           "maxLength": 16
+          }
+         ]
+        },
+        "price": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "string",
+           "maxLength": 16
+          }
+         ]
+        },
+        "tax_class": {
+         "type": "string",
+         "enum": [
+          "standard",
+          "zero",
+          "exempt"
+         ]
+        }
+       },
+       "required": [
+        "description",
+        "qty",
+        "price"
+       ],
+       "additionalProperties": false
+      }
+     ]
+    }
+   },
+   "notes": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 1000
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "valid_until",
+   "lines"
+  ],
+  "additionalProperties": false
+ },
+ "finance.quotations.send": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^quo_[a-f0-9]{20}$"
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "finance.quotations.lost": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^quo_[a-f0-9]{20}$"
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 140
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "finance.quotations.convert": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "pattern": "^quo_[a-f0-9]{20}$"
+   },
+   "order_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96
+   }
+  },
+  "required": [
+   "id",
+   "order_id"
+  ],
+  "additionalProperties": false
+ },
+ "customers.notes.update": {
+  "type": "object",
+  "properties": {
+   "customer_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "notes": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 2000
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "customer_id",
+   "notes"
+  ],
+  "additionalProperties": false
+ },
+ "customers.relationship.set": {
+  "type": "object",
+  "properties": {
+   "customer_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "active",
+     "blocked"
+    ]
+   },
+   "marketing_consent": {
+    "type": "boolean",
+    "const": false
+   },
+   "communication_preferences": {
+    "type": "object",
+    "properties": {
+     "email": {
+      "type": "boolean",
+      "const": false
+     },
+     "sms": {
+      "type": "boolean",
+      "const": false
+     },
+     "whatsapp": {
+      "type": "boolean",
+      "const": false
+     },
+     "push": {
+      "type": "boolean",
+      "const": false
+     }
+    },
+    "additionalProperties": false
+   },
+   "reason": {
+    "type": "string",
+    "enum": [
+     "customer_request",
+     "abuse",
+     "fraud_risk",
+     "chargeback_risk",
+     "staff_error",
+     "other"
+    ]
+   }
+  },
+  "required": [
+   "customer_id"
+  ],
+  "additionalProperties": false
+ },
+ "customers.kind.set": {
+  "type": "object",
+  "properties": {
+   "customer_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "kind": {
+    "type": "string",
+    "enum": [
+     "retail",
+     "business",
+     "both"
+    ]
+   },
+   "business": {
+    "type": "object",
+    "properties": {
+     "company_name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 140
+     },
+     "cr_number": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9/-]{3,30}$"
+     },
+     "vat_number": {
+      "type": "string"
+     },
+     "billing_address": {
+      "type": "object",
+      "properties": {
+       "line1": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 140
+       },
+       "line2": {
+        "type": "string",
+        "maxLength": 140
+       },
+       "city": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 80
+       },
+       "po_box": {
+        "type": "string",
+        "maxLength": 30
+       },
+       "country_code": {
+        "default": "bh",
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 2
+       }
+      },
+      "required": [
+       "line1",
+       "city"
+      ],
+      "additionalProperties": false
+     },
+     "payment_terms": {
+      "type": "string",
+      "enum": [
+       "due_on_receipt",
+       "net_7",
+       "net_14",
+       "net_30",
+       "net_45",
+       "net_60",
+       "net_90"
+      ]
+     }
+    },
+    "additionalProperties": false
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 200
+   }
+  },
+  "required": [
+   "customer_id"
+  ],
+  "additionalProperties": false
+ },
+ "customers.contact.update": {
+  "type": "object",
+  "properties": {
+   "customer_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "first_name": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 80
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "last_name": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 80
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "email": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 190
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "phone": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 24
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "customer_id"
+  ],
+  "additionalProperties": false
+ },
+ "customers.business.create": {
+  "type": "object",
+  "properties": {
+   "business": {
+    "type": "object",
+    "properties": {
+     "company_name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 140
+     },
+     "cr_number": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9/-]{3,30}$"
+     },
+     "vat_number": {
+      "type": "string"
+     },
+     "billing_address": {
+      "type": "object",
+      "properties": {
+       "line1": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 140
+       },
+       "line2": {
+        "type": "string",
+        "maxLength": 140
+       },
+       "city": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 80
+       },
+       "po_box": {
+        "type": "string",
+        "maxLength": 30
+       },
+       "country_code": {
+        "default": "bh",
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 2
+       }
+      },
+      "required": [
+       "line1",
+       "city"
+      ],
+      "additionalProperties": false
+     },
+     "payment_terms": {
+      "type": "string",
+      "enum": [
+       "due_on_receipt",
+       "net_7",
+       "net_14",
+       "net_30",
+       "net_45",
+       "net_60",
+       "net_90"
+      ]
+     }
+    },
+    "required": [
+     "company_name"
+    ],
+    "additionalProperties": false
+   },
+   "kind": {
+    "default": "business",
+    "type": "string",
+    "enum": [
+     "business",
+     "both"
+    ]
+   },
+   "contact": {
+    "type": "object",
+    "properties": {
+     "first_name": {
+      "type": "string",
+      "maxLength": 80
+     },
+     "last_name": {
+      "type": "string",
+      "maxLength": 80
+     },
+     "email": {
+      "type": "string",
+      "format": "email",
+      "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+     },
+     "phone": {
+      "type": "string",
+      "maxLength": 40
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  "required": [
+   "business"
+  ],
+  "additionalProperties": false
+ },
+ "orders.shipment.create": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string"
+   },
+   "fulfillment_id": {
+    "type": "string"
+   },
+   "tracking_number": {
+    "type": "string",
+    "maxLength": 80
+   },
+   "tracking_url": {
+    "type": "string",
+    "maxLength": 500,
+    "format": "uri"
+   }
+  },
+  "required": [
+   "order_id",
+   "fulfillment_id"
+  ],
+  "additionalProperties": false
+ },
+ "orders.delivery.mark_delivered": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string"
+   },
+   "fulfillment_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "order_id",
+   "fulfillment_id"
+  ],
+  "additionalProperties": false
+ },
+ "orders.note.update": {
+  "type": "object",
+  "properties": {
+   "order_id": {
+    "type": "string"
+   },
+   "note": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 1000
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "required": [
+   "order_id",
+   "note"
+  ],
+  "additionalProperties": false
+ },
+ "participation.apply": {
+  "type": "object",
+  "properties": {
+   "marketplace": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 80
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 1000
+   }
+  },
+  "required": [
+   "marketplace"
+  ],
+  "additionalProperties": false
+ },
+ "participation.leave": {
+  "type": "object",
+  "properties": {
+   "participation_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "participation_id"
+  ],
+  "additionalProperties": false
+ },
+ "participation.listings.submit": {
+  "type": "object",
+  "properties": {
+   "participation_id": {
+    "type": "string"
+   },
+   "kind": {
+    "type": "string",
+    "enum": [
+     "product",
+     "service"
+    ]
+   },
+   "item_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "participation_id",
+   "kind",
+   "item_id"
+  ],
+  "additionalProperties": false
+ },
+ "participation.listings.unpublish": {
+  "type": "object",
+  "properties": {
+   "listing_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "listing_id"
+  ],
+  "additionalProperties": false
+ },
+ "business.profile.update": {
+  "type": "object",
+  "properties": {
+   "industry": {
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "electronics",
+       "fashion",
+       "beauty_salon",
+       "barber",
+       "spa_wellness",
+       "fitness",
+       "personal_training",
+       "consulting",
+       "clinic",
+       "education",
+       "restaurant",
+       "cafe",
+       "bookstore",
+       "grocery",
+       "home_garden",
+       "arts_crafts",
+       "general_retail",
+       "services_other"
+      ]
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "numerals": {
+    "description": "Digits on Arabic pages: latin (0-9, the default) or arab (Arabic-Indic)",
+    "anyOf": [
+     {
+      "type": "string",
+      "enum": [
+       "latin",
+       "arab"
+      ]
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "trading_name": {
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "en": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+       },
+       "ar": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+       }
+      },
+      "additionalProperties": false
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "legal_name": {
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "en": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+       },
+       "ar": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+       }
+      },
+      "additionalProperties": false
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "legal_entity_type": {
+    "anyOf": [
+     {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "cr_number": {
+    "anyOf": [
+     {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]{1,30}$"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "cr_branch": {
+    "anyOf": [
+     {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9-]{1,10}$"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "registered_address": {
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "en": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+       },
+       "ar": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+       }
+      },
+      "additionalProperties": false
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "contact": {
+    "type": "object",
+    "properties": {
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^\\+?[0-9][0-9 ()-]{5,24}$"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "whatsapp": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^\\+?[0-9][0-9 ()-]{5,24}$"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 254,
+        "format": "email",
+        "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "address": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+         },
+         "ar": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+         }
+        },
+        "additionalProperties": false
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "additionalProperties": false
+   },
+   "opening_hours": {
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "en": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+       },
+       "ar": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+       }
+      },
+      "additionalProperties": false
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "logo": {
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "asset_id": {
+        "type": "string",
+        "pattern": "^med_[A-Za-z0-9]{1,60}$"
+       }
+      },
+      "required": [
+       "asset_id"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "favicon": {
+    "anyOf": [
+     {
+      "type": "object",
+      "properties": {
+       "asset_id": {
+        "type": "string",
+        "pattern": "^med_[A-Za-z0-9]{1,60}$"
+       }
+      },
+      "required": [
+       "asset_id"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "social": {
+    "anyOf": [
+     {
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "network": {
+         "type": "string",
+         "enum": [
+          "instagram",
+          "x",
+          "facebook",
+          "tiktok",
+          "snapchat",
+          "youtube",
+          "linkedin",
+          "whatsapp"
+         ]
+        },
+        "url": {
+         "type": "string",
+         "maxLength": 2000,
+         "format": "uri"
+        }
+       },
+       "required": [
+        "network",
+        "url"
+       ],
+       "additionalProperties": false
+      }
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "additionalProperties": false
+ },
+ "domains.add": {
+  "type": "object",
+  "properties": {
+   "hostname": {
+    "type": "string",
+    "minLength": 4,
+    "maxLength": 253
+   },
+   "connect_apex": {
+    "description": "true connects a root domain directly (best effort, needs ALIAS or CNAME flattening); default connects www.<domain>",
+    "type": "boolean"
+   },
+   "replaces_domain_id": {
+    "description": "id of a custom domain of this business to replace: when the new domain is live it becomes primary and the old one is released",
+    "type": "string"
+   }
+  },
+  "required": [
+   "hostname"
+  ],
+  "additionalProperties": false
+ },
+ "domains.check": {
+  "type": "object",
+  "properties": {
+   "domain_id": {
+    "type": "string"
+   }
+  },
+  "required": [
+   "domain_id"
+  ],
+  "additionalProperties": false
+ },
+ "checkout.settings.set": {
+  "type": "object",
+  "properties": {
+   "guest_checkout": {
+    "type": [
+     "boolean",
+     "null"
+    ]
+   }
+  },
+  "additionalProperties": false
+ },
+ "media.upload_url.create": {
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+ },
+ "media.import_url": {
+  "type": "object",
+  "properties": {
+   "url": {
+    "type": "string",
+    "maxLength": 2000,
+    "format": "uri"
+   },
+   "alt": {
+    "type": "object",
+    "properties": {
+     "en": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "ar": {
+      "type": "string",
+      "maxLength": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "title": {
+    "type": "string",
+    "maxLength": 120
+   },
+   "tags": {
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "maxLength": 40
+    }
+   },
+   "ai_generated": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "url"
+  ],
+  "additionalProperties": false
+ },
+ "media.update": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "alt": {
+    "type": "object",
+    "properties": {
+     "en": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "ar": {
+      "type": "string",
+      "maxLength": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "title": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 120
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "tags": {
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "maxLength": 40
+    }
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "media.delete": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "media.replace_in_draft": {
+  "type": "object",
+  "properties": {
+   "from_url": {
+    "type": "string",
+    "maxLength": 2000,
+    "format": "uri"
+   },
+   "to_asset_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "from_url",
+   "to_asset_id"
+  ],
+  "additionalProperties": false
+ },
+ "locations.address.set": {
+  "type": "object",
+  "properties": {
+   "location_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "address": {
+    "type": "object",
+    "properties": {
+     "country_code": {
+      "type": "string",
+      "pattern": "^[A-Za-z]{2}$"
+     },
+     "recipient_name": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 120
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 30
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "area": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 80
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "block": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 10
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "road": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 10
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "building": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 10
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "flat": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 20
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "floor": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 10
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "instructions": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "address_1": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "address_2": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "city": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 80
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "province": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 80
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "postal_code": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 20
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "location": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+         },
+         "lng": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+         },
+         "source": {
+          "default": "pin",
+          "type": "string",
+          "enum": [
+           "pin",
+           "device_gps",
+           "official_locator",
+           "building_cache",
+           "block_centre"
+          ]
+         },
+         "confirmed": {
+          "default": false,
+          "description": "The person confirmed this point on the map",
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "lat",
+         "lng"
+        ],
+        "additionalProperties": false
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "country_code"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "required": [
+   "location_id",
+   "address"
+  ],
+  "additionalProperties": false
+ },
+ "memory.entries.write": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "kind": {
+    "default": "fact",
+    "type": "string",
+    "enum": [
+     "fact",
+     "preference",
+     "brand",
+     "context",
+     "lesson",
+     "assumption"
+    ]
+   },
+   "key": {
+    "type": "string",
+    "minLength": 2,
+    "maxLength": 80,
+    "pattern": "^[a-z0-9][a-z0-9._-]*$"
+   },
+   "topic": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 160
+   },
+   "body": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 2000
+   },
+   "tags": {
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 40
+    }
+   },
+   "refs": {
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "type": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 40
+      },
+      "id": {
+       "type": "string",
+       "maxLength": 80
+      },
+      "capability": {
+       "type": "string",
+       "maxLength": 80
+      },
+      "note": {
+       "type": "string",
+       "maxLength": 200
+      }
+     },
+     "required": [
+      "type"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "expires_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   }
+  },
+  "required": [
+   "title",
+   "body"
+  ],
+  "additionalProperties": false
+ },
+ "memory.entries.archive": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 300
+   }
+  },
+  "required": [
+   "id",
+   "if_version",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "memory.entries.confirm": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "memory.objectives.save": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 160
+   },
+   "description": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "kpi": {
+    "type": "string",
+    "enum": [
+     "net_sales",
+     "total_sales",
+     "orders_count",
+     "average_order_value",
+     "reservations_count",
+     "discounts",
+     "manual"
+    ]
+   },
+   "currency_code": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 3
+   },
+   "period_start": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "period_end": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "metric": {
+    "type": "string",
+    "maxLength": 120
+   },
+   "unit": {
+    "type": "string",
+    "maxLength": 20
+   },
+   "baseline_value": {
+    "type": "number"
+   },
+   "target_value": {
+    "type": "number"
+   },
+   "current_value": {
+    "type": "number"
+   },
+   "due_date": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "priority": {
+    "type": "string",
+    "enum": [
+     "low",
+     "normal",
+     "high"
+    ]
+   },
+   "progress_note": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "baseline_auto": {
+    "description": "Measure the baseline from Sedra sales over the period of the same length just before period_start",
+    "type": "boolean"
+   },
+   "target_change_percent": {
+    "description": "Set target_value = baseline x (1 + percent/100)",
+    "type": "number",
+    "minimum": -100,
+    "maximum": 1000
+   }
+  },
+  "additionalProperties": false
+ },
+ "memory.objectives.set_status": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "active",
+     "achieved",
+     "abandoned"
+    ]
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   }
+  },
+  "required": [
+   "id",
+   "status"
+  ],
+  "additionalProperties": false
+ },
+ "memory.decisions.propose": {
+  "type": "object",
+  "properties": {
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 160
+   },
+   "statement": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 2000
+   },
+   "rationale": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "alternatives": {
+    "maxItems": 8,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "option": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 300
+      },
+      "why_not": {
+       "type": "string",
+       "maxLength": 500
+      }
+     },
+     "required": [
+      "option"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "reversible": {
+    "default": true,
+    "type": "boolean"
+   },
+   "objective_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "supersedes_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "title",
+   "statement"
+  ],
+  "additionalProperties": false
+ },
+ "memory.decisions.decide": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "outcome": {
+    "default": "decided",
+    "type": "string",
+    "enum": [
+     "decided",
+     "rejected"
+    ]
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 160
+   },
+   "statement": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 2000
+   },
+   "rationale": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "alternatives": {
+    "maxItems": 8,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "option": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 300
+      },
+      "why_not": {
+       "type": "string",
+       "maxLength": 500
+      }
+     },
+     "required": [
+      "option"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "reversible": {
+    "type": "boolean"
+   },
+   "objective_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "supersedes_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "additionalProperties": false
+ },
+ "memory.handoff.write": {
+  "type": "object",
+  "properties": {
+   "summary": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 2000
+   },
+   "open_questions": {
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300
+    }
+   },
+   "next_steps": {
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300
+    }
+   }
+  },
+  "required": [
+   "summary"
+  ],
+  "additionalProperties": false
+ },
+ "memory.policies.save": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 160
+   },
+   "statement": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 2000
+   },
+   "rule_type": {
+    "type": "string",
+    "enum": [
+     "max_discount_percent",
+     "max_discount_amount",
+     "min_price",
+     "max_price_decrease_percent",
+     "guideline"
+    ]
+   },
+   "params": {
+    "type": "object",
+    "propertyNames": {
+     "type": "string"
+    },
+    "additionalProperties": {}
+   },
+   "enforcement": {
+    "type": "string",
+    "enum": [
+     "block",
+     "warn"
+    ]
+   },
+   "supersedes_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "additionalProperties": false
+ },
+ "memory.policies.decide": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "outcome": {
+    "type": "string",
+    "enum": [
+     "activate",
+     "reject",
+     "revoke"
+    ]
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 2000
+   }
+  },
+  "required": [
+   "id",
+   "if_version",
+   "outcome"
+  ],
+  "additionalProperties": false
+ },
+ "memory.plans.save": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "kind": {
+    "type": "string",
+    "enum": [
+     "strategy",
+     "plan",
+     "campaign"
+    ]
+   },
+   "objective_id": {
+    "anyOf": [
+     {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 64
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 160
+   },
+   "summary": {
+    "type": "string",
+    "maxLength": 500
+   },
+   "body": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "period_start": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "period_end": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "draft",
+     "proposed"
+    ]
+   }
+  },
+  "additionalProperties": false
+ },
+ "memory.plans.decide": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "outcome": {
+    "type": "string",
+    "enum": [
+     "approve",
+     "reject",
+     "activate",
+     "complete",
+     "abandon"
+    ]
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 2000
+   }
+  },
+  "required": [
+   "id",
+   "outcome"
+  ],
+  "additionalProperties": false
+ },
+ "memory.assignments.save": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "plan_id": {
+    "anyOf": [
+     {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 64
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "objective_id": {
+    "anyOf": [
+     {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 64
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 160
+   },
+   "detail": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "executor": {
+    "type": "string",
+    "enum": [
+     "person",
+     "assistant",
+     "scheduled"
+    ]
+   },
+   "assignee": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "person",
+       "assistant",
+       "role",
+       "unassigned"
+      ]
+     },
+     "id": {
+      "type": "string",
+      "maxLength": 80
+     }
+    },
+    "required": [
+     "type"
+    ],
+    "additionalProperties": false
+   },
+   "priority": {
+    "type": "string",
+    "enum": [
+     "low",
+     "normal",
+     "high",
+     "urgent"
+    ]
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "todo",
+     "in_progress",
+     "blocked",
+     "done",
+     "cancelled"
+    ]
+   },
+   "progress": {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 100
+   },
+   "blocker": {
+    "anyOf": [
+     {
+      "type": "string",
+      "maxLength": 500
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "depends_on": {
+    "maxItems": 20,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "minLength": 3,
+     "maxLength": 64
+    }
+   },
+   "due_at": {
+    "anyOf": [
+     {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "result_note": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "refs": {
+    "maxItems": 20,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "type": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 40
+      },
+      "id": {
+       "type": "string",
+       "maxLength": 80
+      },
+      "capability": {
+       "type": "string",
+       "maxLength": 80
+      },
+      "note": {
+       "type": "string",
+       "maxLength": 200
+      }
+     },
+     "required": [
+      "type"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "awaiting_user": {
+    "type": "boolean"
+   }
+  },
+  "additionalProperties": false
+ },
+ "memory.recommendations.propose": {
+  "type": "object",
+  "properties": {
+   "category": {
+    "default": "other",
+    "type": "string",
+    "enum": [
+     "pricing",
+     "merchandising",
+     "marketing",
+     "website",
+     "operations",
+     "customers",
+     "other"
+    ]
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 160
+   },
+   "body": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 2000
+   },
+   "evidence": {
+    "minItems": 1,
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "source": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 80
+      },
+      "summary": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 500
+      },
+      "as_of": {
+       "type": "string",
+       "format": "date-time",
+       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+      }
+     },
+     "required": [
+      "source",
+      "summary"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "proposed_action": {
+    "type": "object",
+    "properties": {
+     "capability": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 80
+     },
+     "input": {
+      "default": {},
+      "type": "object",
+      "propertyNames": {
+       "type": "string"
+      },
+      "additionalProperties": {}
+     },
+     "note": {
+      "type": "string",
+      "maxLength": 300
+     }
+    },
+    "required": [
+     "capability"
+    ],
+    "additionalProperties": false
+   },
+   "objective_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "plan_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "expires_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   }
+  },
+  "required": [
+   "title",
+   "body",
+   "evidence"
+  ],
+  "additionalProperties": false
+ },
+ "memory.recommendations.respond": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "outcome": {
+    "type": "string",
+    "enum": [
+     "accept",
+     "reject"
+    ]
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "create_task": {
+    "default": false,
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "id",
+   "outcome"
+  ],
+  "additionalProperties": false
+ },
+ "memory.reviews.prepare": {
+  "type": "object",
+  "properties": {
+   "from": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "to": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "cadence": {
+    "default": "on_demand",
+    "type": "string",
+    "enum": [
+     "on_demand",
+     "weekly",
+     "monthly"
+    ]
+   }
+  },
+  "additionalProperties": false
+ },
+ "memory.reviews.complete": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "notes": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 2000
+   }
+  },
+  "required": [
+   "id",
+   "notes"
+  ],
+  "additionalProperties": false
+ },
+ "memory.settings.set": {
+  "type": "object",
+  "properties": {
+   "review_cadence": {
+    "type": "string",
+    "enum": [
+     "weekly",
+     "monthly",
+     "off"
+    ]
+   },
+   "retention_days": {
+    "anyOf": [
+     {
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 3650
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "additionalProperties": false
+ },
+ "office.assignment.report": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "event": {
+    "type": "string",
+    "enum": [
+     "started",
+     "heartbeat",
+     "progress",
+     "waiting_approval",
+     "blocked",
+     "failed",
+     "completed"
+    ]
+   },
+   "progress": {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 100
+   },
+   "expected_duration_s": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 86400
+   },
+   "note": {
+    "type": "string",
+    "maxLength": 2000
+   },
+   "approval_id": {
+    "type": "string",
+    "maxLength": 80
+   },
+   "refs": {
+    "maxItems": 20,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "type": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 40
+      },
+      "id": {
+       "type": "string",
+       "maxLength": 80
+      },
+      "capability": {
+       "type": "string",
+       "maxLength": 80
+      },
+      "note": {
+       "type": "string",
+       "maxLength": 200
+      }
+     },
+     "required": [
+      "type"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "awaiting_user": {
+    "type": "boolean"
+   },
+   "collaborators": {
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "maxLength": 40
+    }
+   }
+  },
+  "required": [
+   "id",
+   "event"
+  ],
+  "additionalProperties": false
+ },
+ "office.assignments.create": {
+  "type": "object",
+  "properties": {
+   "specialist": {
+    "type": "string",
+    "enum": [
+     "manager",
+     "sales",
+     "finance",
+     "inventory",
+     "marketing",
+     "support"
+    ]
+   },
+   "instruction": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 2000
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 160
+   },
+   "kind": {
+    "type": "string",
+    "enum": [
+     "general",
+     "report",
+     "fulfilment",
+     "briefing",
+     "review"
+    ]
+   },
+   "schedule": {
+    "type": "object",
+    "properties": {
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+     },
+     "rrule": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "timezone": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+     }
+    },
+    "required": [
+     "timezone"
+    ],
+    "additionalProperties": false
+   },
+   "priority": {
+    "type": "string",
+    "enum": [
+     "low",
+     "normal",
+     "high",
+     "urgent"
+    ]
+   },
+   "due_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   }
+  },
+  "required": [
+   "specialist",
+   "instruction"
+  ],
+  "additionalProperties": false
+ },
+ "office.assignments.cancel": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "office.assignments.retry": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "id",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "office.ai_run.start": {
+  "type": "object",
+  "properties": {
+   "assignment_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "assignment_id"
+  ],
+  "additionalProperties": false
+ },
+ "office.personalisation.set": {
+  "type": "object",
+  "properties": {
+   "if_revision": {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 9007199254740991
+   },
+   "only_if_default": {
+    "type": "boolean"
+   },
+   "specialists": {
+    "type": "object",
+    "propertyNames": {
+     "type": "string",
+     "enum": [
+      "manager",
+      "sales",
+      "finance",
+      "inventory",
+      "marketing",
+      "support"
+     ]
+    },
+    "additionalProperties": {
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "display_name": {
+         "anyOf": [
+          {
+           "type": "string",
+           "maxLength": 1024
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "palette": {
+         "anyOf": [
+          {
+           "type": "object",
+           "properties": {
+            "skin": {
+             "type": "integer",
+             "minimum": 0,
+             "maximum": 5
+            },
+            "hair": {
+             "type": "integer",
+             "minimum": 0,
+             "maximum": 5
+            },
+            "shirt": {
+             "type": "integer",
+             "minimum": 0,
+             "maximum": 9
+            },
+            "hair_style": {
+             "type": "string",
+             "enum": [
+              "short",
+              "long",
+              "bald",
+              "ghutra",
+              "hijab"
+             ]
+            },
+            "accessory": {
+             "type": "string",
+             "enum": [
+              "none",
+              "glasses",
+              "headset"
+             ]
+            }
+           },
+           "additionalProperties": false
+          },
+          {
+           "type": "null"
+          }
+         ]
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "seasonal_decorations": {
+    "type": "boolean"
+   },
+   "lang": {
+    "default": "en",
+    "type": "string",
+    "enum": [
+     "en",
+     "ar"
+    ]
+   }
+  },
+  "additionalProperties": false
+ },
+ "calendar.preferences.set": {
+  "type": "object",
+  "properties": {
+   "countries": {
+    "minItems": 1,
+    "maxItems": 6,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "enum": [
+      "BH",
+      "SA",
+      "AE",
+      "KW",
+      "QA",
+      "OM"
+     ]
+    }
+   },
+   "hidden_event_keys": {
+    "maxItems": 100,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "maxLength": 60
+    }
+   },
+   "lead_days": {
+    "anyOf": [
+     {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 90
+     },
+     {
+      "type": "null"
+     }
+    ]
+   },
+   "max_discount_pct": {
+    "anyOf": [
+     {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 90
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "additionalProperties": false
+ },
+ "calendar.events.create": {
+  "type": "object",
+  "properties": {
+   "key": {
+    "type": "string",
+    "pattern": "^[a-z0-9_]{2,40}$"
+   },
+   "name": {
+    "type": "object",
+    "properties": {
+     "en": {
+      "type": "string",
+      "maxLength": 80
+     },
+     "ar": {
+      "type": "string",
+      "maxLength": 80
+     }
+    },
+    "additionalProperties": false
+   },
+   "recurrence": {
+    "oneOf": [
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "type": "string",
+        "const": "gregorian_fixed"
+       },
+       "month": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 12
+       },
+       "day": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 31
+       },
+       "duration_days": {
+        "default": 1,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 31
+       }
+      },
+      "required": [
+       "type",
+       "month",
+       "day"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "type": "string",
+        "const": "once"
+       },
+       "starts_on": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+       },
+       "ends_on": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+       }
+      },
+      "required": [
+       "type",
+       "starts_on",
+       "ends_on"
+      ],
+      "additionalProperties": false
+     }
+    ]
+   },
+   "lead_days": {
+    "default": 21,
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 90
+   }
+  },
+  "required": [
+   "name",
+   "recurrence"
+  ],
+  "additionalProperties": false
+ },
+ "calendar.events.delete": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "maxLength": 60
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "campaigns.create": {
+  "type": "object",
+  "properties": {
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 120
+   },
+   "pack_id": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "pack_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "occurrence_id": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "overlay": {
+    "type": "object",
+    "propertyNames": {
+     "type": "string"
+    },
+    "additionalProperties": {}
+   },
+   "starts_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "ends_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "timezone": {
+    "type": "string",
+    "maxLength": 60
+   }
+  },
+  "additionalProperties": false
+ },
+ "campaigns.update": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "if_revision": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 120
+   },
+   "overlay": {
+    "type": "object",
+    "propertyNames": {
+     "type": "string"
+    },
+    "additionalProperties": {}
+   },
+   "starts_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "ends_at": {
+    "type": "string",
+    "format": "date-time",
+    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+   },
+   "timezone": {
+    "type": "string",
+    "maxLength": 60
+   }
+  },
+  "required": [
+   "id",
+   "if_revision"
+  ],
+  "additionalProperties": false
+ },
+ "campaigns.preview_link": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "maxLength": 60
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "campaigns.schedule": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "if_revision": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   }
+  },
+  "required": [
+   "id",
+   "if_revision"
+  ],
+  "additionalProperties": false
+ },
+ "campaigns.cancel": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 300
+   }
+  },
+  "required": [
+   "id",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "campaigns.retry": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "maxLength": 60
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "campaigns.opportunities.convert": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "title": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 120
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "campaigns.opportunities.dismiss": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "maxLength": 60
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 300
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "additionalProperties": false
+ },
+ "ai.device_usage.record": {
+  "type": "object",
+  "properties": {
+   "events": {
+    "minItems": 1,
+    "maxItems": 50,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "task": {
+       "type": "string",
+       "enum": [
+        "calculation",
+        "pricing",
+        "stock",
+        "scheduling",
+        "policy",
+        "validation",
+        "recommendation_selection",
+        "site_draft",
+        "section_draft",
+        "campaign_overlay_draft",
+        "copy",
+        "seo",
+        "summary",
+        "layout_suggestion",
+        "translation"
+       ]
+      },
+      "locale": {
+       "type": "string",
+       "enum": [
+        "en",
+        "ar"
+       ]
+      },
+      "outcome": {
+       "type": "string",
+       "enum": [
+        "completed",
+        "validated",
+        "rejected_by_validation",
+        "fallback_template",
+        "fallback_cloud",
+        "cancelled",
+        "failed",
+        "unavailable"
+       ]
+      },
+      "latency_ms": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 600000
+      },
+      "model": {
+       "type": "string",
+       "enum": [
+        "available",
+        "device_not_eligible",
+        "apple_intelligence_not_enabled",
+        "model_not_ready",
+        "unsupported_locale",
+        "unknown"
+       ]
+      },
+      "count": {
+       "default": 1,
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 20
+      },
+      "input_tokens": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 8192
+      },
+      "output_tokens": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 8192
+      },
+      "unavailable_reason": {
+       "type": "string",
+       "enum": [
+        "deviceNotEligible",
+        "appleIntelligenceNotEnabled",
+        "modelNotReady"
+       ]
+      }
+     },
+     "required": [
+      "task",
+      "locale",
+      "outcome",
+      "latency_ms",
+      "model"
+     ],
+     "additionalProperties": false
+    }
+   }
+  },
+  "required": [
+   "events"
+  ],
+  "additionalProperties": false
+ },
+ "workforce.skills.configure": {
+  "type": "object",
+  "properties": {
+   "skill_key": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 80
+   },
+   "enabled": {
+    "type": "boolean"
+   },
+   "params": {
+    "type": "object",
+    "propertyNames": {
+     "type": "string"
+    },
+    "additionalProperties": {}
+   },
+   "if_version": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 9007199254740991
+   }
+  },
+  "required": [
+   "skill_key"
+  ],
+  "additionalProperties": false
+ },
+ "workforce.skills.run": {
+  "type": "object",
+  "properties": {
+   "skill_key": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 80
+   },
+   "mode": {
+    "default": "execute",
+    "type": "string",
+    "enum": [
+     "dry_run",
+     "execute"
+    ]
+   }
+  },
+  "required": [
+   "skill_key"
+  ],
+  "additionalProperties": false
+ },
+ "workforce.performance.targets.set": {
+  "type": "object",
+  "properties": {
+   "specialists": {
+    "type": "object",
+    "propertyNames": {
+     "type": "string",
+     "enum": [
+      "manager",
+      "sales",
+      "finance",
+      "inventory",
+      "marketing",
+      "support"
+     ]
+    },
+    "additionalProperties": {
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "success_rate_min": {
+         "anyOf": [
+          {
+           "type": "number",
+           "minimum": 0,
+           "maximum": 1
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "resolution_rate_min": {
+         "anyOf": [
+          {
+           "type": "number",
+           "minimum": 0,
+           "maximum": 1
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "tasks_completed_min": {
+         "anyOf": [
+          {
+           "type": "integer",
+           "minimum": 0,
+           "maximum": 100000
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "ai_cost_usd_max": {
+         "anyOf": [
+          {
+           "type": "string",
+           "pattern": "^\\d{1,7}(\\.\\d{1,4})?$"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        }
+       },
+       "additionalProperties": false
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   }
+  },
+  "required": [
+   "specialists"
+  ],
+  "additionalProperties": false
+ },
+ "workforce.actions.run": {
+  "type": "object",
+  "properties": {
+   "action_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 60
+   },
+   "edits": {
+    "description": "Optional rewritten text for the fields the action lists as editable (for example the message of a customer reminder). Other fields cannot be changed.",
+    "type": "object",
+    "propertyNames": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 40
+    },
+    "additionalProperties": {
+     "type": "string",
+     "maxLength": 4000
+    }
+   }
+  },
+  "required": [
+   "action_id"
+  ],
+  "additionalProperties": false
+ },
+ "accounting.retry_failed": {
+  "type": "object",
+  "properties": {
+   "event_ids": {
+    "maxItems": 100,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "minLength": 8,
+     "maxLength": 96,
+     "pattern": "^(ord|pay|ret|ref|psp|cb|prd|cus|prof|pur|ppay|bnk)_[A-Za-z0-9_.-]+:(invoiced|captured|cancelled|returned|refunded|deposit|settled|opened|paid|cleared|v[0-9]{1,9})$"
+    }
+   }
+  },
+  "additionalProperties": false
+ },
+ "accounting.requeue_event": {
+  "type": "object",
+  "properties": {
+   "event_ids": {
+    "minItems": 1,
+    "maxItems": 25,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "minLength": 8,
+     "maxLength": 96,
+     "pattern": "^(ord|pay|ret|ref|psp|cb|prd|cus|prof|pur|ppay|bnk)_[A-Za-z0-9_.-]+:(invoiced|captured|cancelled|returned|refunded|deposit|settled|opened|paid|cleared|v[0-9]{1,9})$"
+    }
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 10,
+    "maxLength": 500
+   },
+   "tenant_kind": {
+    "type": "string",
+    "enum": [
+     "real",
+     "test"
+    ]
+   },
+   "dry_run": {
+    "default": true,
+    "type": "boolean"
+   },
+   "digest": {
+    "type": "string",
+    "pattern": "^[a-f0-9]{64}$"
+   }
+  },
+  "required": [
+   "event_ids",
+   "reason",
+   "tenant_kind"
+  ],
+  "additionalProperties": false
+ },
+ "accounting.acknowledge_unrecoverable": {
+  "type": "object",
+  "properties": {
+   "event_ids": {
+    "minItems": 1,
+    "maxItems": 25,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "minLength": 8,
+     "maxLength": 96,
+     "pattern": "^(ord|pay|ret|ref|psp|cb|prd|cus|prof|pur|ppay|bnk)_[A-Za-z0-9_.-]+:(invoiced|captured|cancelled|returned|refunded|deposit|settled|opened|paid|cleared|v[0-9]{1,9})$"
+    }
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 10,
+    "maxLength": 500
+   },
+   "tenant_kind": {
+    "type": "string",
+    "enum": [
+     "real",
+     "test"
+    ]
+   },
+   "dry_run": {
+    "default": true,
+    "type": "boolean"
+   },
+   "digest": {
+    "type": "string",
+    "pattern": "^[a-f0-9]{64}$"
+   }
+  },
+  "required": [
+   "event_ids",
+   "reason",
+   "tenant_kind"
+  ],
+  "additionalProperties": false
+ },
+ "accounting.supersede_blocked": {
+  "type": "object",
+  "properties": {
+   "event_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96,
+    "pattern": "^[A-Za-z0-9_.:-]+$"
+   },
+   "new_date": {
+    "type": "string",
+    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 300
+   },
+   "dry_run": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "event_id",
+   "new_date",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "accounting.resolve_rounding": {
+  "type": "object",
+  "properties": {
+   "event_id": {
+    "type": "string",
+    "minLength": 8,
+    "maxLength": 96,
+    "pattern": "^[A-Za-z0-9_.:-]+$"
+   },
+   "reason": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 300
+   },
+   "dry_run": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "event_id",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "accounting.setup_configure": {
+  "type": "object",
+  "properties": {
+   "fiscal_year_start": {
+    "type": "string",
+    "maxLength": 5
+   },
+   "books_start_date": {
+    "type": "string",
+    "maxLength": 10
+   }
+  },
+  "additionalProperties": false
+ },
+ "accounting.opening_balances.capture": {
+  "type": "object",
+  "properties": {
+   "as_of": {
+    "type": "string",
+    "maxLength": 10
+   },
+   "lines": {
+    "minItems": 1,
+    "maxItems": 200,
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "receivable",
+        "payable",
+        "bank",
+        "cash",
+        "inventory",
+        "fixed_asset",
+        "customer_advance",
+        "supplier_advance",
+        "opening_equity"
+       ]
+      },
+      "reference": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 64
+      },
+      "amount": {
+       "type": "string",
+       "maxLength": 20
+      },
+      "side": {
+       "type": "string",
+       "enum": [
+        "debit",
+        "credit"
+       ]
+      },
+      "order_id": {
+       "type": "string",
+       "minLength": 8,
+       "maxLength": 96
+      },
+      "supplier_id": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_.:@-]{1,64}$"
+      },
+      "supplier_name": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 140,
+       "pattern": "^[^\\u0000-\\u001f]+$"
+      },
+      "due_date": {
+       "type": "string",
+       "maxLength": 10
+      }
+     },
+     "required": [
+      "kind",
+      "reference",
+      "amount"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "send_receivables": {
+    "type": "boolean"
+   },
+   "send_ledger_balances": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "as_of",
+   "lines"
+  ],
+  "additionalProperties": false
+ },
+ "subscription.change": {
+  "type": "object",
+  "properties": {
+   "plan_code": {
+    "type": "string",
+    "pattern": "^[a-z0-9-]{2,60}$"
+   },
+   "cycle": {
+    "type": "string",
+    "enum": [
+     "monthly",
+     "yearly"
+    ]
+   },
+   "provider": {
+    "description": "Default: tap when it is available, else sandbox. Real-money paths are refused while charging is not enabled.",
+    "type": "string",
+    "enum": [
+     "tap",
+     "apple",
+     "sandbox",
+     "manual"
+    ]
+   },
+   "payer": {
+    "description": "tap: card (saved for renewals) or benefit (a pay link per invoice; BHD only).",
+    "type": "string",
+    "enum": [
+     "card",
+     "benefit"
+    ]
+   },
+   "return_url": {
+    "type": "string",
+    "maxLength": 300,
+    "pattern": "^https:\\/\\/"
+   }
+  },
+  "required": [
+   "plan_code",
+   "cycle"
+  ],
+  "additionalProperties": false
+ },
+ "subscription.cancel": {
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+ },
+ "support.conversations.create": {
+  "type": "object",
+  "properties": {
+   "kind": {
+    "type": "string",
+    "enum": [
+     "business_sedra",
+     "customer_business"
+    ]
+   },
+   "order_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "subject": {
+    "type": "string",
+    "maxLength": 140
+   },
+   "category": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "priority": {
+    "type": "string",
+    "enum": [
+     "low",
+     "normal",
+     "high",
+     "urgent"
+    ]
+   },
+   "text": {
+    "type": "string",
+    "maxLength": 4000
+   },
+   "attachment_ids": {
+    "maxItems": 5,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "minLength": 3,
+     "maxLength": 64
+    }
+   },
+   "previous_conversation_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "subject",
+   "category",
+   "text"
+  ],
+  "additionalProperties": false
+ },
+ "support.messages.send": {
+  "type": "object",
+  "properties": {
+   "conversation_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "text": {
+    "type": "string",
+    "maxLength": 4000
+   },
+   "visibility": {
+    "type": "string",
+    "enum": [
+     "public",
+     "internal"
+    ]
+   },
+   "attachment_ids": {
+    "maxItems": 5,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "minLength": 3,
+     "maxLength": 64
+    }
+   }
+  },
+  "required": [
+   "conversation_id",
+   "text"
+  ],
+  "additionalProperties": false
+ },
+ "support.messages.update": {
+  "type": "object",
+  "properties": {
+   "message_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "text": {
+    "type": "string",
+    "maxLength": 4000
+   },
+   "delete": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "message_id"
+  ],
+  "additionalProperties": false
+ },
+ "support.conversations.update": {
+  "type": "object",
+  "properties": {
+   "conversation_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "status": {
+    "type": "string",
+    "enum": [
+     "open",
+     "pending",
+     "resolved",
+     "closed"
+    ]
+   },
+   "priority": {
+    "type": "string",
+    "enum": [
+     "low",
+     "normal",
+     "high",
+     "urgent"
+    ]
+   },
+   "category": {
+    "type": "string",
+    "maxLength": 40
+   },
+   "tags": {
+    "maxItems": 8,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "maxLength": 40
+    }
+   },
+   "assignee": {
+    "anyOf": [
+     {
+      "type": "string",
+      "const": "me"
+     },
+     {
+      "type": "null"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "type": {
+        "type": "string",
+        "enum": [
+         "person",
+         "specialist"
+        ]
+       },
+       "id": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 64
+       }
+      },
+      "required": [
+       "type",
+       "id"
+      ],
+      "additionalProperties": false
+     }
+    ]
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 300
+   },
+   "if_updated_at": {
+    "type": "string",
+    "maxLength": 40
+   }
+  },
+  "required": [
+   "conversation_id"
+  ],
+  "additionalProperties": false
+ },
+ "support.conversations.escalate": {
+  "type": "object",
+  "properties": {
+   "conversation_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "reason": {
+    "type": "string",
+    "maxLength": 300
+   }
+  },
+  "required": [
+   "conversation_id",
+   "reason"
+  ],
+  "additionalProperties": false
+ },
+ "support.drafts.send": {
+  "type": "object",
+  "properties": {
+   "message_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "text": {
+    "type": "string",
+    "maxLength": 4000
+   }
+  },
+  "required": [
+   "message_id"
+  ],
+  "additionalProperties": false
+ },
+ "support.drafts.discard": {
+  "type": "object",
+  "properties": {
+   "message_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "message_id"
+  ],
+  "additionalProperties": false
+ },
+ "support.ai.set": {
+  "type": "object",
+  "properties": {
+   "conversation_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "state": {
+    "type": "string",
+    "enum": [
+     "paused",
+     "active"
+    ]
+   }
+  },
+  "required": [
+   "conversation_id",
+   "state"
+  ],
+  "additionalProperties": false
+ },
+ "support.conversations.triage": {
+  "type": "object",
+  "properties": {
+   "conversation_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   }
+  },
+  "required": [
+   "conversation_id"
+  ],
+  "additionalProperties": false
+ },
+ "support.settings.set": {
+  "type": "object",
+  "properties": {
+   "ai": {
+    "type": "string",
+    "enum": [
+     "off",
+     "draft",
+     "auto"
+    ]
+   },
+   "auto_resolve_categories": {
+    "maxItems": 10,
+    "type": "array",
+    "items": {
+     "type": "string",
+     "maxLength": 40
+    }
+   }
+  },
+  "additionalProperties": false
+ }
+}
