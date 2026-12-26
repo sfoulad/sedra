@@ -662,6 +662,7 @@ async function currentTaxCart(store: any, ctx: any, cart: any) {
 
 app.get("/cart", async (c) => {
   const { store, ctx } = await context(c)
+  ctx.legalLinks = true
   const id = getCookie(c, "fos_cart")
   const cart = await currentTaxCart(store, ctx, id ? await store.cart(id).catch(() => null) : null)
   const err = errorText(ctx, c.req.query("error"))
@@ -753,6 +754,7 @@ app.get("/checkout", async (c) => {
   const { store, ctx } = await context(c)
   if (!(await canTakeOrders(store, ctx))) return c.redirect("/cart", 303)
   ctx.hideTabs = true
+  ctx.legalLinks = true
   const id = getCookie(c, "fos_cart")
   const cart = await currentTaxCart(store, ctx, id ? await store.cart(id).catch(() => null) : null)
   if (!cart?.items?.length) return c.redirect("/cart", 303)

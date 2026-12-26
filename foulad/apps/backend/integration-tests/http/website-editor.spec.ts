@@ -79,6 +79,13 @@ medusaIntegrationTestRunner({
         expect(undo.data.data.draft.home).toEqual(before.home)
       })
 
+      it("holds editor writes to the same content rules as every other write path", async () => {
+        const before: any = (await site()).draft
+        const r = await inv(ctx.AI, { if_revision: await rev(), operations: [{ op: "add", section: { type: "image_banner", image_url: "https://elsewhere.example/p.png" }, index: 0 }] })
+        expect(r.data.error.details.reason).toBe("draft_validation_failed")
+        expect((await site()).draft).toEqual(before)
+      })
+
       it("requires the current revision", async () => {
         const id = ((await site()).draft as any).home.sections[0].id
         const missing = await inv(ctx.AI, { operations: [{ op: "remove", id }] })
