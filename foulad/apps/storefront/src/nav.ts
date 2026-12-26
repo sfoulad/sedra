@@ -92,7 +92,7 @@ export function legalLinks(site: any, locale: Locale): NavNode[] {
   const out: NavNode[] = []
   for (const { test, platform } of LEGAL) {
     const link = (site?.navigation?.footer ?? []).find((n: any) => n.href && tx(locale, n.label) && (test.test(n.href) || test.test(n.label?.en ?? "") || test.test(n.label?.ar ?? "")))
-    const page = link ? null : (site?.pages ?? []).find((p: any) => p.sections?.length && (test.test(p.slug) || test.test(p.title?.en ?? "") || test.test(p.title?.ar ?? "")))
+    const page = link ? null : (site?.pages ?? []).find((p: any) => p.sections?.some((s: any) => !s.hidden) && (test.test(p.slug) || test.test(p.title?.en ?? "") || test.test(p.title?.ar ?? "")))
     if (link) out.push({ label: tx(locale, link.label), href: String(link.href), children: [] })
     else if (page) out.push({ label: tx(locale, page.title) || page.slug, href: `/pages/${page.slug}`, children: [] })
     else if (platform) out.push({ label: platform[locale === "ar" ? "ar" : "en"], href: platform.href, children: [] })
