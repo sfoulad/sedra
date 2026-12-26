@@ -195,7 +195,9 @@ medusaIntegrationTestRunner({
             base([{ title: "Edit me", quantity: 2, unit_price: 5, tax_lines: tax }], { shipping_methods: [{ name: "Courier", amount: 1, tax_lines: tax }] }),
             base([{ title: "Gone", quantity: 1, unit_price: 99 }], { status: "canceled" }),
           ])
-          const target = made[3]
+          // createOrders does not promise to return the orders in input order (ids created in the same millisecond), so find the order by its line.
+          const target = made.find((o: any) => o.items?.[0]?.title === "Edit me")
+          expect(target).toBeTruthy()
           editedId = target.id
           const item = (target as any).items[0]
           const change = await om.createOrderChange({ order_id: target.id, actions: [{ action: "ITEM_UPDATE", reference: "order", reference_id: target.id, details: { reference_id: item.id, quantity: 5, unit_price: 6.2 } }] })
