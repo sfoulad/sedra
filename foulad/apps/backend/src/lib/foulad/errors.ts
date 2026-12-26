@@ -100,6 +100,8 @@ export const REASON_USER_MESSAGE: Record<string, { en: string; ar: string }> = {
   staff_recorded_no_online_payment: { en: "This booking was recorded by staff and cannot be paid online. Record the payment in the Sedra app.", ar: "تم تسجيل هذا الحجز بواسطة الموظفين ولا يمكن دفعه عبر الإنترنت. سجّل الدفعة في تطبيق سيدرا." },
   // Per-currency reports: an app build that cannot show a multi-currency total (currency-reports.ts, temporary).
   app_update_required: { en: "Update Sedra to see this report: it has sales in more than one currency", ar: "حدّث تطبيق سيدرا لعرض هذا التقرير: يتضمن مبيعات بأكثر من عملة" },
+  // An incomplete report refused to a client that cannot mark it incomplete. Several causes (limits, unreadable amounts, currencies), and no version is promised to fix it.
+  report_incomplete: { en: "This report can't be shown: some of its figures are incomplete, so no totals are given", ar: "لا يمكن عرض هذا التقرير: بعض أرقامه غير مكتملة، لذلك لا تُعرض أي إجماليات" },
   // Shopper phone sign-in (ADR 0018).
   phone_country_not_allowed: { en: "The United States and other +1 (NANP) countries cannot be enabled for phone sign-in: no real +1 number may receive an SMS", ar: "لا يمكن تفعيل الولايات المتحدة ودول الترقيم +1 الأخرى لتسجيل الدخول بالهاتف: لا يجوز إرسال رسالة نصية إلى أي رقم حقيقي برمز +1" },
   phone_country_not_supported: { en: "Phone sign-in is available for Bahrain, Saudi Arabia, the UAE, Kuwait, Qatar and Oman numbers", ar: "تسجيل الدخول بالهاتف متاح لأرقام البحرين والسعودية والإمارات والكويت وقطر وعُمان" },

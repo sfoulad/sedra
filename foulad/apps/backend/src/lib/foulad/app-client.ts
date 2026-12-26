@@ -52,7 +52,7 @@ export function clientReadsCompleteness(headers: Headers | undefined): boolean {
 }
 
 /** The refusal for an incomplete report asked by a build that cannot read `completeness` (422; never an empty list or a null total it would show as final). */
-export const incompleteReportRefusal = () => new FouladError("unprocessable", "This report is incomplete and needs a newer version of the app", { reason: "app_update_required" })
+export const incompleteReportRefusal = () => new FouladError("forbidden", "This report is incomplete and cannot be shown", { reason: "report_incomplete" })
 
 /**
  * REMOVE-WHEN: the minimum supported Sedra Apple build is >= the first build that sends `X-Sedra-Currency-Reports: grouped`.
