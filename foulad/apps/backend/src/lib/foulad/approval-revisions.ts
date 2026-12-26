@@ -3,7 +3,8 @@ import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { FouladError } from "./errors"
 import crypto from "crypto"
 import { stableHash } from "./keys"
-import type { Actor } from "./authz"
+import { hasScope, readOnlyCredential, type Actor } from "./authz"
+import { getCapability } from "./registry"
 
 /**
  * "Request changes" on an AI or integration proposal (docs/contracts/approvals-request-changes.md).
@@ -134,6 +135,19 @@ export async function finishLapsed(container: any, id: string, ok: boolean, hook
   )
 }
 
+/**
+ * approvals.revise is declared against operations:read (so connections approved earlier keep answering requests for changes)
+ * and runs the ORIGINAL capability again. The scope and role of that capability are therefore checked here, first, for the
+ * preview and for the real call alike: a credential that could not have proposed it is refused with the scope it lacks, before
+ * anything is claimed, previewed or proposed. invoke() applies every other gate again when the revision is created.
+ */
+export function assertMayReviseCapability(actor: Actor, capability: string) {
+  const original = getCapability(capability)
+  if (!original) throw new FouladError("not_found", "Approval request not found")
+  if (!hasScope(actor, original.scope)) throw new FouladError("forbidden", `Missing scope ${original.scope}`)
+  if (readOnlyCredential(actor)) throw new FouladError("forbidden", "Missing scope: this connection is read only", { reason: "read_only_connection" })
+}
+
 /** The original request a revision would answer, or null when this caller may not see it (same answer for unknown, other business, other client). */
 export async function revisableOriginal(container: any, actor: Actor, tenantId: string, vendorId: string | null | undefined, approvalId: string) {
   const gov = container.resolve(AGENT_GOVERNANCE_MODULE) as any
@@ -157,6 +171,7 @@ const shape = (revision_of: string, revision: number, status: string, approvalId
 export async function reviseProposal(container: any, actor: Actor, o: { tenantId: string; vendorId?: string | null; tenantRef: string; approvalId: string; input: unknown; reason?: string; channel?: any }) {
   const apr = await revisableOriginal(container, actor, o.tenantId, o.vendorId, o.approvalId)
   if (!apr) throw new FouladError("not_found", "Approval request not found")
+  assertMayReviseCapability(actor, apr.capability)
   if (apr.status !== "rejected" || apr.result?.decision !== CHANGES_REQUESTED) throw new FouladError("conflict", "No changes were requested on this proposal", { reason: "changes_not_requested", status: apr.status })
   const round = (Number(apr.preview?.revision) || 0) + 1
   const sameInput = (existing: { input: unknown }) => stableHash(existing.input) === stableHash(o.input)

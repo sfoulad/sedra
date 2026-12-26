@@ -4,6 +4,7 @@ jest.mock("../push", () => ({ notifyUsers: jest.fn(async () => ({ sent: 0 })) })
 jest.mock("../rate-limit", () => ({ rateLimit: () => ({ allowed: true, retryAfterMs: 0 }) }))
 import { z } from "zod"
 import { listCapabilities } from "../capabilities"
+import { describeCapability } from "../registry"
 import { invoke, decideApproval } from "../pipeline"
 import { ALL_SCOPES, GRANTABLE_SCOPES, READ_ONLY_SCOPES, type Actor, type Role } from "../authz"
 import { hasPermission } from "../permissions"
@@ -224,6 +225,14 @@ describe("registry consistency", () => {
   it("no write or sensitive capability offered to credentials accepts a read scope", () => {
     expect(writes.filter((c) => !c.humanOnly && !c.platformOnly && c.scope.endsWith(":read") && !DELEGATING.has(c.name)).map((c) => c.name)).toEqual([])
   })
+  it("a write or sensitive capability never declares a read scope, people-only ones included", () => {
+    // The check above skips capabilities credentials never reach; their declaration still has to say what they are.
+    expect(writes.filter((c) => c.scope.endsWith(":read") && !DELEGATING.has(c.name)).map((c) => `${c.name} (${c.scope})`)).toEqual([])
+  })
+  it("a capability only people may run declares a scope no credential can be granted, or a scope of its own domain", () => {
+    const wrong = caps.filter((c) => (c.humanOnly || c.platformOnly) && c.action !== "read" && !c.scope.endsWith(":write") && !c.scope.endsWith(":create") && c.scope !== "payments:sensitive")
+    expect(wrong.map((c) => `${c.name} (${c.scope})`)).toEqual([])
+  })
   it("no read capability asks for a write scope", () => {
     expect(caps.filter((c) => c.action === "read" && !c.scope.endsWith(":read")).map((c) => c.name)).toEqual([])
   })
@@ -281,6 +290,35 @@ async function attempt(cap: (typeof caps)[number], actor: Actor, tenant: string)
     if (cap.apiClientApproval) cap.apiClientApproval.when = saved.when!
   }
 }
+
+/** Input properties (dotted path) whose name mentions consent, with the JSON schema node of each. */
+const consentFields = (c: (typeof caps)[number]) => {
+  const out: Array<[string, any]> = []
+  const walk = (node: any, path: string) => {
+    if (!node || typeof node !== "object") return
+    for (const [k, v] of Object.entries<any>(node.properties ?? {})) {
+      if (/consent|opt_?in|terms_(accept|agree)|accepted?_terms|agreed?_to/i.test(k)) out.push([`${path}${k}`, v])
+      walk(v, `${path}${k}.`)
+    }
+    for (const key of ["items", "additionalProperties"]) walk(node[key], `${path}${key}.`)
+    for (const key of ["anyOf", "oneOf", "allOf"]) for (const n of node[key] ?? []) walk(n, path)
+  }
+  walk(describeCapability(c).input_schema, "")
+  return out
+}
+const onlyFalse = (n: any): boolean => n?.const === false || (Array.isArray(n?.enum) && n.enum.every((v: unknown) => v === false)) || [...(n?.anyOf ?? []), ...(n?.oneOf ?? [])].every((x: any) => onlyFalse(x)) && !!(n?.anyOf ?? n?.oneOf)
+
+describe("consent", () => {
+  it("a capability credentials can run never grants consent: a consent input accepts only false, or the capability is for people", () => {
+    const grants = forMachines.flatMap((c) => consentFields(c).filter(([, node]) => !onlyFalse(node)).map(([p]) => `${c.name}: ${p} accepts a value other than false`))
+    expect(grants).toEqual([])
+  })
+  it("a consent input is recognised: customers.relationship.set withdraws consent and nothing else", () => {
+    const c = caps.find((x) => x.name === "customers.relationship.set")!
+    expect(consentFields(c).map(([p]) => p)).toEqual(["marketing_consent"])
+    expect(c.input.safeParse({ customer_id: "cus_1", marketing_consent: true }).success).toBe(false)
+  })
+})
 
 describe("server enforcement, every capability", () => {
   it.each(["viewer", "operator", "manager", "owner"] as const)("a read-only credential (role %s) runs no change and creates no proposal", async (role) => {
@@ -356,5 +394,54 @@ describe("customer notes", () => {
     for (const name of ["customers.get", "customers.notes.update", "customers.kind.set", "customers.business.create", "customers.relationship.set"]) {
       expect(JSON.stringify(minimiseForAssistant(name, machine(GRANTABLE_SCOPES, "owner"), data))).not.toContain("private remark")
     }
+  })
+})
+
+describe("approvals.revise runs only what the credential could propose itself", () => {
+  const revise = caps.find((c) => c.name === "approvals.revise")!
+  const rejected = (by: Actor) => ({ id: "apr_9", tenant_id: "ten_a", status: "rejected", capability: "catalog.products.delete", input: { product_id: "prod_1" }, requested_by_type: "api_client", requested_by_id: by.id, vendor_id: null, preview: {}, decided_at: new Date(), result: { decision: "changes_requested", requested_changes: "use the other product" } })
+  const run = async (actor: Actor, dry: boolean) => {
+    const { c, approvals } = container()
+    approvals.push(rejected(actor))
+    const r = await invoke(c, actor, { capability: "approvals.revise", tenant: "shop-a", input: { approval_id: "apr_9", input: { product_id: "prod_2" } }, idempotency_key: "revise-gate-key", dry_run: dry }, { channel: "mcp" })
+    return { r, approvals }
+  }
+  const asOperator = (scopes: string[]): Actor => ({ ...machine(scopes, "operator"), id: `apic_revise_${scopes.join("_")}` })
+
+  it("is still a write that is declared against operations:read, listed in the delegating set on purpose", () => {
+    expect(revise.action).toBe("write")
+    expect(revise.scope).toBe("operations:read")
+    expect(DELEGATING.has(revise.name)).toBe(true)
+  })
+  it("a dry run is refused for a credential that does not hold the original capability's scope, naming it", async () => {
+    const { r, approvals } = await run(asOperator(["operations:read", "orders:write"]), true)
+    expect(r.ok).toBe(false)
+    expect((r as any).error.message).toBe("Missing scope catalog:write")
+    expect(approvals).toHaveLength(1)
+  })
+  it("a real revision is refused the same way and proposes nothing", async () => {
+    const { r, approvals } = await run(asOperator(["operations:read", "orders:write"]), false)
+    expect(r.ok).toBe(false)
+    expect((r as any).error.message).toBe("Missing scope catalog:write")
+    expect(approvals).toHaveLength(1)
+  })
+  it("a read-only credential and a viewer-seated one are refused", async () => {
+    for (const a of [machine(READ_ONLY_SCOPES, "operator"), machine(["operations:read", "catalog:write"], "viewer")]) {
+      const { r, approvals } = await run(a, true)
+      expect(r.ok).toBe(false)
+      expect(approvals).toHaveLength(1)
+    }
+  })
+  it("a credential holding the original capability's scope still gets its preview", async () => {
+    const { r } = await run(asOperator(["operations:read", "catalog:write"]), true)
+    expect(r.ok).toBe(true)
+    expect((r as any).status).toBe("dry_run")
+  })
+  it("another credential's proposal stays invisible", async () => {
+    const { c, approvals } = container()
+    approvals.push(rejected(asOperator(["operations:read", "catalog:write"])))
+    const other = { ...asOperator(["operations:read", "catalog:write"]), id: "apic_other" }
+    const r = await invoke(c, other, { capability: "approvals.revise", tenant: "shop-a", input: { approval_id: "apr_9", input: {} }, idempotency_key: "revise-gate-key-2", dry_run: true }, { channel: "mcp" })
+    expect(r.ok).toBe(false)
   })
 })

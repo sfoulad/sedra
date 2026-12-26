@@ -237,7 +237,7 @@ defineCapability({
   name: "website.themes.favourite",
   title: "Mark a theme as a favourite",
   description: "Adds or removes a theme from the person's favourites for this business. Idempotent.",
-  action: "write", scope: "storefront:read", minRole: "viewer", tenantScoped: true, humanOnly: true,
+  action: "write", scope: "storefront:write", minRole: "viewer", tenantScoped: true, humanOnly: true,
   input: z.object({ theme_id: z.string().max(40), favourite: z.boolean() }).strict(),
   handler: async (ctx, i) => setFavourite(ctx.container, ctx.tenantId!, ctx.actor.id, i.theme_id, i.favourite),
 })

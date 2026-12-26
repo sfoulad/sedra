@@ -254,7 +254,7 @@ defineCapability({
   name: "participation.apply",
   title: "Apply to join a marketplace",
   description: "Applies for this business to sell in a marketplace. The marketplace operator reviews it and sets the commission. Owners only; people only.",
-  action: "write", scope: "platform:read", minRole: "owner", tenantScoped: true, humanOnly: true, mcpExempt: "Joining a marketplace is a commercial commitment made by the owner in the Sedra app.",
+  action: "write", scope: "platform:write", minRole: "owner", tenantScoped: true, humanOnly: true, mcpExempt: "Joining a marketplace is a commercial commitment made by the owner in the Sedra app.",
   input: z.object({ marketplace: z.string().min(1).max(80), note: z.string().max(1000).optional() }).strict(),
   handler: async (ctx, i) => ({ participation: await applyToMarketplace(ctx.container, ctx.actor, ctx.tenantId!, i.marketplace, i.note) }),
 })
@@ -263,7 +263,7 @@ defineCapability({
   name: "participation.leave",
   title: "Leave a marketplace",
   description: "Withdraws this business from a marketplace; its listings there are unpublished. Owners only; people only.",
-  action: "write", scope: "platform:read", minRole: "owner", tenantScoped: true, humanOnly: true, mcpExempt: "Leaving a marketplace ends a commercial relationship; done by the owner in the Sedra app.",
+  action: "write", scope: "platform:write", minRole: "owner", tenantScoped: true, humanOnly: true, mcpExempt: "Leaving a marketplace ends a commercial relationship; done by the owner in the Sedra app.",
   input: z.object({ participation_id: z.string() }).strict(),
   handler: async (ctx, i) => {
     const [p] = await ctx.container.resolve(MARKETPLACE_MODULE).listMarketplaceParticipations({ id: i.participation_id, merchant_tenant_id: ctx.tenantId }, { take: 1 })
