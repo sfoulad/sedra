@@ -1,7 +1,7 @@
 import { SiteConfig } from "../website"
 import { PRESET_IDS, SEDRA_PRESETS, sedraBranding } from "../themes/presets"
 import { brandingContrastIssues } from "../apple-fm/contract"
-import { APPROVED_FONTS, DESIGN_VALUES, PALETTES, designCatalogue, designInput, designIssues, designPatch } from "../website-design"
+import { APPROVED_FONTS, DESIGN_VALUES, PALETTES, designCatalogue, designInput, designIssues, designPatch, templateIssues } from "../website-design"
 
 const base = () => SiteConfig.parse({ branding: { store_name: { en: "Shop" }, ...sedraBranding(SEDRA_PRESETS.retail) }, home: { sections: [] }, footer: { text: { en: "Hello" } } }) as any
 const codes = (before: any, after: any) => designIssues(before, after).map((x) => `${x.code} ${x.pointer}`)
@@ -64,6 +64,13 @@ describe("website design controls: approved tokens only", () => {
     expect(codes(b, colours({ muted: "#767676" }))).toEqual(["contrast_insufficient /branding/colors/muted"])
     // A very light primary tints the dark-mode cards until the fixed secondary text is unreadable on them.
     expect(codes({ ...b, appearance: "dark" }, { ...colours({ primary: "#FFFFFF" }), appearance: "dark" })).toContain("contrast_insufficient /branding/colors/muted")
+  })
+
+  it("judges a template result as a whole when the appearance can be dark", () => {
+    for (const id of PRESET_IDS) {
+      expect(templateIssues(sedraBranding(SEDRA_PRESETS[id]))).toEqual([])
+      for (const appearance of ["dark", "system"]) expect(templateIssues({ ...sedraBranding(SEDRA_PRESETS[id]), appearance }).map((x) => x.code)).toContain("control_not_visible")
+    }
   })
 
   it("does not block an unrelated edit because of an earlier choice, and refuses a newly chosen unknown font", () => {

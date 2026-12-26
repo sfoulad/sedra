@@ -56,6 +56,25 @@ medusaIntegrationTestRunner({
         expect(end.draft.announcement).toEqual({ en: "Open late", ar: "نفتح متأخرًا" })
         expect(end.draft.branding).toEqual(after.draft.branding)
       })
+
+      it("refuses a template that would draw dark buttons on a dark page, and leaves the draft alone", async () => {
+        const c = getContainer()
+        const a: any = await provisionTenant(c, { handle: "designco", name: "Design Co", industry: "cafe" })
+        const { result } = await createUsersWorkflow(c).run({ input: { users: [{ email: "owner@designco.test" }] } as any })
+        await (c.resolve(TENANT_MODULE) as any).createTenantMembers([{ tenant_id: a.tenant.id, actor_type: "user", actor_id: result[0].id, role: "owner" }])
+        Object.assign(ctx, { id: a.tenant.id, tok: (await issueSession(c, result[0].id, "email")).access_token })
+        await createStarterDraft(c, ctx.id, "cafe")
+        const branding = { ...(await site()).draft.branding, appearance: "dark", colors: { ...(await site()).draft.branding.colors, primary: "#3B82F6" } }
+        expect((await invoke("website.update_draft", { patch: { branding } })).status).toBe(200)
+        const before = (await site()).draft
+        const refused = await invoke("website.apply_template", {})
+        expect(refused.status).toBe(400)
+        expect(JSON.stringify(refused.data)).toContain("control_not_visible")
+        expect((await site()).draft).toEqual(before)
+        // With the light appearance the same template applies.
+        expect((await invoke("website.update_draft", { patch: { branding: { ...before.branding, appearance: "light" } } })).status).toBe(200)
+        expect((await invoke("website.apply_template", {})).status).toBe(200)
+      })
     })
   },
 })

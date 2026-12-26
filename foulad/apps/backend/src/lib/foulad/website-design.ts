@@ -141,6 +141,15 @@ export function designIssues(before: any, after: any): DesignIssue[] {
   return out
 }
 
+/**
+ * A template keeps the merchant's appearance while replacing colours, so its whole result is judged when that appearance
+ * can be dark. Light results are the built-in designs or colours the draft already had.
+ */
+export function templateIssues(after: any): DesignIssue[] {
+  if ((after?.appearance ?? "light") === "light") return []
+  return designIssues(undefined, after).filter((x) => x.code !== "unapproved_font")
+}
+
 /** Everything a client may offer. */
 export function designCatalogue() {
   return {
