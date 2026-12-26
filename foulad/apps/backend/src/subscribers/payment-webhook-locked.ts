@@ -2,6 +2,7 @@ import type { SubscriberArgs, SubscriberConfig } from "@medusajs/framework"
 import { Modules, PaymentWebhookEvents } from "@medusajs/framework/utils"
 import { isLockLost, onLockLost, withoutEnvelope } from "../lib/foulad/payment-webhook-retry"
 import { asSedraWebhook, processWebhookAction } from "../lib/foulad/payment-webhook-lock"
+import { installPaymentCaptureGuard, withCaptureContext } from "../lib/foulad/payment-capture-guard"
 
 /**
  * The only handler of `payment.webhook_received` that changes financial state (payment-webhook-lock.ts explains why and how the
@@ -15,8 +16,11 @@ export default async function paymentWebhookLocked({ event, container }: Subscri
   const input: any = { ...withoutEnvelope(data) } // a copy: `data` is re-emitted as received if the lock is lost
   if (input?.payload?.rawData?.type === "Buffer") input.payload = { ...input.payload, rawData: Buffer.from(input.payload.rawData.data) }
   const processed: any = await asSedraWebhook(() => (container.resolve(Modules.PAYMENT) as any).getWebhookActionAndData(input))
+  // The capture inside the workflow runs through the capture guard (payment-capture-guard.ts): it joins the order and payment locks taken here, writes the
+  // intent row before the provider is asked, and collapses a redelivery into the first capture. No second webhook lock.
+  installPaymentCaptureGuard(container)
   try {
-    await processWebhookAction(container, processed)
+    await withCaptureContext({ entryPoint: "webhook" }, () => processWebhookAction(container, processed))
   } catch (e: any) {
     const sessionId = processed?.data?.session_id ?? null
     if (isLockLost(e)) {

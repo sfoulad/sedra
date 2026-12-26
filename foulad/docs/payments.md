@@ -32,6 +32,38 @@ and idempotency keys, tested against the PSP sandbox before any real transaction
 6. Reconciliation: payments, captures and refunds are Medusa records; the sales and
    audit reports reconcile against PSP settlement files (provider-specific, planned).
 
+## Capture: one choke point, a durable intent, no blind retry (2026-12-23)
+
+Owner directive 2026-12-23: a payment is captured once, however many requests, entry points and retries reach it. Code:
+`apps/backend/src/lib/foulad/payment-capture-guard.ts` (guard, state machine, reconciler), `payment-capture-key.ts` (key derivation, exact
+amounts), `payment-capture-inquiry.ts` (provider inquiry). Tests: `payment-capture-key.unit.spec.ts`, `payment-capture-choke-point.unit.spec.ts` and
+`integration-tests/http/payment-capture-concurrency.spec.ts` (real PostgreSQL). Lock order: `docs/contracts/order-credit-lock.md`.
+
+### Entry points
+
+| Entry point | Code | Guard |
+| --- | --- | --- |
+| Staff offline record (`payments.record`, also by approval) | `offline-payments.ts` `recordPayment` | explicit: order lock, then `capturePaymentGuarded`, key `record:<idempotency key>` |
+| Device capture after dispensing | `devices.ts` `confirmDispensed` | explicit: order lock, vend re-read inside it, `capturePaymentGuarded` (the rest of the payment) |
+| Booking deposit | `booking/engine.ts` `confirmHold` | explicit: booking keys, booking re-read inside, `capturePaymentGuarded`, key `booking:<id>:deposit` |
+| Medusa admin capture route, payment webhook (and its redelivery), process-payment | Medusa core | the route and the webhook subscriber already hold order + payment locks (order-mutation-lock.ts, payment-webhook-lock.ts); the payment module's `capturePayment` is wrapped at the Sedra boundary (`installPaymentCaptureGuard`, installed by the `*` API middleware and by the locked webhook subscriber) and joins those locks |
+| Cart completion / hosted gateway that reports the session already captured | Medusa `authorizePaymentSession` | pass-through by design: the payment row is created in the same transaction as its capture, and `IDX_payment_payment_session_id_unique` allows one payment per session |
+| Redirect return | `payments/return/[session]` | records the return only; it never captures |
+| Subscription billing charges | `subscriptions/tap-flow.ts` | not a Medusa payment: one settle path per invoice under the business lock (`sedra:subscription:<tenant>`), the charge re-read from Tap, a paid invoice with another charge refunded as a stray |
+
+### Guarantees (one payment, any number of requests)
+
+1. **One lock.** Everything runs inside the canonical per-payment key `sedra:refund:<payment>`, after the order credit lock (the same two keys `orders.refund`, Medusa's route middleware and the locked webhook subscriber take; a capture inside one of them joins its hold). State is re-read from committed rows inside it.
+2. **Intent before provider.** A `foulad_payment_capture_attempt` row (`in_flight`) is committed before the provider is asked. States: `in_flight` -> `succeeded` | `failed` | `uncertain`; `uncertain` -> `succeeded` | `failed` only by reconciliation. Id: `capatt_` + sha256(payment id, attempt number). Unique indexes: one live attempt per (tenant, payment, key); one unresolved attempt per payment; one attempt per Medusa capture.
+3. **Idempotent.** A request for "the rest" (no amount) has the key `full`: staff, webhook, device, retry and a different idempotency key all collapse into one capture. A fixed amount with a caller key or a natural identity is a replay; with neither it is a new capture bounded by the authorised amount (callers that can be retried must send a key; the webhook amount equals the session amount and is treated as `full`). A repeat returns the first result (`replayed`) and never captures, emits an event or asks the provider again.
+4. **Amount.** Exact decimals (MathBN): a capture above what is left of the authorisation is refused, 409 `capture_exceeds_authorized`.
+5. **Provider idempotency.** Medusa passes its capture id to the provider as the idempotency key. The Tap, CrediMax and BENEFIT adapters do not move money on `capturePayment` (a hosted checkout is a purchase captured at the provider; capture re-reads the status), so there is nothing to duplicate there. A provider that does move money on capture and has no idempotency key must never be retried blindly: an unclear answer makes the attempt `uncertain`, and the next request inquires first.
+6. **No blind retry.** `in_flight` (a crash) and `uncertain` (answer lost, timeout, unclear error) block every further capture of that payment until reconciled: the capture rows are compared first (a recorded capture is claimed, not repeated), then the provider is asked read-only (Tap `GET /v2/charges/{id}`; CrediMax order retrieve with the matching result indicator; BENEFIT inquiry is PENDING CONFIRMATION on BENEFIT's test terminal, so BENEFIT stays `uncertain`; live gateway modes are never contacted). Provider shows the money: the capture row is recorded once (Medusa `is_captured`, the provider is not asked to capture again), the order transaction and `payment.captured` follow. Provider shows no capture: `failed`, a retry may capture. Provider cannot be asked: stays `uncertain`, an audit entry `payments.capture.uncertain` (operations.failed) puts it in front of a person, and the request gets 409 `capture_uncertain` (`retryable: false`, `needs_review: true`).
+7. **Recovery sweep.** Job `sedra-payment-capture-reconcile` (every 10 minutes) reconciles attempts open for more than 5 minutes, oldest first, at most 25 per run, each under its payment lock. Nothing is retried; a payment the provider cannot answer for stays visible.
+8. **ERP.** Event ids are unchanged (`pay_<payment>:captured`, later captures `pay_<payment>:captured:<capture>`); one capture is one event, and a replay emits nothing.
+
+Known limits: a capture whose provider call and database write are separated by a crash is recovered by reconciliation, not prevented; BENEFIT cannot be recovered until its inquiry is confirmed; the guard serialises Sedra's own paths and Medusa's through the wrapper, but a capture made by another process that does not run the wrapper (a script that loads the payment module without the HTTP middleware) is protected only by Medusa's own row lock and amount check.
+
 ## Currency
 
 BHD is the default store currency (3 minor digits). The Bahrain region applies 10%

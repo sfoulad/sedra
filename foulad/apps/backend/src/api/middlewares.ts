@@ -1,4 +1,5 @@
 import { authenticate, authorize, defineMiddlewares } from "@medusajs/framework/http"
+import { installPaymentCaptureGuard, withCaptureContext } from "../lib/foulad/payment-capture-guard"
 import { SYSTEM_PAYMENT_PROVIDER_ID, shopperPaymentData } from "../lib/foulad/shopper-payment-data"
 import "../types/rbac"
 import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
@@ -306,7 +307,7 @@ export const PHONE_REDACTED: [string, string[]][] = [
 export default defineMiddlewares({
   routes: [
     // Payment providers (inside the payment module) need the application container; see lib/foulad/root-container.
-    { matcher: "*", middlewares: [(req: any, _res: any, next: any) => { setRootContainer(req.scope); next() }] },
+    { matcher: "*", middlewares: [(req: any, _res: any, next: any) => { setRootContainer(req.scope); installPaymentCaptureGuard(req.scope); next() }] },
     // D15 qa mode (SEDRA_CUSTOMER_AUTH_V2=qa): puts store requests of a flagged test business, and central requests with a valid QA link,
     // in the QA context (lib/foulad/qa-context.ts). A no-op in every other mode.
     { matcher: "*", middlewares: [qaContextMiddleware] },
@@ -331,6 +332,9 @@ export default defineMiddlewares({
     // #422 entry, kept; only the order's own signed-in customer can take it), (3) inside the lock: the shipping option must be a return option of
     // the order's business and every quantity must still be returnable (409), both before Medusa's handler writes anything.
     { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRequestShape, orderMutationLock(ORDER_MUTATION_LOCKS.find((r) => r.matcher === "/store/returns")!.target), storeReturnInLockGuard()] },
+    // Medusa's own capture paths run through the capture guard (the `*` middleware above wraps the payment module's capturePayment once per process; the locked webhook subscriber names its own entry point); this only names the
+    // entry point on the intent row (lib/foulad/payment-capture-guard.ts).
+    { matcher: "/admin/payments/:id/capture", methods: ["POST"], middlewares: [(_req: any, _res: any, next: any) => withCaptureContext({ entryPoint: "admin_route" }, async () => next())] },
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).

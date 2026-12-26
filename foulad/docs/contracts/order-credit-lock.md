@@ -25,8 +25,8 @@ instance shares the database), released at commit or rollback (a crashed holder 
 dedicated connection and one holder slot per call, a 4 s bounded wait that ends in the retryable 409 `refund_in_progress` (nothing was
 changed), at most `DB_POOL_MAX - 3` holders per process. The tenant id is in the key and the key is built in one function.
 
-Lock order (fixed, so there is no deadlock): the order keys sorted by string, then the extra keys (`sedra:refund:<payment id>`, booking keys)
-in the order given, all in ONE call on one connection. Reservation refunds (booking keys only) never take an order key. A call made while
+Lock order (fixed, so there is no deadlock): the order keys sorted by string, then the extra keys (`sedra:refund:<payment id>`, booking keys,
+the payment key is also the capture lock) in the order given, all in ONE call on one connection. Reservation refunds (booking keys only) never take an order key. A call made while
 the same async chain already holds a key joins it (no second connection waiting for the first). With a knex transaction as first argument
 the keys are taken on that transaction (used by the release of held events).
 
@@ -239,6 +239,8 @@ own status: the gateways re-read the provider on the shopper's return and on eve
 normally. There is no scheduled sweep of failed jobs. Provider calls (the status re-read) happen in the provider's validation, BEFORE the
 lock; the capture's own re-read inside the workflow is Medusa's, as for the admin capture route.
 
+The capture inside that workflow is Sedra's guard (docs/payments.md, "Capture"): the payment module's `capturePayment` is wrapped, takes the same two keys (joining the hold this subscriber already has), writes the attempt row before the provider call and collapses a redelivery into the first capture. The guard adds no second webhook lock.
+
 Outside: platform billing webhooks (`/sedra/billing/webhooks/tap`, platform invoices, not an order).
 
 ## Guarantee and limits
@@ -276,3 +278,22 @@ barrier fails if its call site is swapped for a pass-through.
 
 New credit paths: call `withOrderCreditLock(c, tenantId, orderId, fn, { extraKeys })` with the order's owning tenant, re-read the cap inside, write
 before returning. Never add a second key or take outbox row locks before the order lock.
+
+## Payment capture lock and the full lock order (2026-12-23)
+
+There is ONE per-payment lock: `sedra:refund:<payment id>` (`refundLockKey`). Payment capture (`payment-capture-guard.ts`, docs/payments.md,
+"Capture") does not add a key: `withPaymentCaptureLock` is `withOrderCreditLock(order, extraKeys: [refundLockKey(payment)])`, the same call
+`orders.refund`, the Medusa route middleware (`order-mutation-lock.ts`) and the locked webhook subscriber (`payment-webhook-lock.ts`) make, so a
+capture started inside any of them JOINS the hold their async chain already has (no second connection, no self-wait), and a capture, a refund and
+a webhook of one payment exclude each other. The whole order of acquisition, for every path, is:
+
+1. order credit key(s) of the order(s), sorted by string (`sedra:order-credit:<tenant>:<order>`);
+2. booking keys, then the per-payment key (`sedra:refund:booking:<booking>`, `sedra:refund:<payment>`), in the order given, in the same call;
+3. nothing else is locked: the capture attempt row, the capture row and the ERP outbox rows are written under those keys (the outbox by the
+   subscriber after commit, relying on the unique `event_id`).
+
+Entry points that know the order take the order key FIRST (`recordPayment` for an order, `confirmDispensed`, the Medusa capture route middleware,
+the webhook subscriber); `confirmHold` takes the booking keys and then the payment key; the guard itself resolves the order from the payment and
+takes order, then payment, when it is the outermost caller. The wait is bounded (4 s, retryable 409 `refund_in_progress`, nothing changed) and holders are limited to
+`DB_POOL_MAX - 3` per process, so a wait never starves the workflows it waits for. Proof: `integration-tests/http/payment-capture-concurrency.spec.ts`
+("lock order") runs captures beside refunds, a cancellation event and further records on one order in both orders and asserts no Postgres deadlock.

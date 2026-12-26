@@ -1,0 +1,18 @@
+import type { MedusaContainer } from "@medusajs/framework/types"
+import { scheduledJob, withHeartbeat } from "../lib/foulad/jobs"
+import { reconcileOpenCaptures } from "../lib/foulad/payment-capture-guard"
+
+/**
+ * Recovery sweep for payment captures that did not finish (payment-capture-guard.ts): attempts left `in_flight` (a crash after the intent was
+ * written) or `uncertain` (the provider's answer was lost) for more than five minutes. Each is reconciled under the payment's lock, oldest
+ * first, at most 25 per run: the capture rows are compared, then the provider is asked (read-only). The money is recorded exactly once when the
+ * provider shows it; an attempt the provider shows no capture for is closed as failed; one the provider cannot answer stays `uncertain` and an audit
+ * entry (operations.failed) puts it in front of a person. Never a blind retry, never a live gateway (live provider modes are not contacted).
+ */
+async function paymentCaptureReconcile(container: MedusaContainer) {
+  await withHeartbeat(container, "sedra-payment-capture-reconcile", () => reconcileOpenCaptures(container))
+}
+
+export default scheduledJob(paymentCaptureReconcile)
+
+export const config = { name: "sedra-payment-capture-reconcile", schedule: "*/10 * * * *" }
