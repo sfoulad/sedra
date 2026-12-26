@@ -1,4 +1,4 @@
-import { ROLE_RANK, hasScope, type Actor } from "./authz"
+import { ROLE_RANK, hasScope, readOnlyCredential, type Actor } from "./authz"
 import type { Capability } from "./registry"
 
 /**
@@ -54,8 +54,12 @@ export const listedThoughRefused = (cap: Partial<Pick<Capability, "name" | "perm
  * The role a credential needs for a capability: `minRole`, or the higher `machineMinRole` that a machineAccess capability
  * sets for non-user actors (pipeline.ts refuses a lower role with tenant_forbidden). Only narrows what is listed.
  */
-export const machineRoleFloor = (actor: Pick<Actor, "type">, cap: Pick<Capability, "minRole"> & Partial<Pick<Capability, "machineAccess" | "machineMinRole">>) =>
-  actor.type !== "user" && cap.machineAccess && cap.machineMinRole && ROLE_RANK[cap.machineMinRole] > ROLE_RANK[cap.minRole] ? cap.machineMinRole : cap.minRole
+export const machineRoleFloor = (actor: Pick<Actor, "type">, cap: Pick<Capability, "minRole"> & Partial<Pick<Capability, "action" | "machineAccess" | "machineMinRole">>) =>
+{
+  const declared = actor.type !== "user" && cap.machineAccess && cap.machineMinRole && ROLE_RANK[cap.machineMinRole] > ROLE_RANK[cap.minRole] ? cap.machineMinRole : cap.minRole
+  // A credential never changes anything from the viewer role (pipeline.ts).
+  return actor.type === "api_client" && cap.action && cap.action !== "read" && ROLE_RANK[declared] < ROLE_RANK.operator ? "operator" as const : declared
+}
 
 /**
  * "usable" in the capability catalog (and so in the MCP tool list): the credential holds the scope, the capability
@@ -63,9 +67,10 @@ export const machineRoleFloor = (actor: Pick<Actor, "type">, cap: Pick<Capabilit
  * credential's businesses grants the minimum role (vendor seats only for vendor-aware capabilities). The pipeline
  * still checks the exact business, role, permission and module on every call.
  */
-export function usableBy(actor: Actor, cap: Pick<Capability, "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware"> & Partial<Pick<Capability, "name" | "permission" | "machineAccess" | "machineMinRole" | "humanApproval">>) {
+export function usableBy(actor: Actor, cap: Pick<Capability, "scope" | "humanOnly" | "platformOnly" | "tenantScoped" | "minRole" | "vendorAware"> & Partial<Pick<Capability, "name" | "action" | "permission" | "machineAccess" | "machineMinRole" | "humanApproval">>) {
   if (!offeredTo(actor, cap)) return false
   if (!hasScope(actor, cap.scope)) return false
+  if (cap.action && cap.action !== "read" && readOnlyCredential(actor)) return false
   if (cap.humanOnly && actor.type !== "user") return false
   if (actor.type !== "user" && machineRefused(cap) && !LISTED_THOUGH_REFUSED.has(cap.name ?? "")) return false
   if (!cap.tenantScoped || actor.platformAdmin) return true
