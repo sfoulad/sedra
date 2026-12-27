@@ -56,6 +56,17 @@ test("the shell's tool allowlist has no publishing, order or payment tool", () =
   assert.doesNotMatch(list, /discard|apply_template|media_replace/)
 })
 
+test("the artwork panel places an image only from the person's click, with both languages, and publishes nothing", () => {
+  const panel = readFileSync(new URL("../widget/website-studio/panels/media.js", import.meta.url), "utf8")
+  assert.equal(panel.match(/website_media_assign/g).length, 1)
+  assert.match(panel, /merchant_selected: true/)
+  assert.match(panel, /function use\(\)[\s\S]*website_media_assign/)
+  assert.match(panel, /"data-set": "use", text: t\("use"\), onclick: use/)
+  assert.doesNotMatch(panel, /website_publish|innerHTML/)
+  const strings = panel.slice(panel.indexOf("var S = {"), panel.indexOf("function cropRect"))
+  assert.equal((strings.match(/en: "/g) || []).length, (strings.match(/ar: "/g) || []).length)
+})
+
 test("design panel is in the shared view: allowlisted draft tools only, revision sent, English and Arabic", () => {
   const panel = readFileSync(new URL("../widget/website-studio/panels/design.js", import.meta.url), "utf8")
   assert.match(html, /id: "design"/)

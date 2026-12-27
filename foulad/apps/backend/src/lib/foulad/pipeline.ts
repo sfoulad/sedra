@@ -10,7 +10,7 @@ import { Actor, hasRole, hasScope, readOnlyCredential, vendorScopeIn } from "./a
 import { tagActAs, actAsBlocksCapability, actAsBlocksDownload } from "./act-as-audit"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
-import { CapabilityContext, getCapability, isCapabilityEnabled } from "./registry"
+import { CapabilityContext, getCapability, isCapabilityEnabled, type Capability } from "./registry"
 import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
 import { activeModules, cachedEntitlements, moduleOfCapability } from "./business-modules"
@@ -20,6 +20,7 @@ import { assertAssistantSearchInput, minimiseForAssistant } from "./assistant-mi
 import { merchantOnlyActor, mustBeMerchantOnly } from "./merchant-only"
 import { listTruncationMeta } from "./currency-reports"
 import { reopenNotificationActions, resolveNotificationActions } from "./notification-meta"
+import { recordDecision, type DecisionSource } from "./approval-decision-audit"
 import { CHANGES_REQUESTED, REQUESTED_CHANGES_MAX, claimChangesRequested, claimLapsedRevisions, finishLapsed } from "./approval-revisions"
 
 export type InvokeRequest = {
@@ -128,7 +129,8 @@ async function invokeSerialised(container: Container, actor: Actor, req: InvokeR
       status,
       input_redacted: redactDeep(req.input ?? null),
       error: `${err.code}: ${err.message}`,
-      ...(summary ? { result_summary: redactDeep(summary) } : {}),
+      // A refused or failed run of an approved request links to the approval too (additive), so audit views show who decided.
+      ...(summary || opts.approvedExecution ? { result_summary: redactDeep({ ...(summary ?? {}), ...(opts.approvedExecution ? { approval_id: opts.approvedExecution.approvalId } : {}) }) } : {}),
       idempotency_key: req.idempotency_key ?? null,
       duration_ms: Date.now() - started,
     })
@@ -294,6 +296,8 @@ async function invokeSerialised(container: Container, actor: Actor, req: InvokeR
     if (g.refusal) return g.refusal
     gate = g.gate
 
+    if (opts.approvedExecution && cap.approvalBinding) ctx.reviewedContent = await assertReviewedContent(cap, ctx, input, opts.approvedExecution.approvalId)
+
     const asProposal = !!cap.humanApproval && actor.type !== "user"
     // Partly sensitive capabilities (e.g. a price in catalog.variants.update) need approval for API clients only.
     const partGated = !opts.approvedExecution && actor.type !== "user" && !!cap.apiClientApproval && (await cap.apiClientApproval.when(ctx, input))
@@ -304,7 +308,9 @@ async function invokeSerialised(container: Container, actor: Actor, req: InvokeR
     }
     if ((cap.action === "sensitive" || asProposal || partGated) && !opts.approvedExecution) {
       const stored = cap.bindProposal ? await cap.bindProposal(ctx, input) : input
-      const preview = cap.preview ? await cap.preview(ctx, stored) : null
+      const reviewed = await reviewedState(cap, ctx, stored)
+      const shownPreview = cap.preview ? await cap.preview(ctx, stored) : null
+      const preview = reviewed === undefined ? shownPreview : { ...((shownPreview as object | null) ?? {}), reviewed_state: reviewed }
       const approval = await gov.createApprovalRequests({
         tenant_id: tenantId!,
         vendor_id: vendorId,
@@ -351,7 +357,8 @@ async function invokeSerialised(container: Container, actor: Actor, req: InvokeR
       action_class: cap.action,
       status: "success",
       input_redacted: redactDeep(input),
-      result_summary: cap.action === "read" ? { returned: summarize(data) } : redactDeep(data),
+      // A run a person approved links its audit row to the approval (additive key, objects only), so audit views show who decided.
+      result_summary: cap.action === "read" ? { returned: summarize(data) } : withApprovalLink(redactDeep(data), opts.approvedExecution?.approvalId),
       idempotency_key: req.idempotency_key ?? null,
       duration_ms: Date.now() - started,
     })
@@ -367,6 +374,35 @@ async function invokeSerialised(container: Container, actor: Actor, req: InvokeR
     if (!(e instanceof FouladError) && !e?.type) container.resolve("logger")?.error?.(e)
     return await fail(err, "failed")
   }
+}
+
+/** Hash of the content a capability binds its approvals to, or undefined when there is nothing to bind. */
+// Through JSON first: stableHash alone would hash every Date as {}.
+const reviewedHash = (state: unknown) => (state === undefined ? undefined : stableHash(JSON.parse(JSON.stringify(state))))
+
+async function reviewedState(cap: Capability<any>, ctx: CapabilityContext, input: unknown): Promise<string | undefined> {
+  return reviewedHash(await cap.approvalBinding?.(ctx, input))
+}
+
+/**
+ * The approved run applies exactly what was reviewed. A request without a recorded state (created before this check) is
+ * refused too: it cannot be shown that the content is unchanged.
+ */
+async function assertReviewedContent(cap: Capability<any>, ctx: CapabilityContext, input: unknown, approvalId: string) {
+  const state = await cap.approvalBinding?.(ctx, input)
+  const now = reviewedHash(state)
+  if (now === undefined) return
+  const [apr] = await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).listApprovalRequests({ id: approvalId }, { take: 1 })
+  if (!apr || apr.capability !== cap.name || apr.tenant_id !== ctx.tenantId) throw new FouladError("conflict", "This approval does not match the action. Nothing was changed.", { reason: "approval_needs_renewal" })
+  const was = apr.preview?.reviewed_state
+  if (was === now) return state
+  throw !was
+    ? new FouladError("conflict", "This request was made before approvals recorded what was reviewed. Nothing was changed; ask for a new approval.", { reason: "approval_needs_renewal" })
+    : new FouladError("conflict", "What you reviewed has changed since this was requested. Nothing was changed; ask for a new approval.", { reason: "changed_since_request" })
+}
+
+function withApprovalLink(summary: any, approvalId?: string) {
+  return approvalId && summary && typeof summary === "object" && !Array.isArray(summary) && !("approval_id" in summary) ? { ...summary, approval_id: approvalId } : summary
 }
 
 function summarize(data: any) {
@@ -385,7 +421,7 @@ export async function decideApproval(
   approverIn: Actor,
   approvalId: string,
   decision: "approve" | "reject" | "request_changes"
-, reason?: string) {
+, reason?: string, source: DecisionSource = "app") {
   // "Act as Business": an administrator acting in a business may propose, never decide: the business's own owners and managers decide.
   if (approverIn.actingAs) throw new FouladError("forbidden", "An act-as session cannot decide approvals", { reason: "act_as_cannot_decide" })
   const gov = container.resolve(AGENT_GOVERNANCE_MODULE)
@@ -425,6 +461,7 @@ export async function decideApproval(
       await resolved()
       return replayDecision(container, latest ?? apr, approver, decision)
     }
+    await recordDecision(container, apr, approver, decision, decided.decided_at, source)
     await resolved()
     await writeAudit(container, { actor_type: "user", actor_id: approver.id, tenant_id: apr.tenant_id, capability: apr.capability, action_class: "sensitive", status: "denied", channel: "admin", result_summary: { approval_id: apr.id, decision: "request_changes", outcome: CHANGES_REQUESTED, comment_excerpt: redactDeep(changes.slice(0, 120)), comment_sha256: crypto.createHash("sha256").update(changes).digest("hex") } })
     return { id: apr.id, status: "rejected", outcome: CHANGES_REQUESTED, requested_changes: changes }
@@ -439,6 +476,9 @@ export async function decideApproval(
     await resolved()
     return replayDecision(container, latest ?? apr, approver, decision)
   }
+  // The decision is now ours (one conditional claim): snapshot who decided, in what capacity and through which channel.
+  // An approval released back to pending (no side effect) and decided again simply gets a newer snapshot; the latest wins.
+  await recordDecision(container, apr, approver, decision, decided.decided_at, source)
   if (decision === "reject") {
     const why = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : null
     const onReject = getCapability(apr.capability)?.onReject
@@ -488,7 +528,7 @@ export async function decideApproval(
         return replayOrConflict(latest ?? apr, approver.id, decision)
       }
     } else {
-      await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: { ...redactDeep(result), execution: result.ok ? "completed" : "failed" } })
+      await gov.updateApprovalRequests({ id: apr.id, status: result.ok ? "executed" : "failed", result: { ...redactDeep(result), execution: result.ok ? "completed" : "failed", executed_at: new Date().toISOString() } })
       return { id: apr.id, status: result.ok ? "executed" : "failed", result }
     }
   } catch (e) {
@@ -644,7 +684,7 @@ async function replayDecision(container: Container, apr: any, approver: Actor, d
 /** The outcome as the first decision returned it: the internal execution markers are dropped, except "uncertain". */
 function storedOutcome(result: any) {
   if (!result || typeof result !== "object" || result.execution === "uncertain") return result ?? null
-  const { execution: _e, started_at: _s, ...rest } = result
+  const { execution: _e, started_at: _s, executed_at: _x, ...rest } = result
   return rest
 }
 

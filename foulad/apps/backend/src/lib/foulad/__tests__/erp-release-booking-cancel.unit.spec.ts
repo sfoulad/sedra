@@ -88,6 +88,7 @@ function makeWorld() {
     if (sql.includes("from foulad_booking b")) return { rows: [booking()] }
     if (sql.includes("from foulad_booking_event")) return { rows: [{ created_at: booking().updated_at }] }   // the booking's own status transition (#412: accounting dates come from it, never from "now")
     if (sql.includes("from foulad_payment_record r")) return { rows: records() }
+    if (sql.includes("from order_shipping")) return { rows: [] } // no return shipping method on these synthetic orders
     unexpected.push(sql.slice(0, 80)); return { rows: [] }
   }
   let chain: Promise<unknown> = Promise.resolve()

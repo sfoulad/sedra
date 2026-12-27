@@ -129,6 +129,16 @@ medusaIntegrationTestRunner({
         expect(r2).toMatchObject({ ok: true, data: { before: { difference: "-0.001" } } })
       })
 
+      it("the report is bounded: exactly matched documents are not items, at most 50 are returned, and the counts cover all of them", async () => {
+        for (let i = 0; i < 5; i++) await put(t.A.tenant.id, { id: `exact${i}`, erp: 10, rstatus: "matched" })
+        for (let i = 0; i < 52; i++) await put(t.A.tenant.id, { id: `off${i}`, erp: 10.001 })
+        const captured = await put(t.A.tenant.id, { id: "fee", type: "payment.captured", erp: 9.499, amount: 10, fee: 0.5, rstatus: "matched" })
+        expect((await call(actor("manager"), captured.event_id)).ok).toBe(true)
+        const r = (await erpSyncStatus(c(), t.A.tenant.id, ON) as any).reconcile_discrepancies
+        expect([r.items.length, r.count, r.open_count, r.has_more]).toEqual([50, 53, 52, true])
+        expect(r.items.some((i: any) => i.event_id.includes("exact"))).toBe(false)
+      })
+
       it("refuses 0.002 and larger (discrepancy_exceeds_one_fil) and zero (nothing_to_resolve); nothing is written", async () => {
         const two = await put(t.A.tenant.id, { id: "two", erp: 10.002 })
         const big = await put(t.A.tenant.id, { id: "big", erp: 10.01 })

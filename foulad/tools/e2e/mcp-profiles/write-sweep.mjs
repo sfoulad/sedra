@@ -116,7 +116,9 @@ async function check(profile, name, fn) {
   try { record(profile, name, true, await fn()) } catch (e) { record(profile, name, false, e.message) }
 }
 
-const toolOf = (name) => name.replace(/\./g, "_")
+// The gateway lists the two knowledge reads under the standard deep-research names (knowledge-tools.ts); every other capability keeps its dotted name with underscores.
+const TOOL_ALIASES = { "knowledge.search": "search", "knowledge.fetch": "fetch" }
+const toolOf = (name) => TOOL_ALIASES[name] ?? name.replace(/\./g, "_")
 const WRITES = JOURNEYS.map((j) => j.name)
 const observed = {}
 const counts = {}
