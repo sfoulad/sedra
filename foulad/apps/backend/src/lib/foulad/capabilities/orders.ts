@@ -77,7 +77,7 @@ defineCapability({
   input: z.object({
     status: z.enum(["pending", "completed", "draft", "archived", "canceled", "requires_action"]).optional(),
     since: z.iso.datetime().optional(),
-    q: z.string().max(100).optional().describe("Order number (#1042), customer name or email. AI assistants: order number or order id only"),
+    q: z.string().max(100).optional().describe("Order number (#1042), customer name or email (viewers and operators: email and names in full; the account first name may be partial). AI assistants: order number or order id only"),
     payment_status: z.enum(["not_paid", "awaiting", "authorized", "partially_authorized", "captured", "partially_captured", "partially_refunded", "refunded", "canceled", "requires_action"]).optional(),
     fulfillment_status: z.enum(["not_fulfilled", "partially_fulfilled", "fulfilled", "partially_shipped", "shipped", "partially_delivered", "delivered", "canceled"]).optional(),
     channel: z.enum(["website", "marketplace", "vending", "manual"]).optional(),

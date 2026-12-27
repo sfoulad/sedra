@@ -124,7 +124,7 @@ header-less calls still reach these five capabilities.
 **Turning it off.** Set `SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK=false` (also `0`, `off`, `no`; any other value or unset means
 on) on the backend and restart (read once at start). Header-less builds then receive the grouped shapes above: for a
 multi-currency business the legacy money fields are `null`, which builds up to 114 decode as required numbers, so those
-builds show an error or an empty screen instead of the refusal. Turn it off only when no supported build lacks the header.
+builds show an error or an empty screen instead of the refusal. Turn it off only when no supported build lacks the header. Incomplete reports stay refused to such builds (see Refused when incomplete).
 
 **Removal (REMOVE-WHEN).** Remove the layer (`legacyAppReport`, `LEGACY_APP_REPORTS`, the route block, the flag, its
 registry entry and these paragraphs) only when the minimum supported Sedra Apple build is greater than or equal to the first
@@ -201,7 +201,22 @@ A report total is either EXACT over the whole period or it is declared INCOMPLET
   `report_window_too_large`. The subscriptions report refuses above its billing-record ceilings.
 - **One snapshot.** The aggregate statements of a report run in one `repeatable read, read only` transaction.
 - **Platform analytics `by_business`.** Additive `completeness`; with a missing engine total, `gross` and `refunded` are null. The admin
-  overview withholds the sales block from older builds in that case.
+  overview withholds the sales block from every client in that case.
+
+- **Unreadable amounts.** `reports.product_performance` and `promotions.performance` answer `completeness: "incomplete"` with an empty
+  `products` / `promotions` list and the read figures in `partial_products` / `partial_promotions`; `reports.business_overview` adds
+  `top_products_completeness`. `finance.offline_summary` adds `completeness` and nulls its money fields (`partial_*`).
+- **Changing data.** Product and promotion reads are refused (`unavailable`, `details.reason: report_data_changed`) if the orders change
+  twice while they are read; retry.
+- **Platform routes.** Analytics series, `by_business` and finance `merchant_sales` rows carry `completeness`; incomplete rows have null
+  money. The admin overview omits `sales` and sets `sales_incomplete: true` for every client. Shipped builds do not read that flag and
+  show no merchant-sales section then.
+
+- **Refused when incomplete (403).** For a client that does not send `X-Sedra-Currency-Reports: grouped, completeness`, an incomplete
+  `reports.product_performance`, `promotions.performance` or `finance.offline_summary` (app invoke route), and an incomplete
+  `GET /admin/analytics` or `GET /admin/finance`, answer 403 `forbidden`, `details.reason: report_incomplete`, with no figures (403 so that shipped builds drop the earlier period's figures).
+  This does not depend on `LEGACY_CURRENCY_REPORTS_FALLBACK`; with that switch off, incomplete sales summary, comparison, payouts and vendor
+  list are refused the same way and the briefing returns `today`/`yesterday` as null. MCP and agent routes return the incomplete result with its flags.
 
 ## Exact decimals and currency codes (R3 follow-up)
 
