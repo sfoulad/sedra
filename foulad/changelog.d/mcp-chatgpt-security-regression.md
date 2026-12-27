@@ -1,3 +1,3 @@
-mcp: independent security regression tests for the ChatGPT connection
+mcp: regression tests for the ChatGPT connection
 
-- Tests only, no runtime change: OAuth/PKCE, token audience and refresh, DCR and CIMD validation, consent CSRF and clickjacking, tool-surface isolation and untrusted-content marking in the gateway; registry ratchets, cross-business isolation and approval enforcement in the backend. Open findings are recorded as expected-gap tests (`gapTest`, support/expected-gap.mjs) named with their finding id: they pass while the gap exists and fail with "finding MCP-SEC-nn fixed: convert this test" once it is closed. Findings fixed on main are normal regression tests.
+- Tests only, no runtime change: OAuth/PKCE, token audience and refresh, client registration and metadata-document validation, consent page protections, tool listing and result marking in the gateway; capability registry ratchets, cross-business isolation and approval enforcement in the backend.

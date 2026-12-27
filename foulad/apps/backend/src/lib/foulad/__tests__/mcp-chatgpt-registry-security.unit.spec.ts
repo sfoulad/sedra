@@ -40,7 +40,7 @@ describe("registry: what an assistant can do without a person", () => {
   })
 
   it("every approve, decide or reject capability is a proposal for assistants (approval) or human-only", () => {
-    const deciders = caps().filter((c) => /approv|decid|reject/.test(c.name) && c.action !== "read" && !["approvals.revise", "bookings.approve"].includes(c.name)) // revise: an assistant sends back its OWN proposal (new pending approval; approvals-request-changes.spec.ts). bookings.approve: accepting a booking request is an ordinary operation, no money moves (reviewed 2026-12-25, OPTIONAL: consider an approval for assistants)
+    const deciders = caps().filter((c) => /approv|decid|reject/.test(c.name) && c.action !== "read" && !["approvals.revise", "bookings.approve"].includes(c.name)) // approvals.revise sends back an assistant's own proposal (new pending approval); bookings.approve accepts a booking request and moves no money (both reviewed)
     expect(deciders.length).toBeGreaterThan(0)
     for (const c of deciders) expect({ name: c.name, ok: gated(c) }).toEqual({ name: c.name, ok: true })
   })
@@ -79,9 +79,8 @@ describe("registry: untrusted content marking", () => {
     expect(src).toMatch(/returnsUntrustedContent \? \{ untrusted_content: true, notice: UNTRUSTED_NOTICE \}/)
   })
 
-  // Finding MCP-SEC-09b (reads of staff-, vendor- or caller-authored free text were not flagged): fixed on main by #465
-  // (87f19e00c0 "honest tool hints, output schema..."), which marked these capabilities. Now a regression guard.
-  it("reads that return free text authored by staff or recorded from callers are flagged too", () => {
+  // Reads that return free text written by staff, vendors or callers are flagged as untrusted content.
+  it("reads that return free text authored by staff or recorded from callers are flagged", () => {
     const SHOULD = ["bookings.staff.list", "operations.audit_log", "operations.failed", "promotions.list", "website.versions.list", "support.settings.get"]
     for (const n of SHOULD) expect({ n, flagged: !!caps().find((x) => x.name === n)?.returnsUntrustedContent }).toEqual({ n, flagged: true })
   })

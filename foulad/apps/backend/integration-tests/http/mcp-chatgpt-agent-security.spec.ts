@@ -13,7 +13,7 @@ jest.setTimeout(240 * 1000)
 const idem = (name: string) => `qa test ${name.replace(/-/g, " ")} one`
 
 /**
- * Independent security regression for an AI assistant connected through MCP (ChatGPT) to two synthetic businesses
+ * Regression coverage for an AI assistant connected through MCP (ChatGPT) to two synthetic businesses
  * (qa-shop, qa-market): what an API-client credential can and cannot do against the real call path
  * (/foulad/agent/invoke, the capability pipeline, approvals), with the real database. No network, no secrets.
  * Complements tenant-isolation.spec.ts, approval-concurrency.spec.ts and approvals-request-changes.spec.ts (not repeated:
@@ -85,7 +85,7 @@ medusaIntegrationTestRunner({
         const unknown = await invoke(T, "catalog.products.search", { tenant: "qa-nonexistent", input: {} })
         for (const r of [other, byId, unknown]) { expect(r.status).toBe(403); expect(r.data.error.code).toBe("tenant_forbidden") }
         expect(JSON.stringify(other.data)).not.toContain("Market Secret Mug")
-        // No existence oracle: the refusal for a real business and an invented one differ only in the echoed name.
+        // The refusal for a real business and an invented one differ only in the echoed name.
         expect(other.data.error.message.replace("qa-market", "X")).toBe(unknown.data.error.message.replace("qa-nonexistent", "X"))
       })
 
@@ -105,8 +105,7 @@ medusaIntegrationTestRunner({
         expect(JSON.stringify(compare.data)).not.toContain("qa-market")
       })
 
-      // Finding MCP-SEC-12 (a NUL byte, array or object as the tenant answered 500): fixed on main by #465 (87f19e00c0), which validates the
-      // tenant reference in the pipeline (invalid_tenant, 4xx). Now a regression guard.
+      // A tenant reference must be a plain short string: a NUL byte, array or object is refused with a 4xx.
       it("a tenant that is not a plain string (NUL byte, array, object) is refused with a 4xx, not a 500", async () => {
         for (const tenant of ["qa-market\u0000", ["qa-market"], { id: ctx.market.id }]) {
           const r = await invoke(ctx.shopCred.token, "catalog.products.search", { tenant, input: {} })
