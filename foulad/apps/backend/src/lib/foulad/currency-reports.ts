@@ -1,7 +1,29 @@
-import { MathBN } from "@medusajs/framework/utils"
+import { MathBN, getLineItemsTotals } from "@medusajs/framework/utils"
 import { InvalidMoneyError, Sum, averageMoney, currencyKey, exact, fixedMoney, groupByCurrency, pctChange, sameCurrency } from "./currency-totals"
 
 /** Pure per-currency report builders shared by the capabilities (unit-tested without the module container). */
+
+/**
+ * Value of the units of an order that came back (received or dismissed). Medusa's order total leaves them out, while a refund
+ * for them is reported as a refund, so revenue has to include them or the goods would be subtracted twice. Computed by
+ * Medusa's own line totals (price, discounts, tax) with and without the returned quantities.
+ */
+export function returnedValue(order: any) {
+  let out = MathBN.convert(0)
+  for (const i of order.vendor_share ? [] : order.items ?? []) {
+    const d = i.detail ?? {}
+    if (!MathBN.gt(MathBN.add(exact(d.return_received_quantity), exact(d.return_dismissed_quantity)), 0)) continue
+    const line = (detail: any) => (getLineItemsTotals([{ ...i, id: "line", quantity: i.quantity, detail }], {}) as any).line.total
+    out = MathBN.add(out, MathBN.sub(line({}), line(d)))
+  }
+  return out
+}
+
+/**
+ * How much of the returned value counts as sold: never more than was refunded on the order. A refund is subtracted as a
+ * refund, so its goods stay in revenue; goods that came back without money going back (an unpaid order) do not.
+ */
+export const returnedAddBack = (returned: any, refunded: any) => MathBN.min(exact(returned), MathBN.max(exact(refunded), 0))
 
 /**
  * Sales summary figures grouped by currency (pure: unit-tested with a BHD + USD + SAR fixture).
@@ -23,13 +45,19 @@ export function summariseSales(rows: any[], from: Date, to: Date, read: { trunca
     const byDay = new Map<string, { orders: number; revenue: Sum }>()
     const products = new Map<string, { units: number; revenue: Sum }>()
     for (const o of g.rows) {
-      for (const pc of o.payment_collections ?? []) refunded.add(pc?.refunded_amount)
+      const back = new Sum()
+      for (const pc of o.payment_collections ?? []) { refunded.add(pc?.refunded_amount); back.add(pc?.refunded_amount) }
       const day = new Date(o.created_at).toISOString().slice(0, 10)
       const d = byDay.get(day) ?? { orders: 0, revenue: new Sum() }
       d.orders++
       d.revenue.add(o.total)
       byDay.set(day, d)
       revenue.add(o.total)
+      // Returned goods count as sold up to the amount refunded (see returnedAddBack); a value that cannot be read is an invalid amount, never 0.
+      try {
+        const add = returnedAddBack(returnedValue(o), back.value())
+        d.revenue.add(add); revenue.add(add)
+      } catch (e) { if (!(e instanceof InvalidMoneyError)) throw e; d.revenue.reject(); revenue.reject() }
       for (const i of o.items ?? []) {
         const p = products.get(i.title) ?? { units: 0, revenue: new Sum() }
         p.units += Number(i.quantity)
@@ -266,6 +294,23 @@ export function briefingFigures(w: { today: ReturnType<typeof briefingWindow>; y
 
 
 
+/* ---------------------------------------------------------------- rankings */
+
+/**
+ * Best sellers from rows that carry their own currency. Units are comparable across currencies, money is not: a revenue
+ * ranking is made inside each currency (currencies in code order), never across them. `limit` bounds the whole result,
+ * shared by taking each currency's next best in turn.
+ */
+export function rankProducts<R extends { currency_code: string; units: number; revenue: number }>(rows: R[], sort: "revenue" | "units", limit: number): R[] {
+  if (sort === "units") return [...rows].sort((a, b) => b.units - a.units).slice(0, limit)
+  const groups = groupByCurrency(rows, (r) => r.currency_code).map((g) => [...g.rows].sort((a, b) => b.revenue - a.revenue))
+  const take = groups.map(() => 0)
+  for (let depth = 0, left = limit; left > 0 && groups.some((g) => depth < g.length); depth++) {
+    groups.forEach((g, i) => { if (left > 0 && depth < g.length) { take[i]++; left-- } })
+  }
+  return groups.flatMap((g, i) => g.slice(0, take[i]))
+}
+
 /* ---------------------------------------------------------------- older app builds (temporary) */
 
 /**
@@ -284,6 +329,12 @@ export function briefingFigures(w: { today: ReturnType<typeof briefingWindow>; y
  * (Loadable.dropsStaleValue), so any other status would leave a single-currency period's figure beside a mixed one.
  */
 export const LEGACY_APP_REPORTS = new Set(["reports.sales_summary", "reports.compare_businesses", "marketplace.payouts.summary", "marketplace.vendors.list", "reports.daily_briefing"])
+
+/**
+ * Reports whose incomplete form a build without the `completeness` token would show as a final answer (an empty list as
+ * "nothing sold" or "no discounts used") or cannot decode (null money). Refused for such a build, whatever the kill switch.
+ */
+export const INCOMPLETE_REFUSED_REPORTS = new Set(["reports.product_performance", "promotions.performance", "finance.offline_summary"])
 
 /** Older builds show one admin-overview row per business: true when a business has rows in more than one currency. */
 export const hasMixedBusiness = (rows: Array<{ tenant_id: string; currency_code: string }>): boolean =>
