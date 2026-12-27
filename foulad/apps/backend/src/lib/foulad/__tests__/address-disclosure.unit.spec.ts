@@ -14,7 +14,7 @@ const customerProfile = {
 }
 jest.mock("../customers", () => ({
   businessCustomer: async () => customerProfile,
-  businessCustomers: async () => ({ customers: [{ ...customerProfile.customer, full_name: "Layla Q.", orders_count: 1 }], count: 1, next_cursor: null }),
+  businessCustomers: async () => ({ customers: [{ ...customerProfile.customer, created_at: "2026-11-01", full_name: "Layla Q.", orders_count: 1 }], count: 1, next_cursor: null }),
   updateRelationship: async () => customerProfile,
 }))
 import { Modules } from "@medusajs/framework/utils"

@@ -85,6 +85,9 @@ const TEXT: Record<string, { title: Localized; message: Localized }> = {
   not_available: { title: { en: "Accounting is not available for this business", ar: "المحاسبة غير متاحة لهذه المنشأة" }, message: { en: "Accounting is not available for this business.", ar: "المحاسبة غير متاحة لهذه المنشأة." } },
   waiting_for_details: { title: { en: "We need a few details", ar: "نحتاج إلى بعض البيانات" }, message: { en: "Add the details below and your accounting is set up automatically within minutes. You do not need to do anything else.", ar: "أضف البيانات أدناه وسيتم إعداد محاسبتك تلقائيًا خلال دقائق. لا يلزمك أي إجراء آخر." } },
   setting_up: { title: { en: "Setting up your accounting", ar: "جارٍ إعداد محاسبتك" }, message: { en: "Your accounting is being set up in the background. Nothing is needed from you.", ar: "يجري إعداد محاسبتك في الخلفية. لا يلزمك أي إجراء." } },
+  // No ledger exists yet (lazy provisioning): nothing is running, so the text must not say it is (accounting.sync_status reads "none").
+  awaiting_first_sale: { title: { en: "Accounting starts with your first sale", ar: "تبدأ المحاسبة مع أول عملية بيع" }, message: { en: "Your accounting is set up automatically with your first sale or payment. Nothing is needed from you.", ar: "تُعدّ محاسبتك تلقائيًا مع أول عملية بيع أو دفعة. لا يلزمك أي إجراء." } },
+  waiting_for_details_no_ledger: { title: { en: "We need a few details", ar: "نحتاج إلى بعض البيانات" }, message: { en: "Add the details below. Your accounting is then set up automatically with your first sale or payment.", ar: "أضف البيانات أدناه. ستُعدّ محاسبتك بعدها تلقائيًا مع أول عملية بيع أو دفعة." } },
   ready: { title: { en: "Your accounting is ready", ar: "محاسبتك جاهزة" }, message: { en: "Your sales, payments and refunds are recorded in your books automatically.", ar: "تُسجَّل مبيعاتك ومدفوعاتك ومبالغك المستردة في دفاترك تلقائيًا." } },
   failed: { title: { en: "Setting up accounting did not finish", ar: "لم يكتمل إعداد المحاسبة" }, message: { en: "Setting up your accounting did not finish. Ask Sedra to try again; a manager approves the retry.", ar: "لم يكتمل إعداد محاسبتك. اطلب من سيدرا المحاولة مجددًا؛ يوافق المدير على إعادة المحاولة." } },
   suspended: { title: { en: "Your accounting is paused", ar: "محاسبتك متوقفة مؤقتًا" }, message: { en: "Your accounting is paused. Contact Sedra support.", ar: "محاسبتك متوقفة مؤقتًا. تواصل مع دعم سيدرا." } },
@@ -159,8 +162,8 @@ export function buildSetupStatus(i: SetupInput): SetupStatus {
   // Queued but never started while new starts are paused: still eligible, nothing for the merchant to do.
   if (row && row.state === "requested" && i.startsPaused) return make("setting_up", "paused", { reason: "paused", progress: 5 })
   const missing = missingDetails(i.missing ?? [])
-  if (missing.length && (!row || row.state === "requested")) return make("waiting_for_details", "waiting_for_details", { missing })
-  return make("setting_up", "setting_up", { progress: row?.state === "provisioning" ? PROGRESS[String(row.erp_step ?? "requested")] ?? 10 : 5 })
+  if (missing.length && (!row || row.state === "requested")) return make("waiting_for_details", row ? "waiting_for_details" : "waiting_for_details_no_ledger", { missing })
+  return make("setting_up", row ? "setting_up" : "awaiting_first_sale", { progress: row?.state === "provisioning" ? PROGRESS[String(row.erp_step ?? "requested")] ?? 10 : 5 })
 }
 
 /** accounting.setup_status for one business. */

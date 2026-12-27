@@ -138,6 +138,9 @@ excluded transactions is preserved. A fix is rolled forward.
 }
 ```
 
+- While no ledger exists yet (lazy provisioning), `setting_up` and `waiting_for_details` keep their state values, but the
+  title and message say accounting is set up with the first sale or payment; `accounting.sync_status` reads
+  `provisioning.state: "none"` at the same time.
 - `missing` is filled only for `waiting_for_details`; `progress` (0 to 100) only while `setting_up`; `retry` only for `failed`.
 - Six states. `reason` is set for `not_eligible`, and is `paused` for a `setting_up` business whose start is held by the
   emergency switch. No ERP identifiers, hosts, secrets or internal field codes are returned.
