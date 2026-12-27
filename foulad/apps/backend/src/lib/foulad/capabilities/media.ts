@@ -4,6 +4,7 @@ import { FouladError } from "../errors"
 import { WEBSITE_MODULE } from "../../../modules/website"
 import { getPlatformMedia, searchPlatformMedia } from "../platform-media"
 import { assetView, createUploadToken, deleteUnusedAsset, fetchExternalImage, ingestImage, MAX_INPUT_BYTES, mediaUsage, replaceInDraft, unusedAssets } from "../media-library"
+import { changedBy } from "../website"
 
 /**
  * Media library tools. Images are uploaded or imported once, optimised (WebP sizes for every screen) and reused by
@@ -115,13 +116,13 @@ defineCapability({
 defineCapability({
   name: "media.replace_in_draft",
   title: "Replace an image in the website draft",
-  description: "Replaces every use of one image URL in the website DRAFT with another image from the library (the live website changes only after publishing).",
-  action: "write", scope: "storefront:write", minRole: "operator", tenantScoped: true,
+  description: "Replaces one image URL in every website DRAFT image field that holds exactly that URL with another image from the library (the live website changes only after publishing). Managers and owners.",
+  action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({ from_url: z.string().url().max(2000), to_asset_id: z.string().min(3).max(64) }).strict(),
   handler: async (ctx, i) => {
     const [a] = await svc(ctx).listMediaAssets({ id: i.to_asset_id, tenant_id: ctx.tenantId }, { take: 1 })
     if (!a) throw new FouladError("not_found", "Image not found in this business's library")
-    return { ...(await replaceInDraft(ctx.container, ctx.tenantId!, i.from_url, a.url)), to_url: a.url }
+    return { ...(await replaceInDraft(ctx.container, ctx.tenantId!, i.from_url, a.url, changedBy(ctx))), to_url: a.url }
   },
 })
 

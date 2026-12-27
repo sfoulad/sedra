@@ -480,9 +480,12 @@ describe("website editing contract (owner decisions 2026-12-02)", () => {
     const r = await validateDraft(c, "ten_qa", { patch: bad, assisted_by: ai })
     expect(r.valid).toBe(false)
     expect(r.issues.map((i) => i.code)).toContain("contrast_insufficient")
-    const p = await validateDraft(c, "ten_qa", { patch: { branding: { ...baseDraft().branding, colors: { ...baseDraft().branding.colors, text: "#CCCCCC" } } }, assisted_by: "manual" })
+    const person = (text: string) => validateDraft(c, "ten_qa", { patch: { branding: { ...baseDraft().branding, colors: { ...baseDraft().branding.colors, text } } }, assisted_by: "manual" })
+    const p = await person("#868686")
     expect(p.valid).toBe(true)
     expect(p.warnings.map((w) => w.code)).toContain("contrast_insufficient")
+    // Text that cannot be read at all is refused for people too.
+    expect((await person("#CCCCCC")).issues.map((i) => i.code)).toContain("contrast_insufficient")
   })
   it("an external navigation link is an error for AI; store paths and own domains pass", async () => {
     const { c } = container()
