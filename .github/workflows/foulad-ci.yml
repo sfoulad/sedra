@@ -33,10 +33,13 @@ on:
         default: false
 permissions:
   contents: read
-# A newer push to a pull request supersedes the older run. Runs on foulad/main (push, schedule, merge_group, dispatch)
-# are keyed by their commit and never cancelled.
+# A newer push to a pull request supersedes the older run. Pushes to foulad/main share ONE queue: the run in progress is
+# never cancelled (so the newest commit that starts validating always finishes), and when several pushes wait behind it
+# GitHub keeps only the newest pending run and cancels the older pending ones, which would only validate a tree the
+# newest commit already contains. The newest commit is therefore always validated in full and is the only one Railway
+# deploys; nothing that was running is interrupted. Schedule, merge_group and dispatch runs stay keyed by their commit.
 concurrency:
-  group: foulad-ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: foulad-ci-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'foulad-main' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   NODE_VERSION: "22.22"

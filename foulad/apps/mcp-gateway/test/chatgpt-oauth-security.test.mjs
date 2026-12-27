@@ -291,9 +291,10 @@ test("DCR: a self-registered client can use any name, including ChatGPT, but is 
   }
 })
 
-test("DCR: oversized or malformed registration bodies are refused (1 MiB cap, invalid JSON, wrong types)", async () => {
+test("DCR: oversized or malformed registration bodies are refused (size cap, invalid JSON, wrong types)", async () => {
   const big = await H.call(env, new Request(`${H.ORIGIN}/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "x".repeat(3_000_000), redirect_uris: [H.CALLBACK] }) }))
-  assert.equal(big.status, 413)
+  assert.equal(big.status, 400)
+  assert.equal((await big.json()).error, "invalid_client_metadata")
   for (const body of ["{bad", "null", "[]", '"x"', "1"]) { const r = await H.call(env, new Request(`${H.ORIGIN}/register`, { method: "POST", headers: { "content-type": "application/json" }, body })); refused(r) }
   const wrongType = await H.call(env, new Request(`${H.ORIGIN}/register`, { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" }))
   refused(wrongType)

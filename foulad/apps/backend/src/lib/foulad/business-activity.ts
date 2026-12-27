@@ -3,6 +3,7 @@ import { FouladError } from "./errors"
 import { officeSettingsOf, SPECIALIST_KEYS } from "./specialist-identity"
 import { senderFrom } from "./notification-meta"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { auditDecorations, type DecisionAudience } from "./approval-decision-audit"
 
 /**
  * Business activity timeline (docs/contracts/business-activity.md): what happened in a business, worded for its owner.
@@ -104,6 +105,10 @@ export type ActivityEvent = {
   count: number
   actor: { type: "person" | "specialist" | "assistant" | "system"; id: string | null; name: string; specialist: string | null }
   subject: { type: ActivitySubject; id: string | null; label: string | null }
+  /** Additive: the decision block of the approval this event belongs to (who decided, role, time), when it has one. */
+  approval?: unknown
+  /** Additive: the QA/test marker the reports use. */
+  is_test?: boolean
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null)
@@ -137,12 +142,12 @@ const specialistOfActor = (id: string) => {
   return key && (SPECIALIST_KEYS as string[]).includes(key) ? key : null
 }
 
-type Raw = { id: string; created_at: Date | string; actor_type: string; actor_id: string; capability: string; status: string; input_redacted: any; result_summary: any }
+type Raw = { tenant_id?: string | null; id: string; created_at: Date | string; actor_type: string; actor_id: string; capability: string; status: string; input_redacted: any; result_summary: any }
 
 const PAGE_MAX = 100
 
 /** The business timeline, newest first. `cursor` is opaque (the last raw row scanned). */
-export async function listBusinessActivity(c: any, tenantId: string, o: { limit?: number; cursor?: string | null; lang?: "en" | "ar" } = {}) {
+export async function listBusinessActivity(c: any, tenantId: string, o: { limit?: number; cursor?: string | null; lang?: "en" | "ar"; audience?: DecisionAudience } = {}) {
   const limit = Math.min(Math.max(Number.isFinite(o.limit) ? Number(o.limit) : 50, 1), PAGE_MAX)
   const lang = o.lang ?? "en"
   let before: { at: string; id: string } | null = null
@@ -160,7 +165,7 @@ export async function listBusinessActivity(c: any, tenantId: string, o: { limit?
   // Raw rows are over-fetched so a burst folded into one event still fills the page; the cursor follows the raw rows.
   const take = limit * 4 + 1
   const { rows } = (await pg.raw(
-    `select id, created_at, actor_type, actor_id, capability, status, input_redacted, result_summary
+    `select id, tenant_id, created_at, actor_type, actor_id, capability, status, input_redacted, result_summary
        from foulad_audit_log
       where tenant_id = ? and deleted_at is null
         and ((status = 'success' and capability in (${caps.map(() => "?").join(", ")}))
@@ -192,6 +197,7 @@ export async function listBusinessActivity(c: any, tenantId: string, o: { limit?
   }
 
   const events: ActivityEvent[] = []
+  const rawOf = new Map<ActivityEvent, Raw>()
   const lastAt = new Map<ActivityEvent, number>()
   let lastRaw: Raw | null = null
   for (const r of scanned) {
@@ -213,9 +219,13 @@ export async function listBusinessActivity(c: any, tenantId: string, o: { limit?
     if (events.length === limit) break
     const ev: ActivityEvent = { id: `act_${r.id}`, at: at.toISOString(), kind: kind.kind, title: kind.title[lang], summary: null, count: 1, actor, subject: subjectOf(kind, r) }
     events.push(ev)
+    rawOf.set(ev, r)
     lastAt.set(ev, at.getTime())
     lastRaw = r
   }
+  // Approval-gated events carry who decided (minimised for the audience); every event carries the test marker.
+  const extra = await auditDecorations(c, events.map((e) => rawOf.get(e)!), o.audience ?? "person")
+  events.forEach((e, i) => { e.is_test = extra[i].is_test; if (extra[i].approval) e.approval = extra[i].approval })
   const stoppedEarly = lastRaw !== null && lastRaw !== scanned[scanned.length - 1]
   const next = (more || stoppedEarly) && lastRaw
     ? Buffer.from(JSON.stringify([new Date(lastRaw.created_at).toISOString(), lastRaw.id])).toString("base64url")
@@ -223,7 +233,7 @@ export async function listBusinessActivity(c: any, tenantId: string, o: { limit?
   return { events, next_cursor: next }
 }
 
-async function personNames(c: any, ids: string[]) {
+export async function personNames(c: any, ids: string[]) {
   const out = new Map<string, string>()
   if (!ids.length) return out
   try {
@@ -236,7 +246,7 @@ async function personNames(c: any, ids: string[]) {
   return out
 }
 
-async function clientNames(c: any, ids: string[]) {
+export async function clientNames(c: any, ids: string[]) {
   const out = new Map<string, string>()
   if (!ids.length) return out
   try {
