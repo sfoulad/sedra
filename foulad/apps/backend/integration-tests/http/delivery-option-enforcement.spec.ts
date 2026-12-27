@@ -1,6 +1,8 @@
+import crypto from "crypto"
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { completeCartWorkflow, linkProductsToSalesChannelWorkflow, linkSalesChannelsToStockLocationWorkflow } from "@medusajs/medusa/core-flows"
-import { Modules } from "@medusajs/framework/utils"
+import { Modules, PaymentWebhookEvents } from "@medusajs/framework/utils"
+import paymentWebhookLocked from "../../src/subscribers/payment-webhook-locked"
 import { provisionTenant, SANDBOX_PROVIDER_ID } from "../../src/lib/foulad/provision"
 import { generateSecret } from "../../src/lib/foulad/keys"
 import { ALL_SCOPES } from "../../src/lib/foulad/authz"
@@ -101,6 +103,23 @@ medusaIntegrationTestRunner({
         const done = await api.post(`/store/carts/${cartId}/complete`, {}, store)
         expect(done.status).toBe(200)
         expect(done.data.type).toBe("order")
+      })
+
+      // The signed provider notification completes the cart through the production subscriber and processPaymentWorkflow.
+      it.each(["payment.authorized", "payment.captured"])("a %s webhook still places the order of a paid cart that has no receipt email", async (type) => {
+        const cartId = await newCart()
+        expect((await addMethod(cartId, opts.pickup)).status).toBe(200)
+        const paid = await (await openSession(cartId)).session()
+        expect(paid.status).toBe(200)
+        const session = paid.data.payment_collection.payment_sessions[0]
+        const c = getContainer()
+        await (c.resolve(Modules.CART) as any).updateCarts(cartId, { email: "phone.0123456789abcdef.abc123@customers.sedra.invalid" })
+        const body = { type, session_id: session.id, amount: Number(session.amount) }
+        const raw = JSON.stringify(body)
+        const sig = crypto.createHmac("sha256", process.env.SANDBOX_PAYMENT_WEBHOOK_SECRET as string).update(raw).digest("hex")
+        await paymentWebhookLocked({ event: { name: PaymentWebhookEvents.WebhookReceived, data: { provider: "sedra_sandbox", payload: { data: body, rawData: { type: "Buffer", data: [...Buffer.from(raw)] }, headers: { "x-foulad-sandbox-signature": sig } } } }, container: c } as any)
+        const { data: links } = await c.resolve("query").graph({ entity: "order_cart", fields: ["order_id"], filters: { cart_id: cartId } })
+        expect(links).toHaveLength(1)
       })
 
       it("adding a disabled option is refused with delivery_option_unavailable", async () => {

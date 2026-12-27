@@ -6,6 +6,7 @@ import { emitOrderCancelled, emitOrderInvoiced, emitOrderReturned, emitPaymentCa
 import { seedMasterData } from "./master"
 import { revalidateCreditNoteHolds } from "./credit-note-hold"
 import { receiveActionsSql } from "./return-receipt"
+import { inventoryEmitterEnabled, sweepReturnMovements } from "./inventory-movement"
 import { auditDeadLetter, erpEligible, erpSyncEnabled } from "./outbox"
 import { pullErpFeeds, reconcileInboundAll } from "./feed"
 
@@ -41,7 +42,7 @@ export const INVOICE_TOLERANCE = 0.002
 export const AMOUNT_TOLERANCE = 0.0005
 export const RECONCILE_MAX_REQUEUES = 3
 
-export type SweepSummary = { skipped?: string; backfill_waiting?: number; businesses: number; invoices: number; payments: number; cancellations: number; returns: number; refunds: number; reversals: number; bookingFinancials: number; errors: number; seeded: number; requested: number }
+export type SweepSummary = { returnMovements?: number; skipped?: string; backfill_waiting?: number; businesses: number; invoices: number; payments: number; cancellations: number; returns: number; refunds: number; reversals: number; bookingFinancials: number; errors: number; seeded: number; requested: number }
 
 type Q = { sql: string; args: any[] }
 
@@ -171,6 +172,16 @@ export async function sweepMissingFacts(c: any, opts: { env?: NodeJS.ProcessEnv;
     await run("returns", (r) => emitOrderReturned(c, r.order_id, r.id, corr, env), "returns")
     await run("refunds", (r) => emitPaymentRefunded(c, r.id, corr, env), "refunds")
     await run("reversals", (r) => emitPaymentReversed(c, r.id, corr, env), "reversals")
+    // Inventory movements (SEDRA_ERP_INVENTORY_EMITTER, off by default): received returns whose movement was lost.
+    if (inventoryEmitterEnabled(env)) {
+      try {
+        const m = await sweepReturnMovements(c, biz.tenant_id, since, limit, env)
+        out.returnMovements = (out.returnMovements ?? 0) + m.created
+        out.errors += m.errors
+      } catch {
+        out.errors += 1
+      }
+    }
     // Credit-note holds (ERP 422 credit_note_open): re-read the related refunds and record whether the hold is now a release candidate. Display and audit only:
     // nothing is released here (allowlist, previewed ids and a person's approval stay in the release module). Tenant-scoped, never changes the stored event.
     try {

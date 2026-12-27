@@ -9,6 +9,8 @@ import {
   REQUEST_KINDS, REQUEST_STATUSES, TRANSITIONS, addRequestNote, settleCancelRequests, identitiesOrNull, matches, merchantView, ordersWithRequests, transitionRequest,
   type FullRequest,
 } from "../customer-requests"
+import { openReturnForRequest, planReturnForRequest } from "../return-request"
+import { withOrderCreditLock } from "../order-credit-lock"
 
 /**
  * Customer requests on orders (cancellation, return/refund), the merchant side (lib/foulad/customer-requests.ts).
@@ -27,6 +29,8 @@ async function scope(ctx: CapabilityContext) {
   const shares = await vendorOrderShares(ctx)
   return { scIds, vendorOrders: shares ? [...shares.keys()] : null }
 }
+
+const itemsNotAllowed = () => new FouladError("invalid_input", "items apply only when accepting a return request", { reason: "items_not_allowed" })
 
 /** The request and its order, within this business (and the vendor seat's orders); 404 otherwise. */
 async function findRequest(ctx: CapabilityContext, requestId: string, orderId?: string) {
@@ -129,7 +133,7 @@ defineCapability({
 defineCapability({
   name: "orders.customer_requests.decide",
   title: "Accept, decline or resolve a customer request",
-  description: "A person's decision on a customer request. accept: a cancellation cancels the order through orders.cancel (refused while a captured payment is unrefunded: refund first with orders.refund, approval required) and is then resolved; a return is marked accepted (arrange the return; record any refund with orders.refund or payments.refund_record). decline: closes it. resolve: closes an accepted or declined request once handled. A reason is required and kept in the history (never sent to the customer). When an AI assistant calls it, it only creates an approval request; it runs as the person who approves it in the Sedra app. Supports dry_run.",
+  description: "A person's decision on a customer request. accept: a cancellation cancels the order through orders.cancel (refused while a captured payment is unrefunded: refund first with orders.refund, approval required) and is then resolved; a return is marked accepted and opens the return that staff later receive with orders.returns.confirm_receipt, for exactly the lines in items. Without items no units are chosen: a return the shopper already opened is linked, otherwise return is null with return_pending_reason items_required or nothing_returnable, and accepting again with items opens it. A wrong open return is replaced, while nothing was received, by accepting with items and replace_return_id (refusals: return_already_open, return_not_replaceable). Record any refund with orders.refund or payments.refund_record. decline: closes it. resolve: closes an accepted or declined request once handled. A reason is required and kept in the history (never sent to the customer). When an AI assistant calls it, it only creates an approval request; it runs as the person who approves it in the Sedra app. Supports dry_run.",
   action: "write",
   scope: "orders:write",
   minRole: "manager",
@@ -139,11 +143,17 @@ defineCapability({
     order_id: Id, request_id: RequestId,
     decision: z.enum(["accept", "decline", "resolve"]),
     reason: z.string().trim().min(3).max(500),
+    items: z.array(z.object({ item_id: Id.describe("Order line item id"), quantity: z.number().int().min(1).max(100000) }).strict()).min(1).max(100).optional()
+      .describe("Accepting a return only: the lines and quantities coming back. No default: without it no return is created"),
+    replace_return_id: Id.optional().describe("Accepting a return only, with items: the open return these lines replace (nothing received yet)"),
   }).strict(),
   preview: async (ctx, i) => {
     const { order, request } = await findRequest(ctx, i.request_id, i.order_id)
     const to = i.decision === "accept" ? "accepted" : i.decision === "decline" ? "declined" : "resolved"
+    if ((i.items || i.replace_return_id) && !(i.decision === "accept" && request.kind === "return")) throw itemsNotAllowed()
+    const plan = i.decision === "accept" && request.kind === "return" ? await planReturnForRequest(ctx, i.order_id, i.request_id, i.items, i.replace_return_id) : null
     return {
+      ...(plan ? { return: plan } : {}),
       request_id: i.request_id, order_id: i.order_id, order_display_id: order.display_id ?? null, kind: request.kind, from: request.status, to,
       ...(i.decision === "accept" && request.kind === "cancel" ? { will_cancel_order: order.status !== "canceled", via: "orders.cancel", then: "resolved" } : {}),
       money_movement: "none", customer_message: "none",
@@ -154,7 +164,16 @@ defineCapability({
     if (ctx.vendorId) throw new FouladError("forbidden", "Marketplace vendor seats cannot decide customer requests")
     const c = ctx.container
     const { order, request } = await findRequest(ctx, i.request_id, i.order_id)
-    if (i.decision === "accept" && request.kind === "cancel") {
+    if ((i.items || i.replace_return_id) && !(i.decision === "accept" && request.kind === "return")) throw itemsNotAllowed()
+    let opened: Awaited<ReturnType<typeof openReturnForRequest>> | null = null
+    if (i.decision === "accept" && request.kind === "return") {
+      // Under the order's credit lock: the lines are checked before the status changes, and no other accept or shopper return can take them.
+      opened = await withOrderCreditLock(c, ctx.tenantId!, i.order_id, async () => {
+        const plan = await planReturnForRequest(ctx, i.order_id, i.request_id, i.items, i.replace_return_id)
+        await transitionRequest(c, ctx.tenantId!, ctx.actor, i.order_id, i.request_id, "accepted", i.reason)
+        return openReturnForRequest(ctx, i.order_id, i.request_id, plan)
+      })
+    } else if (i.decision === "accept" && request.kind === "cancel") {
       if (!TRANSITIONS[request.status].includes("accepted") && request.status !== "accepted") {
         throw new FouladError("conflict", `This request is ${request.status}`, { reason: "invalid_transition", current_status: request.status, allowed_next: TRANSITIONS[request.status] })
       }
@@ -172,6 +191,7 @@ defineCapability({
       await transitionRequest(c, ctx.tenantId!, ctx.actor, i.order_id, i.request_id, to, i.reason)
     }
     const after = await findRequest(ctx, i.request_id, i.order_id)
-    return view(ctx, after.order, after.request)
+    const out = await view(ctx, after.order, after.request)
+    return opened ? { ...out, ...opened } : out
   },
 })

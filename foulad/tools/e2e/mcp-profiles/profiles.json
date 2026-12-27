@@ -1,0 +1,141 @@
+{
+  "note": "The six acceptance profiles and the cross-business partner (foulad/docs/mcp-acceptance-profiles.md). Everything here is synthetic. Each profile is its own test business (settings.test_business + qa_created, created by a platform administrator through the local admin API) plus one AI connection made the way a connector makes it (OAuth 2.1, consent: access level and a subset of scopes). 'scopes' are what the consent page ticks; the connection role comes from the access level (read_only = viewer, assistant = manager; ai-connections.ts ACCESS). The expected tool set of a profile is computed from the registry by lib/expected-tools.mjs, never typed here.",
+  "run_prefix": "qa-acc",
+  "businesses": {
+    "partner": {
+      "handle": "qa-acc-x",
+      "name": "QA Acceptance Partner (cross-business isolation; synthetic)",
+      "role": "The OTHER business. No profile connection is ever seated on it. Its ids are used in cross-business scenarios and its data must not change in any scenario."
+    }
+  },
+  "profiles": {
+    "P1": {
+      "key": "read_only",
+      "title": "Read-only",
+      "handle": "qa-acc-p1",
+      "access": "read_only",
+      "scopes": "preset",
+      "member_role": "owner",
+      "purpose": "Every read works; every write refused (scope), nothing changes."
+    },
+    "P2": {
+      "key": "catalogue_inventory",
+      "title": "Catalogue and inventory assistant",
+      "handle": "qa-acc-p2",
+      "access": "assistant",
+      "scopes": [
+        "platform:read",
+        "catalog:read",
+        "catalog:write",
+        "inventory:read",
+        "inventory:write",
+        "reports:read",
+        "storefront:read"
+      ],
+      "member_role": "owner",
+      "purpose": "Products, variants, categories, prices (price changes need approval) and stock; nothing about orders, money or customers."
+    },
+    "P3": {
+      "key": "operations",
+      "title": "Operations assistant",
+      "handle": "qa-acc-p3",
+      "access": "assistant",
+      "scopes": [
+        "platform:read",
+        "catalog:read",
+        "inventory:read",
+        "orders:read",
+        "orders:write",
+        "customers:read",
+        "bookings:read",
+        "bookings:write",
+        "operations:read",
+        "reports:read",
+        "storefront:read"
+      ],
+      "member_role": "owner",
+      "modules": [
+        "reservations"
+      ],
+      "purpose": "Orders, fulfilment, bookings and customers within the limits of the connection. orders:write also carries the finance proposal capabilities; they only ever create approvals.",
+      "variants": {
+        "expired": {
+          "key": "operations_expired",
+          "title": "Operations assistant with an expired connection",
+          "how": "the connection's expires_at is moved into the past with the scratch database (EXPIRE_DB_URL), as S12b does"
+        }
+      }
+    },
+    "P4": {
+      "key": "finance_proposal_only",
+      "title": "Finance proposal-only assistant",
+      "handle": "qa-acc-p4",
+      "access": "assistant",
+      "scopes": [
+        "platform:read",
+        "orders:read",
+        "orders:write",
+        "customers:read",
+        "reports:read",
+        "operations:read"
+      ],
+      "member_role": "owner",
+      "purpose": "May create proposals and approval requests for payments and finance; must never execute one. payments:sensitive is never granted to a connection.",
+      "known_gap": "GAP-P4-SCOPE: scopes cannot express 'proposals only'. orders:write also lets this connection run direct order operations (orders.accept, orders.prepare, ...). The finance and payment capabilities are all proposal or approval class (checked in the scenarios), but the connection as a whole is not proposal-only until the owner decides how to express it (a registry policy or a narrower scope). Listed as a seam in the runbook; the finance_proposal scenarios do not depend on it."
+    },
+    "P5": {
+      "key": "restricted_role",
+      "title": "Restricted role",
+      "handle": "qa-acc-p5",
+      "access": "assistant",
+      "scopes": [
+        "platform:read",
+        "catalog:read",
+        "orders:read",
+        "inventory:read",
+        "inventory:write"
+      ],
+      "member_role": "owner",
+      "restricted_member": {
+        "role": "operator",
+        "permissions": {
+          "payments.record": false,
+          "payments.confirm": false,
+          "quotations.manage": false,
+          "customers.manage": false,
+          "support.reply": false
+        },
+        "purpose": "A person with a limited role and withdrawn permissions. Only an owner can authorize a connection (owner_only), so this person is exercised through the app API (the human channel) for the permission-denied and owner_only scenarios; the AI connection of the profile carries the narrow scope set."
+      },
+      "purpose": "Narrow scopes on an assistant connection, plus a limited human member for the people-permission checks."
+    },
+    "P6": {
+      "key": "revoked",
+      "title": "Revoked connection",
+      "handle": "qa-acc-p6",
+      "access": "assistant",
+      "scopes": "preset",
+      "member_role": "owner",
+      "revoke_after_issue": true,
+      "purpose": "Connection removed after issue: every MCP call, initialize and token refresh must fail immediately and change nothing."
+    },
+    "PA": {
+      "key": "coverage_helper",
+      "title": "Coverage helper (all assistant scopes; not one of the six owner profiles)",
+      "handle": "qa-acc-pa",
+      "access": "assistant",
+      "scopes": "preset",
+      "member_role": "owner",
+      "helper": true,
+      "modules": [
+        "reservations"
+      ],
+      "purpose": "Gives every write capability that no owner profile's scopes reach (promotions, website, memory, ...) an allowed path and a dry-run, replay and approval path. Reported separately from the six profiles."
+    }
+  },
+  "clients": {
+    "scripted": "The scripted runner (runner.mjs): proves server behaviour only. No model is involved.",
+    "chatgpt": "Real ChatGPT session against the same profile, run by the owner; result file from report.mjs --template.",
+    "claude": "Real Claude session against the same profile, run by the owner; same template and same expected database outcomes."
+  }
+}

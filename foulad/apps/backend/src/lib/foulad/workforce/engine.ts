@@ -85,29 +85,24 @@ const workerId = () => `wf_${process.pid}_${crypto.randomBytes(4).toString("hex"
 export const workforceEnabled = (env: NodeJS.ProcessEnv = process.env) => featureEnabled("living_workforce", env)
 
 /**
- * The specialist's system actor for one business: only the scopes of the skill's declared capabilities, role
- * operator, no platform powers, no people permissions (hasPermission is false for machines). Its id carries the
- * business, so the pipeline's per-actor rate limits are per business and specialist.
+ * The business role a specialist's system actor holds for ONE call: operator, raised to manager only while it calls a
+ * READ capability that requires it (for example the accounting reads). A skill's other calls, its writes included, never
+ * inherit that role.
  */
-/**
- * The business role a specialist's system actor holds: operator, or the highest role that the skill's declared READ
- * capabilities require (for example the accounting reads need manager). The role never widens what the skill may
- * call: it can call only the capabilities it declares, none of them sensitive, and its scopes come from those.
- */
-export function specialistRole(skill: SkillDef): "operator" | "manager" | "owner" {
-  const rank: Record<string, number> = { viewer: 0, operator: 1, manager: 2, owner: 3 }
-  let role = "operator"
-  for (const n of skill.capabilities) {
-    const cap = getCapability(n)
-    if (cap?.action === "read" && rank[cap.minRole] > rank[role]) role = cap.minRole
-  }
-  return (role === "owner" ? "manager" : role) as "operator" | "manager"
+export function specialistRole(capability?: string): "operator" | "manager" {
+  const cap = capability ? getCapability(capability) : undefined
+  return cap?.action === "read" && (cap.minRole === "manager" || cap.minRole === "owner") ? "manager" : "operator"
 }
 
-export function specialistActor(tenantId: string, skill: SkillDef): Actor {
+/**
+ * The specialist's system actor for one business and call: only the scopes of the skill's declared capabilities, no
+ * platform powers, no people permissions (hasPermission is false for machines). Its id carries the business, so the
+ * pipeline's per-actor rate limits are per business and specialist.
+ */
+export function specialistActor(tenantId: string, skill: SkillDef, capability?: string): Actor {
   const scopes = [...new Set(skill.capabilities.map((n) => getCapability(n)?.scope).filter(Boolean))] as Scope[]
   const role = SPECIALIST_DEFAULTS.find((d) => d.key === skill.specialist)!.role.en
-  return { type: "system", id: `sedra_workforce:${tenantId}:${skill.specialist}`, name: `Sedra workforce: ${role}`, scopes, platformAdmin: false, memberships: { [tenantId]: specialistRole(skill) } }
+  return { type: "system", id: `sedra_workforce:${tenantId}:${skill.specialist}`, name: `Sedra workforce: ${role}`, scopes, platformAdmin: false, memberships: { [tenantId]: specialistRole(capability) } }
 }
 
 export type TenantInfo = { id: string; name: string; status: string; timezone: string; default_locale: "en" | "ar"; currency: string; is_test: boolean; created_at?: string | null }
@@ -255,7 +250,7 @@ function makeCtx(c: any, run: any, skill: SkillDef, tenant: TenantInfo, params: 
         return { ok: true, data: null, dry: true } as any
       }
       const { invoke } = require("../pipeline")
-      const res = await invoke(c, actor, { capability, tenant: tenant.id, input, ...(o.idempotencyKey ? { idempotency_key: o.idempotencyKey } : {}) }, { channel: "workflow" })
+      const res = await invoke(c, specialistActor(tenant.id, skill, capability), { capability, tenant: tenant.id, input, ...(o.idempotencyKey ? { idempotency_key: o.idempotencyKey } : {}) }, { channel: "workflow" })
       if (cap?.action !== "read" || !res.ok) actions.push({ type: "capability", capability, status: res.status, audit_id: res.meta?.audit_id ?? null, ...(res.approval_id ? { approval_id: res.approval_id } : {}), ...(res.ok ? {} : { error: res.error?.code }) })
       else actions.push({ type: "read", capability, audit_id: res.meta?.audit_id ?? null })
       return res

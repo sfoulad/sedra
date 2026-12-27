@@ -36,18 +36,36 @@ const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype", "html",
 
 const ptr = (path: Array<string | number>) => "/" + path.map((p) => String(p).replace(/~/g, "~0").replace(/\//g, "~1")).join("/")
 
-/** Every unsafe string or key in `value`, with JSON-pointer paths. Never throws. */
-export function scanUnsafe(value: unknown): DraftIssue[] {
+/**
+ * Joiners that are ordinary writing: a zero width joiner inside an emoji sequence, and ZWJ or ZWNJ between Arabic-script
+ * letters. Removed before the rules run; the stored text is never changed.
+ */
+const JOINERS = /(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D(?=\p{Extended_Pictographic})|(?<=\p{Script=Arabic})[\u200C\u200D](?=\p{Script=Arabic})/gu
+
+/**
+ * The business-profile tokens the storefront resolves ({{trading_name}} ...): a CLOSED list, the only {{ }} a person may type.
+ * Any other template syntax ({{unknown}}, {{ constructor }}) stays refused, and so does every token written by an AI client.
+ */
+export const PROFILE_TOKENS = ["trading_name", "legal_name", "legal_entity_type", "cr_number", "cr_branch", "registered_address", "contact_email", "contact_phone", "contact_whatsapp", "contact_address", "opening_hours"]
+const PROFILE_TOKEN = new RegExp(`\\{\\{\\s*(?:${PROFILE_TOKENS.join("|")})\\s*\\}\\}`, "g")
+
+/**
+ * Every unsafe string or key in `value`, with JSON-pointer paths. Never throws. `maxBytes` bounds a raw patch; a whole
+ * configuration (already bounded by its schema) is scanned without it. `profileTokens` allows the closed PROFILE_TOKENS
+ * list (people writing website text); it is off by default, so product text and AI clients never get it.
+ */
+export function scanUnsafe(value: unknown, { maxBytes = MAX_PATCH_BYTES, profileTokens = false }: { maxBytes?: number; profileTokens?: boolean } = {}): DraftIssue[] {
   const out: DraftIssue[] = []
   let size = 0
   try { size = JSON.stringify(value ?? null).length } catch { return [{ pointer: "", code: "invalid_json", message: "The patch is not plain JSON" }] }
-  if (size > MAX_PATCH_BYTES) return [{ pointer: "", code: "too_large", message: `The patch is larger than ${MAX_PATCH_BYTES} bytes` }]
+  if (size > maxBytes) return [{ pointer: "", code: "too_large", message: `The patch is larger than ${maxBytes} bytes` }]
   const walk = (v: unknown, path: Array<string | number>) => {
     if (out.length >= 50) return
     if (path.length > MAX_DEPTH) { out.push({ pointer: ptr(path), code: "too_deep", message: "The patch is nested too deeply" }); return }
     if (typeof v === "string") {
       if (v.length > MAX_STRING_CHARS) { out.push({ pointer: ptr(path), code: "too_long", message: `Texts are at most ${MAX_STRING_CHARS} characters` }); return }
-      const r = RULES.find((x) => x.re.test(v))
+      const text = profileTokens ? v.replace(JOINERS, "").replace(PROFILE_TOKEN, "") : v.replace(JOINERS, "")
+      const r = RULES.find((x) => x.re.test(text))
       if (r) out.push({ pointer: ptr(path), code: r.code, message: r.message })
       return
     }

@@ -1,6 +1,6 @@
 import { FouladError } from "../errors"
 import { failureOf } from "../approval-failure"
-import { MAX_REVISIONS, changesRequestedIds, reviseProposal, revisableOriginal, revisionView } from "../approval-revisions"
+import { MAX_REVISIONS, changesRequestedIds, reviseProposal, revisableOriginal, revisionView, assertMayReviseCapability } from "../approval-revisions"
 import { testActivityHiddenFrom } from "../qa-visibility"
 import { z } from "zod"
 import { moduleStates } from "../business-modules"
@@ -68,6 +68,7 @@ defineCapability({
 
 defineCapability({
   name: "tenants.list",
+  returnsUntrustedContent: true,
   title: "List authorized businesses",
   description: "Lists the businesses (tenants) this identity may operate, with currency, locales and its role. Use a business handle or id as the `tenant` argument of other tools.",
   action: "read",
@@ -151,6 +152,7 @@ defineCapability({
   preview: async (ctx, i) => {
     const apr = await revisableOriginal(ctx.container, ctx.actor, ctx.tenantId!, ctx.vendorId, i.approval_id)
     if (!apr) throw new FouladError("not_found", "Approval request not found")
+    assertMayReviseCapability(ctx.actor, apr.capability)
     return { will_revise: apr.id, capability: apr.capability, requested_changes_present: apr.result?.decision === "changes_requested", note: "Nothing is proposed in a dry run." }
   },
   handler: async (ctx, i) => reviseProposal(ctx.container, ctx.actor, { tenantId: ctx.tenantId!, vendorId: ctx.vendorId, tenantRef: ctx.tenantId!, approvalId: i.approval_id, input: i.input, reason: i.reason, channel: ctx.channel }),
@@ -158,6 +160,7 @@ defineCapability({
 
 defineCapability({
   name: "operations.failed",
+  returnsUntrustedContent: true,
   title: "Review failed or denied operations",
   description: "Returns recent failed or denied capability calls for a business (from the audit log) to help diagnose integration or permission problems.",
   action: "read",
@@ -174,6 +177,7 @@ defineCapability({
 
 defineCapability({
   name: "operations.audit_log",
+  returnsUntrustedContent: true,
   title: "Read the AI/integration audit log",
   description: "Returns recent audited operations for a business, newest first.",
   action: "read",

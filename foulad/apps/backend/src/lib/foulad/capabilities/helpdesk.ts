@@ -134,6 +134,7 @@ defineCapability({
 
 defineCapability({
   name: "support.settings.get",
+  returnsUntrustedContent: true,
   title: "Helpdesk AI setting",
   description: `Maryam on customer conversations: ai off | draft (default: she classifies and drafts, a person sends) | auto (she also answers simple questions herself in auto_resolve_categories, from ${AUTO_RESOLVABLE.join(", ")}; owner-authorized). Beta.`,
   action: "read", scope: "customers:read", minRole: "viewer", permission: "support.view", tenantScoped: true,

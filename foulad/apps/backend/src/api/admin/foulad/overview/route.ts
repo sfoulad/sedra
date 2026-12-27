@@ -8,6 +8,8 @@ import { DEVICE_MODULE } from "../../../../modules/device"
 import { TenantScope } from "../../../../lib/foulad/scope"
 import { adminActor } from "../_helpers"
 
+const OVERVIEW_TENANT_CAP = 100
+
 /** GET /admin/foulad/overview — data for the Sedra dashboard page (only tenants the user can see). */
 export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) => {
   try {
@@ -15,7 +17,9 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
     const tenantsSvc = (req.scope as any).resolve(TENANT_MODULE)
     const gov = (req.scope as any).resolve(AGENT_GOVERNANCE_MODULE)
     const devices = (req.scope as any).resolve(DEVICE_MODULE)
-    const tenants = await tenantsSvc.listTenants(actor.platformAdmin ? {} : { id: Object.keys(actor.memberships) }, { take: 100, order: { name: "ASC" } })
+    const tenants = await tenantsSvc.listTenants(actor.platformAdmin ? {} : { id: Object.keys(actor.memberships) }, { take: OVERVIEW_TENANT_CAP + 1, order: { name: "ASC" } })
+    const tenantsTruncated = tenants.length > OVERVIEW_TENANT_CAP
+    if (tenantsTruncated) tenants.length = OVERVIEW_TENANT_CAP
     const rows: any[] = []
     for (const t of tenants) {
       const sales = await invoke(req.scope, actor, { capability: "reports.sales_summary", tenant: t.id, input: {} }, { channel: "admin" })
@@ -38,6 +42,8 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
     res.json({
       viewer: { platform_admin: actor.platformAdmin },
       tenants: rows,
+      // More businesses than the page holds: declared, never a silent cut.
+      ...(tenantsTruncated ? { tenants_truncated: true, tenants_cap: OVERVIEW_TENANT_CAP } : {}),
       mcp: {
         endpoint: process.env.FOULAD_MCP_URL ?? null,
         clients: clients.map((c: any) => ({ id: c.id, name: c.name, kind: c.kind, status: c.status, last_used_at: c.last_used_at, scopes: c.scopes?.scopes ?? [] })),

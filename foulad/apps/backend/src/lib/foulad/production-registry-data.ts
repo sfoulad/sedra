@@ -191,6 +191,7 @@ export const ENV: Record<string, EnvInfo> = {
   SEDRA_LOCAL_MEDIA: e("Media", "config", "Local development media stand-in."),
   FOULAD_MEDIA_BASE_URL: e("Media", "config", "Media public base URL."),
   MEDIA_PUBLIC_URL: e("Media", "config", "Media public URL."),
+  WEBSITE_STUDIO_QA_BUSINESSES: e("Website", "config", "Website Studio allowlist of synthetic test businesses (handles or ids). Unset: off for everyone."),
   MEDIA_INGEST_URL: e("Media", "config", "Media ingest Worker URL."),
   MEDIA_INGEST_TOKEN: e("Media", "credential", "Media ingest token."),
   MEDIA_FROM: e("Media", "script", "Media host migration source."),
@@ -213,10 +214,12 @@ export const ENV: Record<string, EnvInfo> = {
   EDGE_API_KEY: e("Onboarding", "credential", "Edge registry API key (paid credits; the policy budget limits use)."),
   EDGE_API_URL: e("Onboarding", "config", "Edge registry URL."),
   SEDRA_REPORT_MAX_ORDERS: e("Reporting", "config", "Report row ceiling (default 20,000)."),
+  SEDRA_REPORT_ROW_CAP: e("Reporting", "config", "Orders read per currency for a vendor seat report (default 1,000); more declares the report incomplete (null totals). Business reports aggregate in SQL and ignore it."),
   SEDRA_REPORT_PAUSE_MS: e("Reporting", "config", "Pause between report pages."),
   SEDRA_ACCOUNT_DELETION_JOB_ENABLED: e("Retention", "activation", "Opt-in for the job that finishes interrupted account deletions (foulad-complete-account-deletions). OFF unless set to 1, true, on or yes; read at every run. Does not affect a person's own deletion request or retry."),
   SEDRA_RETENTION_HOLD: e("Retention", "activation", "Pauses closures and purge platform-wide (a legal or security hold)."),
   SEDRA_PROBE_URLS: e("Platform", "config", "URLs probed by the platform health check."),
+  SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK: e("Platform", "kill_switch", "Temporary. On by default: app builds that do not send X-Sedra-Currency-Reports: grouped get app_update_required for multi-currency sales, payout and comparison reports instead of a single figure. Set to false to turn the older-build handling off (those builds then get the grouped shapes, with null legacy money). Remove with the layer once the minimum supported app build sends the header."),
 
   // Backups, runtime
   BACKUP_ENCRYPTION_KEY: e("Platform", "secret", "Encrypts nightly backups; backups cannot be restored without it (store a copy outside Railway)."),

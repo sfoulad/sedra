@@ -1,5 +1,7 @@
 import { appRoute } from "../../_route"
 import { salesByBusiness } from "../../../../../lib/foulad/analytics"
+import { LEGACY_CURRENCY_REPORTS_FALLBACK, clientReadsCurrencyReports } from "../../../../../lib/foulad/app-client"
+import { hasMixedBusiness } from "../../../../../lib/foulad/currency-reports"
 import { auditSummary, includeTestParam, pendingApplicationsSplit, pendingApprovalsSplit, recentActivity, PROBLEM_BUCKETS } from "../../../../../lib/foulad/production-metrics"
 import { legacyUsage } from "../../../../../lib/foulad/legacy"
 import { TENANT_MODULE } from "../../../../../modules/tenant"
@@ -102,11 +104,21 @@ export const GET = appRoute({ superAdmin: true, limit: 60 }, async (req) => {
       // Latest daily QA isolation check of the designated QA businesses (snapshot, alerts); monitoring, not errors.
       isolation_monitor: isolation,
     },
-    sales: {
-      days, from: salesFrom.toISOString(),
-      note: "Merchant sales (GMV), not Sedra revenue. Amounts are decimal strings.",
-      by_business: byBusiness,
-    },
+    // Temporary (REMOVE-WHEN: see LEGACY_CURRENCY_REPORTS_FALLBACK): an older build shows a business's first row as that
+    // business's sales. With a mixed-currency business the whole block is withheld (it is optional to those builds):
+    // dropping only its rows would understate the per-currency platform totals.
+    // An incomplete block (null money) is withheld from EVERY client: a build that reads currency rows but not completeness would show 0.
+    ...(byBusiness.some((r: any) => r.completeness === "incomplete")
+      ? { sales_incomplete: true }
+      : LEGACY_CURRENCY_REPORTS_FALLBACK && !clientReadsCurrencyReports(req.headers as any) && hasMixedBusiness(byBusiness)
+      ? { legacy_currency_view: true }
+      : {
+        sales: {
+          days, from: salesFrom.toISOString(),
+          note: "Merchant sales (GMV), not Sedra revenue. Amounts are decimal strings.",
+          by_business: byBusiness,
+        },
+      }),
     jobs: jobs.map((j: any) => ({ name: j.name, status: j.status, last_finished_at: j.last_finished_at })),
     recent_activity: recent,
     legacy_api_usage: legacyUsage(),
