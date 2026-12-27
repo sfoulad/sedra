@@ -6979,6 +6979,146 @@
   ],
   "additionalProperties": false
  },
+ "media.import_attachment": {
+  "type": "object",
+  "properties": {
+   "file": {
+    "type": "object",
+    "properties": {
+     "download_url": {
+      "type": "string",
+      "maxLength": 4000,
+      "format": "uri"
+     },
+     "file_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "mime_type": {
+      "type": "string",
+      "maxLength": 100
+     },
+     "file_name": {
+      "type": "string",
+      "maxLength": 255
+     }
+    },
+    "required": [
+     "download_url",
+     "file_id"
+    ]
+   },
+   "alt": {
+    "type": "object",
+    "properties": {
+     "en": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "ar": {
+      "type": "string",
+      "maxLength": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "title": {
+    "type": "string",
+    "maxLength": 120
+   },
+   "ai_generated": {
+    "type": "boolean"
+   }
+  },
+  "required": [
+   "file"
+  ],
+  "additionalProperties": false
+ },
+ "media.crop": {
+  "type": "object",
+  "properties": {
+   "id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "x": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1
+   },
+   "y": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1
+   },
+   "width": {
+    "type": "number",
+    "exclusiveMinimum": 0,
+    "maximum": 1
+   },
+   "height": {
+    "type": "number",
+    "exclusiveMinimum": 0,
+    "maximum": 1
+   }
+  },
+  "required": [
+   "id",
+   "x",
+   "y",
+   "width",
+   "height"
+  ],
+  "additionalProperties": false
+ },
+ "website.media.assign": {
+  "type": "object",
+  "properties": {
+   "slot": {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 200
+   },
+   "asset_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "alt": {
+    "type": "object",
+    "properties": {
+     "en": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "ar": {
+      "type": "string",
+      "maxLength": 200
+     }
+    },
+    "additionalProperties": false
+   },
+   "if_revision": {
+    "type": "string",
+    "maxLength": 32
+   },
+   "merchant_selected": {
+    "type": "boolean",
+    "const": true,
+    "description": "The person chose this image for this place"
+   }
+  },
+  "required": [
+   "slot",
+   "asset_id",
+   "if_revision",
+   "merchant_selected"
+  ],
+  "additionalProperties": false
+ },
  "locations.address.set": {
   "type": "object",
   "properties": {
