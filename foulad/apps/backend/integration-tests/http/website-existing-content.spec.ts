@@ -5,6 +5,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { issueSession } from "../../src/lib/foulad/app-auth"
 import { invoke } from "../../src/lib/foulad/pipeline"
+import { schedulePublish } from "../../src/lib/foulad/theme-store"
 import { draftRevision, getSite, publish, rollback, updateDraft, writeSiteJson } from "../../src/lib/foulad/website"
 import { TENANT_MODULE } from "../../src/modules/tenant"
 import { WEBSITE_MODULE } from "../../src/modules/website"
@@ -96,7 +97,10 @@ medusaIntegrationTestRunner({
 
       it("d: a discard or schedule-cancel approval made for an older draft revision is refused", async () => {
         await call(ai(), "website.update_draft", { patch: { announcement: { en: "first" } } })
+        expect((await api.post(`${base()}/website/publish`, {}, H(ctx.tok_owner))).status).toBe(200)
         for (const cap of ["website.discard_draft", "website.schedule.cancel"]) {
+          await call(ai(), "website.update_draft", { patch: { announcement: { en: `draft for ${cap}` } } })
+          if (cap === "website.schedule.cancel") await schedulePublish(getContainer(), ctx.t.id, `user:${ctx.owner}`, { run_at: new Date(Date.now() + 3600_000 * 24).toISOString(), if_revision: draftRevision((await row()).draft) })
           const p = await call(ai(), cap, {})
           expect(p.status).toBe("pending_approval")
           expect((await approvalRow(p.approval_id)).input).toMatchObject({ if_revision: draftRevision((await row()).draft) })
@@ -112,6 +116,17 @@ medusaIntegrationTestRunner({
         expect((await decide(current.approval_id)).status).toBe(200)
         const legacy = await (getContainer().resolve(AGENT_GOVERNANCE_MODULE) as any).createApprovalRequests({ tenant_id: ctx.t.id, capability: "website.discard_draft", input: {}, preview: {}, requested_by_type: "api_client", requested_by_id: ctx.clientId, expires_at: new Date(Date.now() + 3600_000) })
         expect(JSON.stringify((await decide(legacy.id)).data)).toContain("approval_not_bound")
+      })
+
+      it("d2: with nothing to discard or cancel, the earlier refusal still comes first and no approval is created", async () => {
+        const d = await call(ai(), "website.discard_draft", {})
+        expect([d.ok, d.error?.details?.reason]).toEqual([false, "never_published"])
+        const c = await call(ai(), "website.schedule.cancel", {})
+        expect([c.ok, c.error?.details?.reason]).toEqual([false, "no_schedule"])
+        // The same probes as the acceptance helper: an earlier caller that sends no if_revision still replaces the draft.
+        const u = await call(ai(), "website.update_draft", { patch: { name: { en: "QA site", ar: "موقع" } } })
+        expect([u.ok, u.error?.details?.reason]).toEqual([false, "draft_validation_failed"])
+        expect((await call(ai(), "website.apply_template", {})).ok).toBe(true)
       })
 
       it("e: a footer that already has many links stays editable; only a write that adds links is limited", async () => {

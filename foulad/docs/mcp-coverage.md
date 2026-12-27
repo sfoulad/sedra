@@ -755,7 +755,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | team | `team.permissions.set` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | merchant-ai, offline-payments |
 | tenant | `tenant.config.get` | yes (invoke) | yes | yes | viewer | - | - | compat-check, mcp-merchant-only-checks, http:apple-fm-contract, http:qa-scope, http:vendor-seat-isolation |
 | tenants | `tenants.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check, mcp-merchant-only-checks, http:commercial-entitlements, http:qa-scope, http:tenant-isolation |
-| website | `website.apply_template` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, merchant-ai, http:sedra-default-theme, http:website-content-safety, http:website-design, http:website-studio-security |
+| website | `website.apply_template` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, merchant-ai, http:sedra-default-theme, http:website-content-safety, http:website-design, http:website-existing-content, http:website-studio-security |
 | website | `website.design.get` | yes (invoke) | yes | yes | viewer | - | - | http:website-design |
 | website | `website.design.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | http:website-design |
 | website | `website.diff` | yes (`GET website/diff`) | yes | yes | viewer | - | - | merchant-ai, storefront-render, website-editing |

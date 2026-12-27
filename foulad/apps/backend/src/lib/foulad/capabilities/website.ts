@@ -251,8 +251,7 @@ defineCapability({
   handler: async (ctx, i) => {
     if (i.theme_id && !themeOf(i.theme_id)) throw new FouladError("invalid_input", "Unknown theme")
     const before = await getSite(ctx.container, ctx.tenantId!)
-    // Replacing the home page discards the draft without an undo: an AI client must say which draft it read (WS-06).
-    if (ctx.actor.type === "api_client" && i.mode !== "switch" && !i.if_revision) throw new FouladError("invalid_input", "if_revision is required to replace the draft: read it with website.get and send draft_revision", { reason: "if_revision_required", current_revision: draftRevision(before.draft) })
+    // if_revision is optional (earlier callers omit it); when sent it must still match, and the write itself is compare-and-swap.
     if (i.if_revision && i.if_revision !== draftRevision(before.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(before.draft) })
     const p = await professionalDraft(ctx.container, ctx.tenantId!, i)
     const v = await templateOutcome(ctx, p)
@@ -297,7 +296,8 @@ defineCapability({
   // Additive: if_revision binds the approval to the draft revision it was created for (filled in by the server).
   input: z.object({ if_revision: z.string().max(32).optional() }).strict(),
   // The draft has no history: an AI client only proposes, a person approves (WS-09). People at the screen discard directly.
-  apiClientApproval: { reason: "Discarding the draft throws away unpublished work and cannot be undone", when: () => true },
+  // Only when there is a published website to go back to; otherwise the handler refuses (never_published) as it always did.
+  apiClientApproval: { reason: "Discarding the draft throws away unpublished work and cannot be undone", when: async (ctx) => !!(await getSite(ctx.container, ctx.tenantId!)).published },
   bindProposal: bindToDraftRevision,
   preview: async (ctx) => { const s = await getSite(ctx.container, ctx.tenantId!); return diffDraft(s.draft, s.published) },
   handler: async (ctx, i) => { await assertBoundRevision(ctx, i.if_revision); return discardDraft(ctx.container, ctx.tenantId!, changedBy(ctx)) },
@@ -361,7 +361,8 @@ defineCapability({
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
   input: z.object({ if_revision: z.string().max(32).optional() }).strict(),
   // A scheduled publish is a person's approved decision: an AI client may only propose cancelling it (WS-09).
-  apiClientApproval: { reason: "Cancelling removes a scheduled publish a person approved", when: () => true },
+  // Only when a publish is scheduled; otherwise the handler refuses (no_schedule) as it always did.
+  apiClientApproval: { reason: "Cancelling removes a scheduled publish a person approved", when: async (ctx) => !!(await getSchedule(ctx.container, ctx.tenantId!)).schedule },
   bindProposal: bindToDraftRevision,
   preview: async (ctx) => getSchedule(ctx.container, ctx.tenantId!),
   handler: async (ctx, i) => { await assertBoundRevision(ctx, i.if_revision); return cancelSchedule(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`) },

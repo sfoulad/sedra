@@ -6,7 +6,7 @@
   the approver saw (additive input fields filled by the server); editing the draft expires the pending approval and execution
   refuses a changed draft (`snapshot_changed`). `media.replace_in_draft` changes only image fields that equal `from_url`
   (never links or, for AI clients, the logo/favicon), accepts `if_revision` and goes through the validator. `website.apply_template`
-  validates its output and the carried-forward draft; AI clients must send `if_revision` to replace the draft. Terms and
+  validates its output and the carried-forward draft; `if_revision` is optional and, when sent, must match the draft. Terms and
   privacy links are part of every draft and every publish, rollback, republish and scheduled publish; the storefront renders them
   even from an older configuration, and a redesign cannot drop a refund/returns link the live site shows. Publish, rollback,
   republish and schedule re-check content safety, links, fonts and library-only images (images already live are kept).

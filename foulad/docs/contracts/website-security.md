@@ -39,7 +39,7 @@ policy field exists, and there is no cookie or consent UI (storefront runs no Ja
 
 ## Other
 - `media.replace_in_draft` (manager role, #518): exact match on image fields only; AI clients cannot touch `logo_url` / `favicon_url`; optional `if_revision` (compare-and-swap, `revision_conflict`).
-- `website.apply_template`: output validated like any draft; carried-forward content re-checked; AI clients need `if_revision` to replace.
+- `website.apply_template`: output validated like any draft; carried-forward content re-checked; `if_revision` is optional and, when sent, must match the draft.
 - Upload links: single use in the shared store (production refuses without it); the issuer must still be an operator or above.
 - `website.discard_draft` and `website.schedule.cancel`: AI clients only create an approval (the draft has no history).
 

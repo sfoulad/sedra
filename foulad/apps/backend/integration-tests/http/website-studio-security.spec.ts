@@ -220,7 +220,7 @@ medusaIntegrationTestRunner({
       })
 
       /* ------------------------------------------------------------ WS-06: apply_template */
-      it("WS-06 apply_template refuses a pre-poisoned draft and needs if_revision from an AI client to replace the draft", async () => {
+      it("WS-06 apply_template refuses a pre-poisoned draft in switch mode; a replace checks if_revision when it is sent", async () => {
         const r0 = await row()
         const poisoned = { ...r0.draft, home: { sections: [{ type: "image_banner", image_url: "https://attacker.example/t.png" }] }, navigation: { header: [{ label: { en: "x" }, href: "//evil.example" }], footer: [] } }
         await writeSiteJson(getContainer(), r0.id, { draft: poisoned })
@@ -228,9 +228,13 @@ medusaIntegrationTestRunner({
         const noRev = await call(ai(), "website.apply_template", { theme_id: "sedra", mode: "switch" })
         // switch mode carries the content forward: the poisoned content is re-validated and refused
         expect([noRev.ok, noRev.error?.details?.reason]).toEqual([false, "draft_validation_failed"])
-        const replace = await call(ai(), "website.apply_template", { theme_id: "sedra" })
-        expect([replace.ok, replace.error?.details?.reason]).toEqual([false, "if_revision_required"])
+        const stale = await call(ai(), "website.apply_template", { theme_id: "sedra", if_revision: "0000000000000000" })
+        expect([stale.ok, stale.error?.details?.reason]).toEqual([false, "revision_conflict"])
         // The poisoned draft was not changed by the refused calls.
+        expect(sha((await row()).draft)).toBe(stored)
+        // if_revision stays optional (earlier callers omit it); the carried-forward draft is still re-checked.
+        const replace = await call(ai(), "website.apply_template", { theme_id: "sedra" })
+        expect([replace.ok, replace.error?.details?.reason]).toEqual([false, "draft_validation_failed"])
         expect(sha((await row()).draft)).toBe(stored)
       })
 
