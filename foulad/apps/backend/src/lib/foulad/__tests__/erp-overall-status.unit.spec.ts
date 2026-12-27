@@ -1,10 +1,10 @@
 jest.mock("../erp/master", () => ({}))
 jest.mock("../scope", () => ({}))
-import { buildOverallStatus } from "../erp/overall-status"
+import { buildOverallStatus, overallStatusFrom } from "../erp/overall-status"
 import { buildSetupStatus } from "../erp/setup"
 
 const now = new Date("2026-12-05T10:00:00Z")
-const noOutbox = { pending: 0, sent: 0, applied: 0, dead_letter: 0, blocked_by_dead_letter: 0, held_registration: 0, held_credit_note_open: 0, held_closed_period: 0 }
+const noOutbox = { pending: 0, sent: 0, applied: 0, dead_letter: 0, blocked_by_dead_letter: 0, held_registration: 0, held_credit_note_open: 0, held_closed_period: 0, reconciliation_required: 0, held_refund_credit_fault: 0 }
 const sync = (over: any = {}) => ({ enabled: true, gateway_configured: true, provisioning: { state: "none" }, outbox: { ...noOutbox, ...(over.outbox ?? {}) }, reconcile: { matched: 0, mismatch: 0, erp_missing: 0, resolved_rounding: 0, ...(over.reconcile ?? {}) }, ...(over.top ?? {}) })
 const setupOf = (input: any) => buildSetupStatus({ enabled: true, ineligible: null, missing: null, skippedPreLedger: 0, row: null, ...input })
 const overall = (setupInput: any, syncOver: any = {}) => buildOverallStatus({ setup: setupOf(setupInput), sync: sync(syncOver) })
@@ -61,6 +61,49 @@ describe("accounting overall status (one source for setup and sync status)", () 
   it("ready with a dead letter or a mismatch needs attention", () => {
     expect(overall(ready, { outbox: { dead_letter: 2, blocked_by_dead_letter: 1 } })).toMatchObject({ code: "needs_attention", needs_action: true })
     expect(overall(ready, { reconcile: { mismatch: 1 } })).toMatchObject({ code: "needs_attention" })
+  })
+
+  it("an unposted money movement or a held refund row is never read as in sync", () => {
+    for (const outbox of [{ reconciliation_required: 2 }, { held_refund_credit_fault: 1 }]) {
+      const o = overall(ready, { outbox })
+      expect(o.code).toBe("needs_attention")
+      expect(o).toMatchObject({ needs_action: true, syncing_to_ledger: true })
+      expect(o.message.en).not.toMatch(/every sale, payment and refund/)
+      expect(o.message.en).toMatch(/not posted yet/)
+      bilingual(o)
+      expect(o.message.ar).not.toMatch(/كل بيع/)
+    }
+    expect(overall(ready, { outbox: { reconciliation_required: 2 } }).message.en).toContain("2 refund")
+    expect(overall(ready, { outbox: { held_refund_credit_fault: 1, reconciliation_required: 1 } }).message.en).toContain("2 refund")
+  })
+  it("failures and unposted refunds are both stated", () => {
+    const o = overall(ready, { outbox: { dead_letter: 1, reconciliation_required: 1 } })
+    expect(o.code).toBe("needs_attention")
+    expect(o.message.en).toContain("1 event(s) failed")
+    expect(o.message.en).toMatch(/not posted yet/)
+  })
+  it("in sync only when no unposted rows exist", () => {
+    expect(overall(ready, { outbox: { reconciliation_required: 0, held_refund_credit_fault: 0 } }).code).toBe("in_sync")
+  })
+  it("rows held for registration are already pending or sent and are counted once", () => {
+    const o = overall(ready, { outbox: { pending: 2, held_registration: 2 } })
+    expect(o.code).toBe("syncing")
+    expect(o.message.en).toContain("2 event(s)")
+    expect(overall(ready, { outbox: { pending: 1, sent: 1, held_registration: 2, held_credit_note_open: 1 } }).message.en).toContain("3 event(s)")
+  })
+
+  describe("overallStatusFrom (degrades when the sync facts cannot be read)", () => {
+    it("returns the statement when the sync query succeeds", async () => {
+      const o = await overallStatusFrom(setupOf(ready), Promise.resolve(sync()))
+      expect(o.code).toBe("in_sync")
+    })
+    it("reports unknown, in both languages, when the sync query fails", async () => {
+      const o = await overallStatusFrom(setupOf(ready), Promise.reject(new Error("db down")))
+      expect(o).toMatchObject({ code: "unknown", needs_action: false, syncing_to_ledger: false })
+      expect(o.message.en).toMatch(/could not be checked/)
+      bilingual(o)
+      expect(JSON.stringify(o)).not.toMatch(/db down/)
+    })
   })
 
   it("no connection to the accounting system: never setting up or up to date, even with events pending or an empty outbox", () => {

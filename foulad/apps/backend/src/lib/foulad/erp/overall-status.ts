@@ -19,6 +19,8 @@ export type OverallCode =
   | "needs_attention"
   | "syncing"
   | "in_sync"
+  /** The sync facts could not be read; the statement says so instead of guessing. */
+  | "unknown"
 
 export type OverallStatus = {
   code: OverallCode
@@ -87,12 +89,40 @@ export function buildOverallStatus(f: OverallFacts): OverallStatus {
   const rec = f.sync.reconcile ?? {}
   const dead = n(o.dead_letter ?? o.failed_permanent)
   const problems = dead + n(o.blocked_by_dead_letter) + n(rec.mismatch) + n(rec.erp_missing)
-  const waiting = n(o.pending) + n(o.sent) + n(o.held_registration) + n(o.held_credit_note_open) + n(o.held_closed_period)
-  if (problems > 0) {
-    return make("needs_attention", L("Some accounting entries need attention", "بعض القيود المحاسبية تحتاج إلى مراجعة"), L(`Your ledger is running, but ${dead} event(s) failed, ${n(rec.mismatch) + n(rec.erp_missing)} differ from the ledger and ${n(o.blocked_by_dead_letter)} wait behind a failure.`, `دفتر الأستاذ يعمل، لكن ${dead} حدث فشل و${n(rec.mismatch) + n(rec.erp_missing)} يختلف عن الدفتر و${n(o.blocked_by_dead_letter)} ينتظر خلف حدث فاشل.`), L("Review them in accounting.sync_status; a manager can retry failed events with accounting.retry_failed.", "راجعها في حالة المزامنة؛ يمكن للمدير إعادة محاولة الأحداث الفاشلة."), true, true)
+  // Rows held for registration are pending or sent rows that carry a hold marker, so pending + sent already counts them once.
+  const waiting = n(o.pending) + n(o.sent) + n(o.held_credit_note_open) + n(o.held_closed_period)
+  // Refund or chargeback money that moved but is not posted to the ledger (kept for reconciliation, or held), so the ledger is not complete.
+  const unposted = n(o.reconciliation_required) + n(o.held_refund_credit_fault)
+  if (problems > 0 || unposted > 0) {
+    const en = [
+      problems > 0 ? `Your ledger is running, but ${dead} event(s) failed, ${n(rec.mismatch) + n(rec.erp_missing)} differ from the ledger and ${n(o.blocked_by_dead_letter)} wait behind a failure.` : "Your ledger is running.",
+      unposted > 0 ? `${unposted} refund or chargeback record(s) are not posted yet, so the ledger does not yet show all refunds.` : "",
+    ].filter(Boolean).join(" ")
+    const ar = [
+      problems > 0 ? `دفتر الأستاذ يعمل، لكن ${dead} حدث فشل و${n(rec.mismatch) + n(rec.erp_missing)} يختلف عن الدفتر و${n(o.blocked_by_dead_letter)} ينتظر خلف حدث فاشل.` : "دفتر الأستاذ يعمل.",
+      unposted > 0 ? `هناك ${unposted} سجل استرداد أو ردّ مبلغ لم يُرحَّل بعد، لذلك لا يعرض الدفتر كل المبالغ المستردة بعد.` : "",
+    ].filter(Boolean).join(" ")
+    return make("needs_attention", L("Some accounting entries need attention", "بعض القيود المحاسبية تحتاج إلى مراجعة"), L(en, ar), L("Review them in accounting.sync_status; a manager can retry failed events with accounting.retry_failed. Refunds that are not posted are followed up by Sedra support.", "راجعها في حالة المزامنة؛ يمكن للمدير إعادة محاولة الأحداث الفاشلة. تتابع سيدرا المبالغ المستردة غير المرحّلة."), true, true)
   }
   if (waiting > 0) {
     return make("syncing", L("Accounting is catching up", "المحاسبة قيد المزامنة"), L(`Your ledger is running and ${waiting} event(s) are waiting to reach it.`, `دفتر الأستاذ يعمل وهناك ${waiting} حدث بانتظار الوصول إليه.`), L("Nothing to do; they are sent automatically.", "لا يلزمك أي إجراء؛ تُرسل تلقائيًا."), false, true)
   }
   return make("in_sync", L("Accounting is up to date", "المحاسبة محدّثة"), L("Your ledger is running and every sale, payment and refund so far has reached it.", "دفتر الأستاذ يعمل وقد وصل إليه كل بيع ودفعة ومبلغ مسترد حتى الآن."), null, false, true)
+}
+
+/**
+ * The statement from the setup facts and a pending read of the sync facts. When the sync facts cannot be read the statement is `unknown`
+ * (one plain "could not be checked" line) rather than a failure, so the caller keeps everything else it returns.
+ */
+export async function overallStatusFrom(setup: OverallFacts["setup"], sync: Promise<OverallFacts["sync"]>): Promise<OverallStatus> {
+  try {
+    return buildOverallStatus({ setup, sync: await sync })
+  } catch {
+    return unknownOverallStatus()
+  }
+}
+
+/** The statement when the facts it needs could not be read. */
+export function unknownOverallStatus(): OverallStatus {
+  return { code: "unknown", title: L("Accounting status could not be checked", "تعذّر التحقق من حالة المحاسبة"), message: L("The accounting sync status could not be checked right now. Your sales and payments are safe in Sedra.", "تعذّر التحقق من حالة مزامنة المحاسبة حاليًا. مبيعاتك ومدفوعاتك محفوظة في سيدرا."), next_step: L("Nothing to do; try again in a few minutes.", "لا يلزمك أي إجراء؛ أعد المحاولة بعد دقائق."), needs_action: false, syncing_to_ledger: false }
 }

@@ -10,7 +10,7 @@ import { assertSupersedeAvailable, supersedeBlockedEvent } from "../erp/supersed
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
-import { buildOverallStatus } from "../erp/overall-status"
+import { buildOverallStatus, overallStatusFrom, unknownOverallStatus } from "../erp/overall-status"
 import { assertFeature } from "../business-modules"
 import { reconciliationMovements } from "../erp/reconciliation-movements"
 import { outstandingOf } from "../erp/installments"
@@ -39,8 +39,10 @@ defineCapability({
   input: z.object({}).strict(),
   handler: async (ctx) => {
     // Additive `overall` (display only; no switch is read or changed): the same plain statement accounting.setup_status carries.
-    const [sync, setup] = await Promise.all([erpSyncStatus(ctx.container, ctx.tenantId!), erpSetupStatus(ctx.container, ctx.tenantId!)])
-    return { ...sync, overall: buildOverallStatus({ setup, sync }) }
+    // The sync facts are this capability's own answer, so their failure still fails it. The setup read only feeds `overall`: if it fails, the statement reads unknown.
+    const [sync, setup] = await Promise.all([erpSyncStatus(ctx.container, ctx.tenantId!), erpSetupStatus(ctx.container, ctx.tenantId!).catch(() => null)])
+    const overall = setup ? buildOverallStatus({ setup, sync }) : unknownOverallStatus()
+    return { ...sync, overall }
   },
 })
 
@@ -55,11 +57,14 @@ defineCapability({
   feature: "erp_sync",
   input: z.object({}).strict(),
   handler: async (ctx) => {
-    const [status, sync] = await Promise.all([erpSetupStatus(ctx.container, ctx.tenantId!), erpSyncStatus(ctx.container, ctx.tenantId!)])
+    // The sync read only feeds `overall`: if it fails the statement reads unknown and the setup status is returned as usual.
+    const syncP = erpSyncStatus(ctx.container, ctx.tenantId!)
+    syncP.catch(() => undefined)
+    const status = await erpSetupStatus(ctx.container, ctx.tenantId!)
     // Additive: readiness (docs/contracts/accounting-setup-readiness.md). A failure to compute it never hides the setup state and never reads as complete (error: readiness_unavailable).
     // Loaded on use: keeps the capability module light for its other callers.
     const readiness = await require("../accounting-setup-readiness").accountingReadiness(ctx.container, ctx.tenantId!, status).catch(() => ({ complete: false, error: "readiness_unavailable", blocking_reasons: [] }))
-    return { ...status, readiness, overall: buildOverallStatus({ setup: status, sync }) }
+    return { ...status, readiness, overall: await overallStatusFrom(status, syncP) }
   },
 })
 
