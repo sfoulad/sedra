@@ -22,7 +22,7 @@ medusaIntegrationTestRunner({
       const actor = (tenant: any, role: any = "owner", type: any = "user") => ({ type, id: `${type}_held_${role}_${tenant.tenant.id}`, scopes: "*" as const, platformAdmin: false, memberships: { [tenant.tenant.id]: role } })
       const run = (tenant: any, capability: string, input: any, who: any = actor(tenant)) =>
         invoke(c(), who, { capability, tenant: tenant.tenant.handle, input, idempotency_key: `it-held-${++n}-${Date.now()}` } as any, { channel: "test" } as any) as Promise<any>
-      const body = { event_id: eventId, accounting_document_reference: "CN-2026-0001", reason: "Credit note booked by hand" }
+      const body = { event_id: eventId, accounting_document_reference: "CN-2026-0001", reconciliation_reason: "Credit note booked by hand" }
       const row = async () => (await pg().raw(`select status, last_error_reason, payload, meta, deleted_at from foulad_erp_outbox where event_id = ?`, [eventId])).rows
       const audits = async (capability: string) => (await pg().raw(`select tenant_id, actor_type from foulad_audit_log where capability = ? and status = 'success'`, [capability])).rows
       const previous = process.env.SEDRA_HELD_REFUND_RECONCILE_ENABLED

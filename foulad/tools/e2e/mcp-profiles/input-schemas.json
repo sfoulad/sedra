@@ -9442,19 +9442,16 @@
     "minLength": 3,
     "maxLength": 100
    },
-   "reason": {
+   "reconciliation_reason": {
     "type": "string",
     "minLength": 3,
     "maxLength": 300
-   },
-   "dry_run": {
-    "type": "boolean"
    }
   },
   "required": [
    "event_id",
    "accounting_document_reference",
-   "reason"
+   "reconciliation_reason"
   ],
   "additionalProperties": false
  },

@@ -186,14 +186,14 @@ defineCapability({
   handler: async (ctx, i) => listHeldRefunds(ctx.container, ctx.tenantId!, i),
 })
 
-const heldRefundArgs = (ctx: any, i: { event_id: string; accounting_document_reference: string; reason: string }, dryRun: boolean) => ({
-  tenantId: ctx.tenantId!, eventId: i.event_id, accountingDocumentReference: i.accounting_document_reference, reason: i.reason,
+const heldRefundArgs = (ctx: any, i: { event_id: string; accounting_document_reference: string; reconciliation_reason: string }, dryRun: boolean) => ({
+  tenantId: ctx.tenantId!, eventId: i.event_id, accountingDocumentReference: i.accounting_document_reference, reason: i.reconciliation_reason,
   actor: ctx.actor, approvalId: ctx.approvedExecution?.approvalId ?? null, dryRun,
 })
 defineCapability({
   name: HELD_REFUND_RECONCILE_CAPABILITY,
   title: "Record a held refund as reconciled in accounting",
-  description: "Records that a person has already booked a held refund (accounting.held_refunds, reconcilable true) in accounting: needs the accounting document reference and a reason. Bookkeeping only: nothing is sent to the ledger, nothing is released or posted, the held row stays as it is and is never deleted. Repeating the same call returns the same record; a different reference or reason is refused (already_reconciled). Refused with held_refund_reconcile_disabled until the platform enables it (SEDRA_HELD_REFUND_RECONCILE_ENABLED). A manager or owner holding the invoice permission; an AI assistant's call only creates a proposal a person approves.",
+  description: "Records that a person has already booked a held refund (accounting.held_refunds, reconcilable true) in accounting: needs the accounting document reference and a reconciliation_reason. Bookkeeping only: nothing is sent to the ledger, nothing is released or posted, the held row stays as it is and is never deleted. Repeating the same call returns the same record; a different reference or reason is refused (already_reconciled). Refused with held_refund_reconcile_disabled until the platform enables it (SEDRA_HELD_REFUND_RECONCILE_ENABLED). A manager or owner holding the invoice permission; an AI assistant's call only creates a proposal a person approves.",
   action: "write",
   scope: "orders:write",
   minRole: "manager",
@@ -205,11 +205,10 @@ defineCapability({
   input: z.object({
     event_id: z.string().trim().min(8).max(96).regex(/^[A-Za-z0-9_.:-]+$/),
     accounting_document_reference: z.string().trim().min(3).max(100),
-    reason: z.string().trim().min(3).max(300),
-    dry_run: z.boolean().optional(),
+    reconciliation_reason: z.string().trim().min(3).max(300),
   }).strict(),
   preview: async (ctx, i) => reconcileHeldRefund(ctx.container, heldRefundArgs(ctx, i, true)),
-  handler: async (ctx, i) => reconcileHeldRefund(ctx.container, heldRefundArgs(ctx, i, !!i.dry_run)),
+  handler: async (ctx, i) => reconcileHeldRefund(ctx.container, heldRefundArgs(ctx, i, false)),
 })
 
 const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")

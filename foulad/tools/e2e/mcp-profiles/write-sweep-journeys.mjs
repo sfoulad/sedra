@@ -155,7 +155,7 @@ export const JOURNEYS = [
   J("accounting.setup_configure", () => ({ books_start_date: today })),
   J("accounting.opening_balances.capture", () => ({ as_of: today, lines: [{ kind: "cash", reference: "QA", amount: "1.000" }] })),
   J("accounting.retry_failed"),
-  J("accounting.reconcile_held_refund", () => ({ event_id: "evt_synthetic_missing", accounting_document_reference: "QA-DOC-1", reason: "QA synthetic reconciliation" })),
+  J("accounting.reconcile_held_refund", () => ({ event_id: "evt_synthetic_missing", accounting_document_reference: "QA-DOC-1", reconciliation_reason: "QA synthetic reconciliation" })),
 
   /* helpdesk */
   J("support.messages.send", () => ({ conversation_id: "conv_synthetic_missing", text: "QA" })),
