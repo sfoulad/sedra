@@ -37,6 +37,51 @@ export function fontIssues(next: any, trusted: unknown[] = []): DraftIssue[] {
 }
 
 
+/**
+ * What a write adds or changes: the parts of `patch` that are not byte-identical to something already stored (an object key,
+ * or an element of a stored list). Content that is merely sent again is left out, so the size limit and the content scan
+ * apply to new and changed content only.
+ */
+export function changedOnly(patch: unknown, stored: unknown[]): unknown {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const go = (v: any, from: any[]): any => {
+    if (v === undefined || from.some((x) => same(x, v))) return undefined
+    if (Array.isArray(v)) {
+      const known = from.filter(Array.isArray).flat()
+      const kept = v.filter((el) => !known.some((x) => same(x, el)))
+      return kept.length ? kept : undefined
+    }
+    if (v && typeof v === "object") {
+      const objs = from.filter((x) => x && typeof x === "object" && !Array.isArray(x))
+      const out: Record<string, unknown> = {}
+      for (const k of Object.keys(v)) { const d = go(v[k], objs.map((o) => o[k]).filter((x) => x !== undefined)); if (d !== undefined) out[k] = d }
+      return Object.keys(out).length ? out : undefined
+    }
+    return v
+  }
+  return go(patch, stored.filter((x) => x !== null && x !== undefined)) ?? {}
+}
+
+/** `value` without the strings that are already stored (byte-identical): what is left is what a write adds or changes. */
+export function withoutAccepted(value: unknown, accepted: Set<string>): unknown {
+  if (typeof value === "string") return accepted.has(value) ? undefined : value
+  if (Array.isArray(value)) return value.map((x) => withoutAccepted(x, accepted)).filter((x) => x !== undefined)
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value)) { const r = withoutAccepted(v, accepted); if (r !== undefined) out[k] = r }
+    return out
+  }
+  return value
+}
+
+/** Whether a write makes the footer longer or adds a link that was not there. A footer left as it is never grows. */
+export function footerGrows(before: any, after: any): boolean {
+  const was: any[] = before?.navigation?.footer ?? []
+  const now: any[] = after?.navigation?.footer ?? []
+  if (now.length > was.length) return true
+  return now.some((n) => !was.some((w) => w?.href === n?.href))
+}
+
 /** Storefront areas the platform renders itself (cart, checkout, sign-in, account). */
 const PROTECTED_PATH = /^\/(cart|checkout|account|login|log-in|signin|sign-in|auth)(\/|$)/i
 /** Link labels that present a link as sign-in, account, cart or checkout (exact labels only). */
@@ -60,7 +105,8 @@ const strings = (value: unknown, into: Set<string>) => {
   else if (value && typeof value === "object") for (const x of Object.values(value)) strings(x, into)
   return into
 }
-const at = (value: any, pointer: string) => pointer.split("/").slice(1).reduce((v, k) => v?.[k.replace(/~1/g, "/").replace(/~0/g, "~")], value)
+export const acceptedStrings = (trusted: unknown[]): Set<string> => trusted.reduce<Set<string>>((s, x) => strings(x, s), new Set())
+export const at = (value: any, pointer: string) => pointer.split("/").slice(1).reduce((v, k) => v?.[k.replace(/~1/g, "/").replace(/~0/g, "~")], value)
 
 async function linkIssues(c: C, tenantId: string, cfg: unknown, trusted: unknown[]): Promise<DraftIssue[]> {
   const key = (l: Link) => JSON.stringify([l.href, l.labels])
@@ -136,10 +182,12 @@ const covers = (re: RegExp, x: any) => [x.href, x.slug, x.label?.en, x.label?.ar
  * With `current` (a draft edit) only what this edit removes is reported, so an older draft stays editable.
  */
 const isPlatformLink = (n: any) => LEGAL_LINKS.some((l) => hrefKey(l.href) === hrefKey(n?.href))
-export function legalIssues(next: any, published: any, o: { automated?: boolean; current?: any } = {}): DraftIssue[] {
+/** Categories a person may deliberately remove (with an explicit confirmation); terms, privacy and refund stay protected. */
+export const REMOVABLE_LEGAL = ["shipping", "policy"] as const
+
+function legalFindings(next: any, published: any, o: { automated?: boolean; current?: any } = {}): Array<{ name: string; issue: DraftIssue }> {
   if (!published) return []
-  const issues: DraftIssue[] = []
-  const refuse = (pointer: string, message: string) => issues.push({ pointer, code: "protected_content", message })
+  const out: Array<{ name: string; issue: DraftIssue }> = []
   for (const [name, re] of Object.entries(LEGAL)) {
     for (const [pointer, list, what] of [["/navigation/footer", footerLinks, "footer link"], ["/pages", legalPages, "page"]] as const) {
       // The platform's own terms and privacy links are re-added to every draft and publish, so they are never the merchant's to keep.
@@ -147,11 +195,27 @@ export function legalIssues(next: any, published: any, o: { automated?: boolean;
       if (!live.length || (o.current && !list(o.current).some((x) => covers(re, x)))) continue
       const kept = list(next)
       const address = (x: any) => x.href ?? x.slug
-      if (!kept.some((x) => covers(re, x))) refuse(pointer, `The published ${name} ${what} cannot be removed`)
-      else if (o.automated && live.some((x) => !kept.some((y) => address(y) === address(x)))) refuse(pointer, `The published ${name} ${what} keeps its address; a person can change it in the website editor`)
+      const refuse = (message: string) => out.push({ name, issue: { pointer, code: "protected_content", message } })
+      if (!kept.some((x) => covers(re, x))) refuse(`The published ${name} ${what} cannot be removed`)
+      else if (o.automated && live.some((x) => !kept.some((y) => address(y) === address(x)))) refuse(`The published ${name} ${what} keeps its address; a person can change it in the website editor`)
     }
   }
-  return issues
+  return out
+}
+
+/** The legal notice categories a draft has removed from what is live. */
+export const removedLegalCategories = (next: any, published: any): string[] => [...new Set(legalFindings(next, published).map((f) => f.name))]
+
+
+/**
+ * Published legal notices are never stripped: a terms, privacy or refund page or footer link that is live may be renamed
+ * or replaced, not removed, hidden or emptied. An AI-assisted change must also keep the published addresses (a person may move them).
+ * With `current` (a draft edit) only what this edit removes is reported, so an older draft stays editable.
+ * `confirmed`: categories (REMOVABLE_LEGAL only) a person deliberately removed; the caller passes them for a person only.
+ */
+export function legalIssues(next: any, published: any, o: { automated?: boolean; current?: any; confirmed?: readonly string[] } = {}): DraftIssue[] {
+  const ok = new Set((o.confirmed ?? []).filter((x) => (REMOVABLE_LEGAL as readonly string[]).includes(x)))
+  return legalFindings(next, published, o).filter((f) => !ok.has(f.name)).map((f) => f.issue)
 }
 
 /** The refusal, in the shape the app already reads: details.reason and details.issues (JSON pointers). */

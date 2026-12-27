@@ -17,7 +17,7 @@ import { designIssues } from "./website-design"
 import { studioEnabled } from "./website-studio-access"
 import { AI_SITE_KEYS, PROFILE_OWNED_BRANDING_KEYS, PROFILE_OWNED_SITE_KEYS, CampaignOverlayDraft, CopyDraft, accentReadable, isAiAssisted, type AssistedBy, type GenerationTarget } from "./apple-fm/shapes"
 import { aiLinkIssues, referenceIssues, resolveMediaIds } from "./apple-fm/resolve"
-import { contentError, contentIssues, ensureLegalLinks, legalFooterFullIssue, legalIssues } from "./website-content"
+import { acceptedStrings, at, changedOnly, contentError, contentIssues, ensureLegalLinks, footerGrows, legalFooterFullIssue, legalIssues, REMOVABLE_LEGAL, removedLegalCategories, withoutAccepted } from "./website-content"
 import { availabilityView, publishedStateOf } from "./website-availability"
 import { LATEST, MANIFESTS, legacyTheme, manifestOf, manifestRender, presetOf, resolveSite, sedraBranding, validateStarterSections, type LegacyTheme, type PublicSite, type SiteOverlay } from "./themes"
 
@@ -245,22 +245,25 @@ export const issuesOf = (err: z.ZodError) => err.issues.slice(0, 50).map((x) => 
 /** `assisted_by` (additive, 2026-12-01): "on_device" | "cloud" | "template" | "manual" when AI or a template helped. */
 export type ChangedBy = { type: string; id: string; name?: string | null; channel?: string | null; assisted_by?: AssistedBy | null }
 
+/** Categories of published notices a person deliberately removed from the draft (kept until the draft is published or discarded). */
+const confirmedRemovals = (site: any): string[] => (Array.isArray(site?.draft_changed_by?.legal_removal_confirmed) ? site.draft_changed_by.legal_removal_confirmed : [])
+
 /** Who made a capability's draft change. */
 export const changedBy = (ctx: any) => ({ type: ctx.actor.type === "api_client" ? "ai_assistant" : ctx.actor.type, id: ctx.actor.id, name: ctx.actor.name ?? null, channel: ctx.channel })
 
-export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy) {
+export async function updateDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy, opts: { confirmLegalRemoval?: boolean } = {}) {
   // Without if_revision a caller accepts being applied to the latest draft: if another edit is saved in between, merge
   // again on top of it, so edits to other keys are never silently lost.
   for (let attempt = 1; ; attempt++) {
     try {
-      return await saveDraft(c, tenantId, patch, themeId, ifRevision, changedBy)
+      return await saveDraft(c, tenantId, patch, themeId, ifRevision, changedBy, opts)
     } catch (e: any) {
       if (ifRevision || e?.details?.reason !== "revision_conflict" || attempt >= 8) throw e
     }
   }
 }
 
-async function saveDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy) {
+async function saveDraft(c: C, tenantId: string, patch: Record<string, unknown>, themeId?: string, ifRevision?: string | null, changedBy?: ChangedBy, opts: { confirmLegalRemoval?: boolean } = {}) {
   const site = await getSite(c, tenantId)
   if (ifRevision && ifRevision !== draftRevision(site.draft)) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: draftRevision(site.draft) })
   const theme = themeOf(themeId ?? site.theme_id)
@@ -271,12 +274,17 @@ async function saveDraft(c: C, tenantId: string, patch: Record<string, unknown>,
   const automated = changedBy?.type === "ai_assistant" || changedBy?.type === "api_client" || isAiAssisted(changedBy?.assisted_by)
   // The platform's terms and privacy links are part of every draft (WS-05): added here, after the content rules ran on what was written.
   const issues = await contentIssues(c, tenantId, merged.data, [site.draft, site.published], { automated })
-  issues.push(...legalIssues(merged.data, site.published, { automated, current: site.draft }))
-  if (ensureLegalLinks(merged.data).full) issues.push(legalFooterFullIssue())
+  // A person may deliberately remove a published shipping or legal page (explicit confirmation); an assistant never.
+  const confirmed = [...(!automated && opts.confirmLegalRemoval ? REMOVABLE_LEGAL : []), ...confirmedRemovals(site)]
+  issues.push(...legalIssues(merged.data, site.published, { automated, current: site.draft, confirmed }))
+  // The footer limit applies to a write that makes the footer longer or adds links, not to one that leaves existing links as they are.
+  if (footerGrows(site.draft, merged.data) && ensureLegalLinks(JSON.parse(JSON.stringify(merged.data))).full) issues.push(legalFooterFullIssue())
   if (issues.length) throw contentError(issues)
+  ensureLegalLinks(merged.data)
   withIds(merged.data)
+  const removed = removedLegalCategories(merged.data, site.published).filter((x) => confirmed.includes(x))
   const problems = checkCompat(theme, merged.data, await activeModules(c, tenantId))
-  const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString() } } : {}) }, site.draft)
+  const updated = await writeSiteJson(c, site.id, { draft: merged.data }, { ...(themeId ? { theme_id: theme.id, theme_version: theme.version } : {}), ...(changedBy ? { draft_changed_by: { ...changedBy, at: new Date().toISOString(), ...(removed.length ? { legal_removal_confirmed: removed } : {}) } } : {}) }, site.draft)
   return { site: updated, warnings: problems, revision: draftRevision(updated.draft) }
 }
 
@@ -338,7 +346,7 @@ export async function publish(c: C, tenantId: string, actor: string, note?: stri
   const problems = checkCompat(theme, cfg, await activeModules(c, tenantId))
   if (problems.length) throw new FouladError("conflict", "The draft cannot be published", { problems })
   // A draft stored before these rules, or written by any other path, is held to them too.
-  await assertPublishSafeguards(c, tenantId, site, cfg, trusted)
+  await assertPublishSafeguards(c, tenantId, site, cfg, trusted, { fromDraft: true })
   // Mandatory legal links are added to configurations that predate the rule (the draft follows, so draft and published stay equal).
   if (ensureLegalLinks(cfg).added.length) await writeSiteJson(c, site.id, { draft: cfg })
   const svc = c.resolve(WEBSITE_MODULE)
@@ -359,11 +367,11 @@ export async function publish(c: C, tenantId: string, actor: string, note?: stri
  * `trusted`: further configurations whose content is already accepted (for a rollback, the old version being restored);
  * what is already on the published site is always accepted.
  */
-export async function assertPublishSafeguards(c: C, tenantId: string, site: any, cfg: any, trusted: unknown[] = [], o: { rescanText?: boolean } = {}) {
+export async function assertPublishSafeguards(c: C, tenantId: string, site: any, cfg: any, trusted: unknown[] = [], o: { rescanText?: boolean; fromDraft?: boolean } = {}) {
   // The platform links are added at publish, so the legal rules judge the configuration as it will go live.
   const probe = JSON.parse(JSON.stringify(cfg))
   const full = ensureLegalLinks(probe).full
-  const issues = [...(await contentIssues(c, tenantId, cfg, [site.published, ...trusted], o)), ...legalIssues(cfg, site.published)]
+  const issues = [...(await contentIssues(c, tenantId, cfg, [site.published, ...trusted], o)), ...legalIssues(cfg, site.published, { confirmed: o.fromDraft ? confirmedRemovals(site) : [] })]
   if (full) issues.push(legalFooterFullIssue())
   if (issues.length) throw contentError(issues, "conflict")
 }
@@ -959,7 +967,7 @@ export function unchangedSectionPointers(draft: any, patch: any): string[] {
  * contrast, and the mobile-first recommendations (advisory warnings for everyone). A valid result carries
  * `normalized_patch`, which the app sends unchanged to update_draft (with assisted_by); publishing stays an approval.
  */
-export async function validateDraft(c: C, tenantId: string, input: ValidateDraftInput, scope: { vendorId?: string | null; compatAsWarnings?: boolean } = {}) {
+export async function validateDraft(c: C, tenantId: string, input: ValidateDraftInput, scope: { vendorId?: string | null; compatAsWarnings?: boolean; confirmLegalRemoval?: boolean } = {}) {
   const target: GenerationTarget = input.target ?? "site"
   const [row] = await c.resolve(WEBSITE_MODULE).listWebsites({ tenant_id: tenantId }, { take: 1 })
   let draft: any = row?.draft ?? null
@@ -990,7 +998,10 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
   const patch = input.patch
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) { issues.push({ pointer: "", code: "invalid_type", message: "The patch must be an object" }); return done(null) }
   // People may type the approved business-profile tokens ({{trading_name}} ...); AI may not (closed list, WS-01).
-  issues.push(...scanUnsafe(patch, { profileTokens: !ai }))
+  // Only what this write adds or changes is scanned and counted toward the size limit: text already stored in the draft or the
+  // published site passes unchanged. An assistant's write stays under the full rules.
+  const stored = [draft, row?.published ?? null]
+  issues.push(...scanUnsafe(ai ? patch : withoutAccepted(changedOnly(patch, stored), acceptedStrings(stored)), { profileTokens: !ai }))
   if (issues.length) return done(null)
   const media = await resolveMediaIds(c, tenantId, patch)
   issues.push(...media.issues)
@@ -1028,7 +1039,7 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
       const touched = new Set(Object.keys(normalized))
       for (const x of compatIssues(theme, merged.data, await activeModules(c, tenantId))) (touched.has(x.pointer.split("/")[1]) && !scope.compatAsWarnings ? issues : warnings).push(x)
       // The legal footer links are part of every draft: an edit that would leave no room for them is refused.
-      if (normalized.navigation && ensureLegalLinks(JSON.parse(JSON.stringify(merged.data))).full) issues.push(legalFooterFullIssue())
+      if (normalized.navigation && footerGrows(draft, merged.data) && ensureLegalLinks(JSON.parse(JSON.stringify(merged.data))).full) issues.push(legalFooterFullIssue())
       const ids = merged.data.home.sections.map((s) => s.id).filter(Boolean)
       if (new Set(ids).size !== ids.length) warnings.push({ pointer: "/home/sections", code: "duplicate_id", message: "Section ids repeat; the server assigns new ids to the duplicates" })
       if (merged.data.home.sections.filter((s) => s.type === "hero").length > 1) warnings.push({ pointer: "/home/sections", code: "multiple_heroes", message: "More than one hero pushes products below the first screen on mobile" })
@@ -1079,9 +1090,13 @@ export async function validateDraft(c: C, tenantId: string, input: ValidateDraft
     // The same content rules update_draft and publish apply, so a dry run never accepts what they refuse.
     const next = target === "site" ? { ...(draft ?? {}), ...normalized } : normalized
     issues.push(...(await contentIssues(c, tenantId, next, existing, { automated: ai })))
-    if (target === "site") issues.push(...legalIssues(next, row?.published, { automated: ai, current: draft }))
+    if (target === "site") issues.push(...legalIssues(next, row?.published, { automated: ai, current: draft, confirmed: [...(!ai && scope.confirmLegalRemoval ? REMOVABLE_LEGAL : []), ...confirmedRemovals(row)] }))
     if (ai) issues.push(...(await aiLinkIssues(c, tenantId, normalized)))
-    issues.push(...(await referenceIssues({ container: c, tenantId, vendorId: scope.vendorId ?? null }, normalized)))
+    const refs = await referenceIssues({ container: c, tenantId, vendorId: scope.vendorId ?? null }, normalized)
+    // A reference that is merely sent again (it is already stored) does not block saving; it is reported as a warning.
+    // New references, and everything an assistant writes, must resolve.
+    const known = acceptedStrings(stored)
+    for (const r of refs) { const v = at(normalized, r.pointer); ((!ai && typeof v === "string" && known.has(v)) ? warnings : issues).push(r) }
   }
   warnings.push(...translationWarnings(normalized))
   return done(normalized)

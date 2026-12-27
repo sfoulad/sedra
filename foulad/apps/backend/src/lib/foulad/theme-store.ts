@@ -143,7 +143,7 @@ async function publishable(c: C, tenantId: string, site: any) {
   if (!theme) throw new FouladError("conflict", "The draft's theme is not available", { reason: "theme_not_found" })
   const problems = checkCompat(theme, cfg.data, await activeModules(c, tenantId))
   if (problems.length) throw new FouladError("conflict", "The draft cannot be published", { reason: "draft_incompatible", problems })
-  await assertPublishSafeguards(c, tenantId, site, cfg.data)
+  await assertPublishSafeguards(c, tenantId, site, cfg.data, [], { fromDraft: true })
   return cfg.data
 }
 

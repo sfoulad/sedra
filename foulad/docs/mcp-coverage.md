@@ -759,17 +759,17 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | website | `website.design.get` | yes (invoke) | yes | yes | viewer | - | - | http:website-design |
 | website | `website.design.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | http:website-design |
 | website | `website.diff` | yes (`GET website/diff`) | yes | yes | viewer | - | - | merchant-ai, storefront-render, website-editing |
-| website | `website.discard_draft` | yes (`POST website/draft/discard`) | yes | yes | manager | AI: approval for Discarding the draft throws away unpublished work and cannot be undone; dry_run + idempotency | - | http:website-studio-security |
+| website | `website.discard_draft` | yes (`POST website/draft/discard`) | yes | yes | manager | AI: approval for Discarding the draft throws away unpublished work and cannot be undone; dry_run + idempotency | - | http:website-existing-content, http:website-studio-security |
 | website | `website.editor.apply` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | http:website-editor |
 | website | `website.generation_schema` | yes (invoke) | yes | yes | viewer | - | - | http:sedra-default-theme |
 | website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai, storefront-render, website-editing |
 | website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey, storefront-render, website-editing, http:mcp-read-only-connections |
 | website | `website.preview_render` | yes (invoke) | yes | yes | manager | - | - | - |
 | website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:website-content-safety, http:website-editor, http:website-studio-security |
-| website | `website.republish` | yes (`POST website/republish`) | yes | approval | manager | AI: approval | - | http:website-studio-security, http:website-unpublish |
+| website | `website.republish` | yes (`POST website/republish`) | yes | approval | manager | AI: approval | - | http:website-existing-content, http:website-studio-security, http:website-unpublish |
 | website | `website.rollback` | yes (`POST website/rollback`) | yes | approval | manager | AI: approval | - | merchant-ai, storefront-render |
 | website | `website.schedule_publish` | yes (`POST website/schedule`) | yes | approval | manager | AI: approval | - | - |
-| website | `website.schedule.cancel` | yes (`POST website/schedule/cancel`) | yes | yes | manager | AI: approval for Cancelling removes a scheduled publish a person approved; dry_run + idempotency | - | http:website-studio-security |
+| website | `website.schedule.cancel` | yes (`POST website/schedule/cancel`) | yes | yes | manager | AI: approval for Cancelling removes a scheduled publish a person approved; dry_run + idempotency | - | http:website-existing-content, http:website-studio-security |
 | website | `website.schedule.get` | yes (`GET website/schedule`) | yes | yes | viewer | - | - | http:website-studio-security |
 | website | `website.schema` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, website-editing, http:apple-fm-contract, http:sedra-default-theme |
 | website | `website.status` | yes (`GET website/address`) | yes | yes | viewer | - | - | merchant-ai, http:website-unpublish |
@@ -777,7 +777,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | website | `website.themes.get` | yes (`GET website/themes/[id]`) | yes | yes | viewer | - | - | - |
 | website | `website.themes.list` | yes (`GET website/themes`) | yes | yes | viewer | - | - | - |
 | website | `website.unpublish` | yes (`POST website/unpublish`) | yes | approval | manager | AI: approval | - | app, http:website-unpublish |
-| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:sedra-default-theme, http:website-content-safety, http:website-design, http:website-editor, http:website-studio-security |
+| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:sedra-default-theme, http:website-content-safety, http:website-design, http:website-editor, http:website-existing-content, http:website-studio-security |
 | website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | app, website-editing, http:apple-fm-contract, http:website-design |
 | website | `website.versions.list` | yes (`GET website/versions`) | yes | yes | viewer | - | - | merchant-ai |
 | workforce | `workforce.actions.get` | yes (invoke) | yes | yes | viewer | - | - | http:living-workforce |

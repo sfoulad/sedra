@@ -30,15 +30,18 @@ import { WEBSITE_MODULE } from "../../../modules/website"
  */
 export const effectiveAssistedBy = (actor: { type: string }, declared?: AssistedBy | null): AssistedBy | undefined => (actor.type === "api_client" ? "cloud" : declared ?? undefined)
 
-export async function assistedPatch(c: any, tenantId: string, i: { patch: Record<string, unknown>; theme_id?: string; if_revision?: string | null; assisted_by?: AssistedBy | null }, vendorId: string | null = null) {
+export async function assistedDraft(c: any, tenantId: string, i: { patch: Record<string, unknown>; theme_id?: string; if_revision?: string | null; assisted_by?: AssistedBy | null; confirm_legal_removal?: boolean }, vendorId: string | null = null) {
   // ONE validator for every client and every value (or absence) of assisted_by (WS-01). `assisted_by` is a recorded label;
   // the strictness never depends on it: AI-labelled writes also get the AI key allowlist, people keep their profile keys.
   const ai = isAiAssisted(i.assisted_by)
   // A retired theme keeps its earlier answer for people: 409 theme_retired, before the content is looked at.
   if (i.theme_id && !ai) assertThemeSelectable(await getSite(c, tenantId), i.theme_id)
-  const v = await validateDraft(c, tenantId, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: i.assisted_by ?? "manual" }, { vendorId, compatAsWarnings: !ai })
+  const v = await validateDraft(c, tenantId, { patch: i.patch, theme_id: i.theme_id, if_revision: i.if_revision, assisted_by: i.assisted_by ?? "manual" }, { vendorId, compatAsWarnings: !ai, confirmLegalRemoval: i.confirm_legal_removal === true && !ai })
   if (!v.valid) throw new FouladError("invalid_input", "The draft did not pass validation", { reason: "draft_validation_failed", issues: v.issues })
-  return v.normalized_patch as Record<string, unknown>
+  return { patch: v.normalized_patch as Record<string, unknown>, warnings: v.warnings }
+}
+export async function assistedPatch(c: any, tenantId: string, i: Parameters<typeof assistedDraft>[2], vendorId: string | null = null) {
+  return (await assistedDraft(c, tenantId, i, vendorId)).patch
 }
 export { changedBy }
 defineCapability({
@@ -125,6 +128,7 @@ defineCapability({
   bindProposal: async (ctx, i) => ({ ...i, if_published_version: (await getSite(ctx.container, ctx.tenantId!)).published_version ?? 0 }),
   preview: async (ctx) => republishPreview(ctx.container, ctx.tenantId!),
   handler: async (ctx, i) => {
+    if (ctx.approvedExecution && i.if_published_version === undefined) throw new FouladError("conflict", "This approval is not bound to a published version. Propose it again and approve it.", { reason: "approval_not_bound" })
     if (i.if_published_version !== undefined && i.if_published_version !== ((await getSite(ctx.container, ctx.tenantId!)).published_version ?? 0)) throw new FouladError("conflict", "The published version changed after this was approved. Nothing was changed: approve a new request.", { reason: "snapshot_changed" })
     return republish(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`)
   },
@@ -273,16 +277,30 @@ defineCapability({
   },
 })
 
+/** Proposals that destroy work are bound to the draft revision they were created against (filled in when the proposal is stored). */
+const bindToDraftRevision = async (ctx: any, i: { if_revision?: string }) => {
+  const rev = draftRevision((await getSite(ctx.container, ctx.tenantId!)).draft)
+  if (i.if_revision && i.if_revision !== rev) throw new FouladError("conflict", "The website draft changed since you read it. Read it again before proposing this.", { reason: "revision_conflict", current_revision: rev })
+  return { ...i, if_revision: rev }
+}
+/** An approved run must carry the binding, and the draft must still be the revision it was bound to. */
+const assertBoundRevision = async (ctx: any, bound?: string) => {
+  if (ctx.approvedExecution && !bound) throw new FouladError("conflict", "This approval is not bound to a draft revision. Propose it again and approve it.", { reason: "approval_not_bound" })
+  if (bound && bound !== draftRevision((await getSite(ctx.container, ctx.tenantId!)).draft)) throw new FouladError("conflict", "The website draft changed after this was approved. Nothing was changed: approve a new request.", { reason: "snapshot_changed" })
+}
+
 defineCapability({
   name: "website.discard_draft",
   title: "Discard draft changes",
   description: "Throws away unpublished draft changes and goes back to the published website. Supports dry_run. From an AI connection this only creates an approval request that a person decides.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
-  input: z.object({}).strict(),
+  // Additive: if_revision binds the approval to the draft revision it was created for (filled in by the server).
+  input: z.object({ if_revision: z.string().max(32).optional() }).strict(),
   // The draft has no history: an AI client only proposes, a person approves (WS-09). People at the screen discard directly.
   apiClientApproval: { reason: "Discarding the draft throws away unpublished work and cannot be undone", when: () => true },
+  bindProposal: bindToDraftRevision,
   preview: async (ctx) => { const s = await getSite(ctx.container, ctx.tenantId!); return diffDraft(s.draft, s.published) },
-  handler: async (ctx) => discardDraft(ctx.container, ctx.tenantId!, changedBy(ctx)),
+  handler: async (ctx, i) => { await assertBoundRevision(ctx, i.if_revision); return discardDraft(ctx.container, ctx.tenantId!, changedBy(ctx)) },
 })
 
 /* ------------------------------------------------------------------ Theme Store v1 (D4) */
@@ -341,9 +359,10 @@ defineCapability({
   title: "Cancel the scheduled website publish",
   description: "Cancels the scheduled website publish before it runs. Nothing on the live website changes. From an AI connection this only creates an approval request that a person decides.",
   action: "write", scope: "storefront:write", minRole: "manager", tenantScoped: true,
-  input: z.object({}).strict(),
+  input: z.object({ if_revision: z.string().max(32).optional() }).strict(),
   // A scheduled publish is a person's approved decision: an AI client may only propose cancelling it (WS-09).
   apiClientApproval: { reason: "Cancelling removes a scheduled publish a person approved", when: () => true },
+  bindProposal: bindToDraftRevision,
   preview: async (ctx) => getSchedule(ctx.container, ctx.tenantId!),
-  handler: async (ctx) => cancelSchedule(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`),
+  handler: async (ctx, i) => { await assertBoundRevision(ctx, i.if_revision); return cancelSchedule(ctx.container, ctx.tenantId!, `${ctx.actor.type}:${ctx.actor.id}`) },
 })

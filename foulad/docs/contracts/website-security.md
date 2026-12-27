@@ -42,3 +42,14 @@ policy field exists, and there is no cookie or consent UI (storefront runs no Ja
 - `website.apply_template`: output validated like any draft; carried-forward content re-checked; AI clients need `if_revision` to replace.
 - Upload links: single use in the shared store (production refuses without it); the issuer must still be an operator or above.
 - `website.discard_draft` and `website.schedule.cancel`: AI clients only create an approval (the draft has no history).
+
+## Existing content stays editable
+Only what a write adds or changes is checked against the current content rules; text, links and references that are byte-identical to
+what the draft or the published site already holds pass unchanged, and the 64 KB size limit counts only what a write adds or changes.
+A reference that is merely sent again and no longer resolves is returned as a warning (`validation_warnings`, code
+`unknown_reference`) and does not block saving. New content and everything an assistant writes stay under the full rules.
+The footer limit applies to a write that makes the footer longer or adds a link. A person can remove a published shipping or
+cookies/warranty/legal page with `confirm_legal_removal: true` on `POST .../website/draft` (not for assistants; terms, privacy and
+refund notices stay protected); the confirmation is kept with the draft so that publishing it is accepted.
+Approvals for `website.discard_draft` and `website.schedule.cancel` carry `if_revision` (filled in by the server) and `website.republish`
+carries `if_published_version`; an approval that is unbound is refused (`approval_not_bound`) and one whose state has moved is refused with 409 `snapshot_changed`.
