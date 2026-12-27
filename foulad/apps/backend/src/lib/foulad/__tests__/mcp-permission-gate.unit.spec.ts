@@ -51,6 +51,7 @@ const APPROVAL_CLASSES = {
   `),
   approval: words(`
     accounting.opening_balances.capture
+    accounting.reconcile_held_refund
     accounting.setup_configure
     checkout.settings.set
     customers.contact.update
@@ -121,6 +122,7 @@ const APPROVAL_CLASSES = {
     delivery.options.update
     finance.quotations.convert
     finance.quotations.send
+    marketplace.vendors.set_status
     promotions.create
     promotions.set_status
     promotions.update
@@ -162,8 +164,9 @@ const APPROVAL_CLASSES = {
     inventory.levels.bulk_set
     inventory.levels.set
     locations.address.set
-    marketplace.vendors.set_status
+    media.crop
     media.delete
+    media.import_attachment
     media.import_url
     media.replace_in_draft
     media.update
@@ -203,6 +206,7 @@ const APPROVAL_CLASSES = {
     support.settings.set
     website.apply_template website.design.update
     website.editor.apply
+    website.media.assign
     website.preview_link
     website.update_draft
   `),
