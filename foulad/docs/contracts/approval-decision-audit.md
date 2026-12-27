@@ -35,7 +35,9 @@ The block (a snapshot is used only while it still matches the approval row, same
 
 ## Minimisation
 
-- People (merchant app) and platform staff get the person's name as `label` where the user record has one, otherwise a role label. Assistants (MCP, API credentials) get only a generic label (`Business owner`, `Team member`, `Manager`, `Platform staff`, `Test identity`, `AI assistant`) with the opaque id, the same convention as ids for parties in assistant reads.
+- Who sees a name (`audienceFor` in `approval-decision-audit.ts`): platform staff see names for everyone. Owners and managers of the business see the name of a current member of that business (a decision, a requester). Viewers, operators and vendor-seat users see the decision, its time and a role label (`owner`, `manager`, ...) but never a person's name. Assistants (MCP, API credentials) get only a generic label (`Business owner`, `Team member`, `Manager`, `Sedra support`, `Test identity`, `AI assistant`) with the opaque id. A name that cannot be tied to a current member (a decision recorded before the snapshot existed, a requester who holds no seat) is not shown to merchants.
+- Platform staff are never named to merchants or vendors: their decisions and act-as requests read `Sedra support` and carry no id (`id: null`) outside the platform view.
+- Owner decision (not stated in the earlier contract, applied here as the safer rule, to be confirmed by the owner): viewers and vendor seats see a role label instead of a name.
 - Email, phone, IP and device identifiers of the decision-maker never appear in any of these views; tests assert the raw bodies.
 - Decisions on test businesses stay hidden from non-QA actors by the existing QA visibility rules; this change widens nothing.
 

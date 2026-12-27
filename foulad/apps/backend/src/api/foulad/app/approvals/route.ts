@@ -6,7 +6,7 @@ import { resolveTenant } from "../../../../lib/foulad/pipeline"
 import { limitOf, nextOffsetCursor, offsetFrom } from "../../../../lib/foulad/paging"
 import { revisionView } from "../../../../lib/foulad/approval-revisions"
 import { approvalFeed } from "../../../../lib/foulad/qa-visibility"
-import { decisionBlocks, rapidDecisionFlags } from "../../../../lib/foulad/approval-decision-audit"
+import { audienceFor, decisionBlocks, rapidDecisionFlags } from "../../../../lib/foulad/approval-decision-audit"
 import { inboxContext } from "../../../../lib/foulad/notification-scope"
 
 /**
@@ -41,7 +41,7 @@ export const GET = appRoute({}, async (req, _b, ctx) => {
   const byId = new Map(found.map((r: any) => [r.id, r]))
   const rows = feed.ids.map((id) => byId.get(id)).filter(Boolean) as any[]
   // Who decided, when, in what capacity (approval-decision-audit.ts); owners also see the read-only rapid-decision review.
-  const decisions = await decisionBlocks(req.scope, rows, "person")
+  const decisions = await decisionBlocks(req.scope, rows, audienceFor(a, tenantId))
   const rapid = hasRole(a, tenantId, "owner") ? rapidDecisionFlags(rows) : null
   return {
     approvals: rows.map((r: any) => ({

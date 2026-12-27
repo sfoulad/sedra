@@ -10,7 +10,7 @@ import { fakeApprovalPg } from "./fake-approval-pg"
 import type { Actor } from "../authz"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
-import { NOT_RECORDED, buildSnapshot, decisionBlock, decisionBlocks, rapidDecisionFlags, requesterActorType } from "../approval-decision-audit"
+import { NOT_RECORDED, audienceFor, buildSnapshot, decisionBlock, decisionBlocks, rapidDecisionFlags, requesterActorType } from "../approval-decision-audit"
 
 /**
  * Approval decision audit (docs/contracts/approval-decision-audit.md): who decided, in what capacity, when, through which
@@ -64,12 +64,15 @@ function container(o: { qa?: string[] } = {}) {
     // Everything a person record could leak: the views must show none of it.
     { id: "user_owner", first_name: "Olivia", last_name: "Sentinel", email: EMAIL, metadata: { phone: PHONE, ip: IP } },
     { id: "user_mgr", first_name: "Manny", last_name: "Manager", email: "m@leak-check.example" },
+    { id: "user_staff", first_name: "Stella", last_name: "Staffer", email: "s@leak-check.example" },
   ]
+  // Current members of ten_a (the platform staff user holds no seat).
+  const seats = [{ tenant_id: "ten_a", actor_id: "user_owner", actor_type: "user", role: "owner" }, { tenant_id: "ten_a", actor_id: "user_mgr", actor_type: "user", role: "manager" }]
   const tenants = {
     listTenants: async () => [{ id: "ten_a", handle: "shop", status: "active", settings: {} }],
     retrieveTenant: async (id: string) => ({ id, settings: {} }),
     listApiClients: async (f: any) => (f.id === "apic_1" || arr(f.id).includes("apic_1") ? [{ id: "apic_1", name: "Acme Bot", status: "active", scopes: { scopes: ["catalog:write"] } }] : []),
-    listTenantMembers: async (f: any) => (f.actor_id === "apic_1" ? [{ tenant_id: "ten_a", role: "manager", actor_type: "api_client", actor_id: "apic_1" }] : []),
+    listTenantMembers: async (f: any) => (f.actor_type === "user" ? seats.filter((m) => arr(f.tenant_id).includes(m.tenant_id) && arr(f.actor_id).includes(m.actor_id)) : f.actor_id === "apic_1" ? [{ tenant_id: "ten_a", role: "manager", actor_type: "api_client", actor_id: "apic_1" }] : []),
   }
   const userModule = { listUsers: jest.fn(async (f: any) => users.filter((u) => arr(f.id).includes(u.id)).map(({ id, first_name, last_name }) => ({ id, first_name, last_name }))) }
   const c = { resolve: (k: string) => (({ [TENANT_MODULE]: tenants, [AGENT_GOVERNANCE_MODULE]: gov, foulad_business: NO_PLANS, [Modules.USER]: userModule, [Modules.EVENT_BUS]: { emit: async () => undefined }, __pg_connection__: pg, logger: { error: () => undefined } } as any)[k]) }
@@ -79,6 +82,9 @@ function container(o: { qa?: string[] } = {}) {
 const ai: Actor = { type: "api_client", id: "apic_1", scopes: ["catalog:write"], platformAdmin: false, memberships: { ten_a: "manager" } }
 const owner: Actor = { type: "user", id: "user_owner", scopes: "*", platformAdmin: false, memberships: { ten_a: "owner" } }
 const manager: Actor = { type: "user", id: "user_mgr", scopes: "*", platformAdmin: false, memberships: { ten_a: "manager" } }
+const staff: Actor = { type: "user", id: "user_staff", scopes: "*", platformAdmin: true, platformRole: true, memberships: {} } as any
+const viewer: Actor = { type: "user", id: "user_view", scopes: "*", platformAdmin: false, memberships: { ten_a: "viewer" } }
+const vendorSeat: Actor = { type: "user", id: "user_vend", scopes: "*", platformAdmin: false, memberships: { ten_a: "viewer" }, vendorScopes: { ten_a: "vend_1" } }
 let n = 0
 const propose = (c: any, actor: Actor = ai) => invoke(c, actor, { capability: "zz_audit.sensitive", tenant: "ten_a", input: { marker: "m1" }, idempotency_key: `aud-key-${++n}` }, { channel: actor.type === "user" ? "app" : "mcp" })
 const decideRow = (audits: any[]) => audits.filter((a) => a.capability === "approvals.decide")
@@ -331,5 +337,112 @@ describe("rapid-decision review (read-only, computed from timestamps already fet
     expect(f.get("r0")).toEqual({ rapid: true, rapid_in_hour: 5 })
     expect(f.get("r9")).toEqual({ rapid: false, rapid_in_hour: 1 })
     expect(f.get("r10")).toEqual({ rapid: false, rapid_in_hour: 0 })
+  })
+})
+
+describe("who sees names (viewers and vendor seats see a role label, platform staff are always masked from merchants)", () => {
+  const STAFF_NAME = "Stella Staffer"
+  const sees = (body: unknown, ...names: string[]) => names.map((x) => JSON.stringify(body).includes(x))
+
+  async function decidedBy(actor: Actor) {
+    const k = container()
+    const p = await propose(k.c)
+    await decideApproval(k.c, actor, p.approval_id!, "approve")
+    return k
+  }
+
+  it("audienceFor: assistants, platform staff, owners and managers, viewers and vendor seats", () => {
+    expect(audienceFor(ai, "ten_a")).toBe("assistant")
+    expect(audienceFor(staff, "ten_a")).toBe("platform")
+    expect(audienceFor(owner, "ten_a")).toBe("person")
+    expect(audienceFor(manager, "ten_a")).toBe("person")
+    expect(audienceFor(viewer, "ten_a")).toBe("limited")
+    expect(audienceFor(vendorSeat, "ten_a")).toBe("limited")
+    expect(audienceFor({ ...manager, vendorScopes: { ten_a: "vend_1" } }, "ten_a")).toBe("limited")
+  })
+
+  it("a limited audience gets decision, time and a role label, never the decider's name", async () => {
+    const { c, approvals } = await decidedBy(owner)
+    const b: any = (await decisionBlocks(c, approvals, "limited")).get("apr_1")
+    expect(b).toMatchObject({ recorded: true, decision: "approve", decided_by: { id: "user_owner", label: "owner", type: "owner", role: "owner" } })
+    expect(b.decided_at).toEqual(expect.any(String))
+    expect(sees(b, PERSON_NAME, "Olivia", "Sentinel")).toEqual([false, false, false])
+    const m: any = (await decisionBlocks(...(await decidedByArgs(manager)), "limited")).get("apr_1")
+    expect(m.decided_by).toMatchObject({ label: "manager", role: "manager" })
+    expect(sees(m, "Manny")).toEqual([false])
+  })
+  const decidedByArgs = async (a: Actor) => { const k = await decidedBy(a); return [k.c, k.approvals] as const }
+
+  it("an owner sees the name of a member's decision; a manager too", async () => {
+    for (const a of [owner, manager]) {
+      const { c, approvals } = await decidedBy(a)
+      const b: any = (await decisionBlocks(c, approvals, "person")).get("apr_1")
+      expect(b.decided_by.label).toBe(a === owner ? PERSON_NAME : "Manny Manager")
+    }
+  })
+
+  it("platform staff are masked from merchants and vendors (label Sedra support, no name, no id) and named for platform staff", async () => {
+    // The pipeline refuses a staff decision in a merchant context today, so the stored shape is built directly (snapshot + approval row).
+    const { c, approvals, audits } = container()
+    const apr = { id: "apr_1", tenant_id: "ten_a", status: "executed", created_at: new Date(), requested_by_type: "api_client", requested_by_id: "apic_1", input: {}, result: {} }
+    const at = new Date()
+    approvals.push({ ...apr, decided_by: "user_staff", decided_at: at })
+    audits.push({ id: "aud_x", created_at: at, tenant_id: "ten_a", capability: "approvals.decide", result_summary: { approval_id: "apr_1", decision: "approve", decision_audit: buildSnapshot(apr, staff, "approve", at, "web") } })
+    for (const audience of ["person", "limited", "assistant"] as const) {
+      const b: any = (await decisionBlocks(c, approvals, audience)).get("apr_1")
+      expect(b.decided_by).toMatchObject({ id: null, label: "Sedra support", type: "platform_staff" })
+      expect(JSON.stringify(b)).not.toContain(STAFF_NAME)
+      expect(JSON.stringify(b)).not.toContain("user_staff")
+    }
+    const p: any = (await decisionBlocks(c, approvals, "platform")).get("apr_1")
+    expect(p.decided_by).toMatchObject({ id: "user_staff", label: STAFF_NAME, type: "platform_staff" })
+  })
+
+  it("a decision recorded before the snapshot existed is named only for a current member of the business, to owners and managers", async () => {
+    const { c, approvals } = container()
+    const row = { id: "apr_old", tenant_id: "ten_a", status: "executed", decided_by: "user_staff", decided_at: new Date(), created_at: new Date(), requested_by_type: "api_client", requested_by_id: "apic_1", result: {} }
+    approvals.push(row, { ...row, id: "apr_old2", decided_by: "user_owner" })
+    const person = await decisionBlocks(c, approvals, "person")
+    expect(person.get("apr_old")!.decided_by).toMatchObject({ label: "Decision-maker" })
+    expect(person.get("apr_old2")!.decided_by).toMatchObject({ label: PERSON_NAME })
+    const limited = await decisionBlocks(c, approvals, "limited")
+    expect(JSON.stringify([...limited.values()])).not.toMatch(/Olivia|Stella/)
+  })
+
+  it("a platform staff requester (act-as) is masked from merchants, and a non-member requester is not named to owners", async () => {
+    const { c, approvals } = container()
+    approvals.push({ id: "apr_r", tenant_id: "ten_a", status: "pending", decided_by: null, decided_at: null, created_at: new Date(), requested_by_type: "user.act_as", requested_by_id: "user_staff" })
+    approvals.push({ id: "apr_r2", tenant_id: "ten_a", status: "pending", decided_by: null, decided_at: null, created_at: new Date(), requested_by_type: "user", requested_by_id: "user_staff" })
+    const person = await decisionBlocks(c, approvals, "person")
+    expect(person.get("apr_r")!.requested_by).toMatchObject({ id: null, label: "Sedra support", type: "platform_staff" })
+    expect(person.get("apr_r2")!.requested_by.label).not.toBe(STAFF_NAME)
+    expect(sees([...person.values()], STAFF_NAME)).toEqual([false])
+  })
+
+  async function surfaces(as: Actor, caps: string[]) {
+    const { c } = await decidedBy(owner)
+    const out: Record<string, any> = {}
+    for (const capability of caps) out[capability] = await invoke(c, as, { capability, tenant: "ten_a", input: capability === "approvals.list" ? { status: "executed" } : {} }, { channel: "app" })
+    return out
+  }
+  const vendorManager: Actor = { ...manager, id: "user_vm", vendorScopes: { ten_a: "vend_1" } }
+
+  it("approvals.list: a viewer and a vendor-seat user see a role label and no name; an owner sees the name", async () => {
+    for (const a of [viewer, vendorManager]) {
+      const r = await surfaces(a, ["approvals.list"])
+      expect([r["approvals.list"].ok, r["approvals.list"].error]).toEqual([true, undefined])
+      expect(r["approvals.list"].data[0].decision.decided_by).toMatchObject({ label: "owner", role: "owner" })
+      expect(sees(r, "Olivia", "Sentinel")).toEqual([false, false])
+    }
+    expect((await surfaces(owner, ["approvals.list"]))["approvals.list"].data[0].decision.decided_by.label).toBe(PERSON_NAME)
+  })
+
+  it("operations.audit_log: closed to viewers and vendor seats (whatever it returned would carry no name); an owner sees the name", async () => {
+    for (const a of [viewer, vendorManager]) {
+      const r = await surfaces(a, ["operations.audit_log"])
+      expect(sees(r, "Olivia", "Sentinel")).toEqual([false, false])
+    }
+    const o = await surfaces(owner, ["operations.audit_log"])
+    expect(o["operations.audit_log"].data.find((x: any) => x.approval)?.approval.decided_by.label).toBe(PERSON_NAME)
   })
 })

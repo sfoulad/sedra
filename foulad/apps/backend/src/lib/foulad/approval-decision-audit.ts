@@ -1,6 +1,7 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
-import type { Actor } from "./authz"
+import { hasRole, vendorScopeIn, type Actor } from "./authz"
+import { TENANT_MODULE } from "../../modules/tenant"
 import { stableHash } from "./keys"
 import { QA_CTES, qaApprovalSql, qaAuditSql } from "./production-metrics"
 import { clientNames, personNames } from "./business-activity"
@@ -30,7 +31,20 @@ export type DecisionActorType = "member" | "owner" | "platform_staff" | "system"
 /** A requester's type. A signed-in person is "person": the role they held when requesting is not recorded. */
 export type RequesterType = Exclude<DecisionActorType, "member" | "owner"> | "person" | "unknown"
 export type DecisionSource = "app" | "web" | "api"
-export type DecisionAudience = "person" | "assistant" | "platform"
+/**
+ * Who is looking. "person": an owner or manager of the business (names of the business's own members). "limited": a viewer, operator
+ * or vendor-seat user (decision, time and role label, never a name). "assistant": MCP and API credentials (generic labels).
+ * "platform": platform staff (names of everyone). Platform staff names are shown to the "platform" audience only.
+ */
+export type DecisionAudience = "person" | "limited" | "assistant" | "platform"
+
+/** The audience of a signed-in caller in one business: assistants and API clients are "assistant", staff in platform context "platform", owners and managers (never vendor seats) "person", everyone else "limited". */
+export function audienceFor(actor: Actor, tenantId: string): DecisionAudience {
+  if (actor.type !== "user") return "assistant"
+  if (actor.platformAdmin) return "platform"
+  if (vendorScopeIn(actor, tenantId)) return "limited"
+  return hasRole(actor, tenantId, "manager") ? "person" : "limited"
+}
 export type DecisionKind = "approve" | "reject" | "request_changes"
 
 export type DecisionSnapshot = {
@@ -164,17 +178,28 @@ export async function qaAuditIdSet(c: C, ids: string[]): Promise<Set<string>> {
 }
 
 const GENERIC_LABEL: Record<string, string> = {
-  owner: "Business owner", member: "Team member", person: "Team member", platform_staff: "Platform staff", qa_test: "Test identity", system: "Sedra", ai_assistant: "AI assistant", unknown: "Unknown",
+  owner: "Business owner", member: "Team member", person: "Team member", platform_staff: "Sedra support", qa_test: "Test identity", system: "Sedra", ai_assistant: "AI assistant", unknown: "Unknown",
 }
 const genericLabel = (type: string, role?: string) => (type === "member" && role === "manager" ? "Manager" : GENERIC_LABEL[type] ?? "Team member")
 
-/** Display labels for the people in these blocks. Names only for people's own and platform views; assistants get the generic label. */
-export async function labelsFor(c: C, audience: DecisionAudience, userIds: string[], clientIds: string[]) {
-  if (audience === "assistant") return { people: new Map<string, string>(), clients: new Map<string, string>() }
-  return { people: await personNames(c, [...new Set(userIds)]), clients: await clientNames(c, [...new Set(clientIds)]) }
+/**
+ * Display labels for the people in these blocks. Names only for the platform view and for a business's own members seen by its
+ * owners and managers; viewers, vendor seats and assistants get no person's name (see decisionBlock).
+ */
+export async function labelsFor(c: C, audience: DecisionAudience, userIds: string[], clientIds: string[], tenantIds: string[] = []) {
+  const members = new Set<string>()
+  if (audience === "assistant" || audience === "limited") return { people: new Map<string, string>(), clients: audience === "limited" ? await clientNames(c, [...new Set(clientIds)]) : new Map<string, string>(), members }
+  const users = [...new Set(userIds)]
+  if (audience === "person" && users.length && tenantIds.length) {
+    try {
+      const rows = await c.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: tenantIds, actor_type: "user", actor_id: users }, { take: users.length * tenantIds.length + 10, select: ["tenant_id", "actor_id"] })
+      for (const m of rows ?? []) members.add(`${m.tenant_id}:${m.actor_id}`)
+    } catch { /* no membership proof, no name */ }
+  }
+  return { people: await personNames(c, users), clients: await clientNames(c, [...new Set(clientIds)]), members }
 }
 
-export type Labels = Awaited<ReturnType<typeof labelsFor>>
+export type Labels = { people: Map<string, string>; clients: Map<string, string>; members?: Set<string> }
 
 /** Ids that need a label for these approval rows and snapshots (user ids of deciders and requesters, client ids of requesters). */
 export function labelIds(rows: any[], snaps: Map<string, DecisionSnapshot>) {
@@ -200,13 +225,24 @@ export function decisionBlock(row: any, snapIn: DecisionSnapshot | undefined, la
   // A snapshot describes one claim. It is used only while it still matches the approval row (same person, same instant): a claim that was
   // released (reject hook or requester rebuild failed) and decided again, or a row changed since, is shown as not recorded, never as a guess.
   const snap = snapIn && row.decided_by && snapIn.decided_by.id === row.decided_by && row.decided_at && Math.abs(new Date(snapIn.decided_at).getTime() - new Date(row.decided_at).getTime()) < 1000 ? snapIn : undefined
-  const label = (type: string, id: string | null, role?: string) => {
-    if (audience === "assistant") return genericLabel(type, role)
-    const named = type === "ai_assistant" ? labels.clients.get(id ?? "") : labels.people.get(id ?? "")
-    return named ?? genericLabel(type, role)
+  // Names: platform staff see everyone's. An owner or manager sees the name of a current member of this business only. A viewer or a vendor
+  // seat sees a role label ("owner", "manager"...) instead, and nobody outside the platform team ever sees a platform staff name.
+  const mayName = (type: string, id: string | null) => {
+    if (type === "platform_staff") return audience === "platform"
+    if (audience === "platform") return true
+    return audience === "person" && !!id && !!labels.members?.has(`${row.tenant_id}:${id}`)
   }
+  const label = (type: string, id: string | null, role?: string) => {
+    if (type === "ai_assistant") return audience === "assistant" ? genericLabel(type) : labels.clients.get(id ?? "") ?? genericLabel(type)
+    if (type === "platform_staff" && audience !== "platform") return "Sedra support"
+    if (mayName(type, id)) return labels.people.get(id ?? "") ?? genericLabel(type, role)
+    if (audience === "limited" && (type === "owner" || type === "member") && role && role !== NOT_RECORDED && role !== "none") return role
+    return genericLabel(type, role)
+  }
+  // The opaque id of platform staff is not shown to merchants and vendors either.
+  const idFor = (type: string, id: string | null) => (type === "platform_staff" && audience !== "platform" ? null : id)
   const reqType = requesterActorType(row.requested_by_type, row.requested_by_id)
-  const requested_by = { id: row.requested_by_id ?? null, label: label(reqType, row.requested_by_id ?? null), type: reqType }
+  const requested_by = { id: idFor(reqType, row.requested_by_id ?? null), label: label(reqType, row.requested_by_id ?? null), type: reqType }
   const decided = row.status !== "pending" && row.status !== "expired" && row.decided_by !== null && row.decided_by !== undefined
   // Outcomes only the system produces: expiry, and a revision withdrawn because another revision took its place.
   const systemOutcome = row.status === "expired" ? { decision: "expired", label: "Expired automatically" }
@@ -217,11 +253,11 @@ export function decisionBlock(row: any, snapIn: DecisionSnapshot | undefined, la
   if (systemOutcome) {
     decided_by = { id: null, label: systemOutcome.label, type: "system", role: "system" }
   } else if (decided && snap) {
-    decided_by = { id: snap.decided_by.id, label: label(snap.decided_by.type, snap.decided_by.id, snap.decided_by.role), type: snap.decided_by.type, role: snap.decided_by.role }
+    decided_by = { id: idFor(snap.decided_by.type, snap.decided_by.id), label: label(snap.decided_by.type, snap.decided_by.id, snap.decided_by.role), type: snap.decided_by.type, role: snap.decided_by.role }
     decidedAt = snap.decided_at
   } else if (decided) {
     // Decided before the snapshot existed (or not matching it): the id and time columns are facts; type and role were not recorded.
-    decided_by = { id: row.decided_by, label: audience === "assistant" ? "Decision-maker" : labels.people.get(row.decided_by) ?? "Decision-maker", type: NOT_RECORDED, role: NOT_RECORDED }
+    decided_by = { id: row.decided_by, label: audience === "platform" || mayName("unknown", row.decided_by) ? labels.people.get(row.decided_by) ?? "Decision-maker" : "Decision-maker", type: NOT_RECORDED, role: NOT_RECORDED }
   }
   const finished = row.status === "executed" || row.status === "failed"
   const executedAt = row.result?.executed_at
@@ -248,7 +284,7 @@ export async function decisionBlocks(c: C, rows: any[], audience: DecisionAudien
   const tenants = [...new Set(rows.map((r) => r.tenant_id).filter(Boolean))] as string[]
   const snaps = await loadSnapshots(c, tenants.length ? tenants : null, rows.map((r) => r.id))
   const ids = labelIds(rows, snaps)
-  const labels = await labelsFor(c, audience, ids.users, ids.clients)
+  const labels = await labelsFor(c, audience, ids.users, ids.clients, tenants)
   const qa = await qaApprovalIdSet(c, rows.map((r) => r.id))
   return new Map<string, ReturnType<typeof decisionBlock>>(rows.map((r) => [r.id, decisionBlock(r, snaps.get(r.id), labels, audience, qa.has(r.id))]))
 }
