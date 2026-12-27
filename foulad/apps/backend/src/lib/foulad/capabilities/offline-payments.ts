@@ -225,7 +225,7 @@ defineCapability({
   name: "team.permissions.set",
   title: "Grant or withdraw a permission",
   description: "Grants a business permission to a team member, withdraws it, or returns it to the role default (allowed: null). Owners always hold every permission. Owners only.",
-  action: "write", scope: "platform:read", minRole: "owner", tenantScoped: true, humanOnly: true,
+  action: "write", scope: "platform:write", minRole: "owner", tenantScoped: true, humanOnly: true,
   input: z.object({ member_id: z.string().min(3).max(64), permission: z.enum(PERMISSION_KEYS as [string, ...string[]]), allowed: z.boolean().nullable() }).strict(),
   handler: async (ctx, i) => {
     const tenants = ctx.container.resolve(TENANT_MODULE)

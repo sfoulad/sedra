@@ -50,11 +50,15 @@ export const VALIDATION_CODES: Record<string, CodeInfo> = {
   // Media and links
   unknown_media: e("media", "The media id is not in this business's media library"),
   url_not_in_media_library: e("media", "An image URL that is not a media library asset (use a media id)"),
-  link_not_allowed: e("links", "A link that is not a store path or the business's own website", "ai_assisted"),
+  link_not_allowed: e("links", "An ambiguous link (//host, backslash, user name in the address); for AI, also any link that is not a store path or the business's own website"),
+  protected_link: e("links", "A sign-in, account, cart or checkout link that leaves this store"),
+  protected_content: e("access", "A published terms, privacy or refund page or footer link would be removed (for AI, also moved)"),
   // Data integrity
   unknown_reference: e("data_integrity", "A product, category or service that is not this business's"),
   // Accessibility
   contrast_insufficient: e("accessibility", "Text or a button label would not reach 4.5:1 contrast"),
+  unapproved_font: e("accessibility", "A font outside the approved list (website.design.get)", "ai_assisted"),
+  control_not_visible: e("accessibility", "A button colour or appearance that would not stand out from its background (3:1)", "ai_assisted"),
   // Advisory (warnings)
   text_too_long: w("mobile_first", "Text longer than the mobile-first recommendation (still within the schema maximum)"),
   too_many_items: w("mobile_first", "More sections or items than recommended (carousel, featured, FAQ, gallery, features)"),

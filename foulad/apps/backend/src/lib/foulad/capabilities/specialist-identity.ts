@@ -62,6 +62,7 @@ defineCapability({
   description: "A manager or owner renames specialists or changes their looks (fixed lists), or switches seasonal decorations. display_name: null restores the default name; a specialist set to null restores all its defaults. Pass if_revision from the last read; a stale revision is refused. only_if_default: true applies each field only where Core has no value for it (one-time migration of names stored in the app); skipped fields are listed. Renaming never changes keys, roles, skills, permissions or history.",
   ...BASE,
   action: "write",
+  scope: "platform:write",
   minRole: "manager",
   humanOnly: true,
   input: z.object({
