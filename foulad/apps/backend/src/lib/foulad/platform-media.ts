@@ -2,7 +2,8 @@ import crypto from "crypto"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { FouladError } from "./errors"
 import { storeObject } from "./profile"
-import { MAX_INPUT_BYTES, optimise } from "./media-library"
+import { optimise } from "./media-library"
+import { assertImage } from "./image-validation"
 
 /**
  * Platform licensed media library (shared platform capability).
@@ -47,12 +48,12 @@ export function validateLicence(i: AddInput) {
 
 export async function addPlatformImage(c: C, actor: any, buf: Buffer, i: AddInput) {
   validateLicence(i)
-  if (!buf.length) throw new FouladError("invalid_input", "Empty file")
-  if (buf.length > MAX_INPUT_BYTES) throw new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large", max_bytes: MAX_INPUT_BYTES })
+  // Same validation as the business media library.
+  const checked = assertImage(buf)
   const sha = crypto.createHash("sha256").update(buf).digest("hex")
   const [existing] = await svc(c).listPlatformMedias({ sha256: sha }, { take: 1 })
   if (existing) return { asset: platformAssetView(existing), deduplicated: true }
-  const p = await optimise(buf)
+  const p = await optimise(buf, checked.kind)
   const total = p.original.body.length + p.variants.reduce((s, v) => s + v.body.length, 0)
   const base = `media/_platform/library/${sha.slice(0, 40)}`
   const url = await storeObject(c, `${base}-o.${p.original.ext}`, p.original.body, p.original.type)

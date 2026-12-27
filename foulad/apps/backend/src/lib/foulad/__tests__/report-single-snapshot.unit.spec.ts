@@ -19,7 +19,8 @@ describe("report reads", () => {
       { tenant_id: "b", currency_code: "bhd", orders: 1, gross: "2.000", refunded: "0", missing_totals: 0 },
     ]
     let sql = ""
-    const c = { resolve: () => ({ raw: async (s: string) => { sql = s; return { rows } } }) }
+    // The first statement is the report's own; the later ones read returned goods (none here).
+    const c = { resolve: () => ({ raw: async (s: string) => { if (!sql) { sql = s; return { rows } } return { rows: [] } } }) }
     const out = await salesByBusiness(c, { from: new Date(0), to: new Date() })
     expect(sql).toMatch(/left join \(select distinct on/)
     expect(out[0]).toEqual({ tenant_id: "a", currency_code: "bhd", orders: 2, gross: null, refunded: null, completeness: "incomplete" })
