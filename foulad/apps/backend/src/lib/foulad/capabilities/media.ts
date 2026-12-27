@@ -35,7 +35,7 @@ defineCapability({
   preview: async (_ctx, i) => ({ will_import: i.url }),
   handler: async (ctx, i) => {
     const f = await fetchExternalImage(i.url)
-    return ingestImage(ctx.container, ctx.actor, ctx.tenantId!, f.body, { source: i.ai_generated ? "ai" : "import", source_url: f.final_url, alt: i.alt ?? null, title: i.title ?? null, tags: i.tags })
+    return ingestImage(ctx.container, ctx.actor, ctx.tenantId!, f.body, { source: i.ai_generated ? "ai" : "import", source_url: f.final_url, alt: i.alt ?? null, title: i.title ?? null, tags: i.tags, declaredType: f.content_type })
   },
 })
 
