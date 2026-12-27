@@ -37,7 +37,7 @@ globalThis.fetch = async (url, init) => {
   return Response.json({ providers: [{ id: "apple" }, { id: "google" }], email: { available: true } })
 }
 async function setup(extraEnv = {}) {
-  const env = { OAUTH_KV: kv(), PUBLIC_URL: PROD, FOULAD_API_URL: "https://api.sedra.test", APPLE_SERVICES_ID: "one.sedra.web", GOOGLE_WEB_CLIENT_ID: "123456789012-dummywebclientid000000000000000.apps.googleusercontent.com", SESSION_ENCRYPTION_KEY: KEY, ...extraEnv }
+  const env = { OAUTH_KV: kv(), PUBLIC_URL: PROD, ANON_DAILY_PER_IP: "100000", ANON_DAILY_BUDGET: "100000", FOULAD_API_URL: "https://api.sedra.test", APPLE_SERVICES_ID: "one.sedra.web", GOOGLE_WEB_CLIENT_ID: "123456789012-dummywebclientid000000000000000.apps.googleusercontent.com", SESSION_ENCRYPTION_KEY: KEY, ...extraEnv }
   await env.OAUTH_KV.put(`authz:${A}`, authz({ apple_nonce: "apple-raw-nonce-A", google_nonce: "googleNonceA0123456789abc" }))
   await env.OAUTH_KV.put(`authz:${B}`, authz({ apple_nonce: "apple-raw-nonce-B", google_nonce: "googleNonceB0123456789abc" }))
   // The page gives Google SHA-256(raw) (hex) and keys the lookup by it; the raw nonce stays in the state.

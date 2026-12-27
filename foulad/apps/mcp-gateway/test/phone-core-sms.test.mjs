@@ -36,7 +36,7 @@ globalThis.fetch = async (url, init) => {
   return Response.json({})
 }
 async function env() {
-  const e = { OAUTH_KV: kv(), PUBLIC_URL: PROD, FOULAD_API_URL: "https://api.sedra.test", SESSION_ENCRYPTION_KEY: "k".repeat(40) }
+  const e = { OAUTH_KV: kv(), PUBLIC_URL: PROD, ANON_DAILY_PER_IP: "100000", ANON_DAILY_BUDGET: "100000", FOULAD_API_URL: "https://api.sedra.test", SESSION_ENCRYPTION_KEY: "k".repeat(40) }
   await e.OAUTH_KV.put(`authz:${S}`, authz)
   return e
 }
