@@ -34,6 +34,17 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
 
+  # Upstream docs tooling in sub-directories of /www (www/utils, www/utils/packages/*, ...): the "/www" entry above does not cover them,
+  # so Dependabot opened PRs there (e.g. glob bumps) that the upstream-boundary guard rejects. Same ignore-all as /www.
+  - package-ecosystem: "npm"
+    directories: ["/www/**/*"]
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    labels: ["docs", "dependencies"]
+    ignore:
+      - dependency-name: "*"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

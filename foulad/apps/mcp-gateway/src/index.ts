@@ -19,6 +19,7 @@ import { validTenantArg } from "./tool-args"
 /** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
 import { authorizeHandler } from "./authorize"
+import { authorizeGuard, registerGuard } from "./oauth-guards"
 import { WIDGET_ASSETS } from "./widget-assets"
 import { STUDIO_ASSETS } from "./studio-widget-asset"
 import { APP_ONLY_TOOLS, challengeResponse, readWidget, sessionAssets, studioOffered, widgetMode, widgetResources, withWidgetMeta } from "./widgets"
@@ -38,6 +39,12 @@ export interface Env {
   OAUTH_KV: KVNamespace
   OAUTH_PROVIDER: any
   RATE_LIMITER: { limit(o: { key: string }): Promise<{ success: boolean }> }
+  /** Optional override of the per-isolate daily budget for validated POST /register and GET /authorize starts (default 150). */
+  ANON_DAILY_BUDGET?: string
+  /** Optional override of the daily share of one client (IPv4 or IPv6 /64) in that budget (default 10). */
+  ANON_DAILY_PER_IP?: string
+  /** Per-client limit on the anonymous endpoints that write KV (POST /register, GET /authorize); optional, see oauth-guards.ts. */
+  ANON_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> }
   FOULAD_API_URL: string
   PUBLIC_URL: string
   /** Optional: Google web client id (Google Identity Services) for sign-in on the authorization page. */
@@ -423,7 +430,7 @@ function buildGateway(env: Env) {
 
 let gateway: ReturnType<typeof buildGateway> | undefined
 export default {
-  fetch(request: Request, rawEnv: Env, ctx: ExecutionContext) {
+  async fetch(request: Request, rawEnv: Env, ctx: ExecutionContext) {
     // OAuth grants and tokens are read strongly consistent (consistent-kv.ts), everywhere the library sees the env.
     const env = withConsistentKv(rawEnv)
     gateway ??= buildGateway(env)
@@ -444,6 +451,11 @@ export default {
       case "root":
         return g.root.fetch(request, env, ctx)
       case "as": {
+        // Rate limit, bounded body read, validation, then the anonymous budget (oauth-guards.ts). The guard consumes a
+        // /register body, so the library gets the rebuilt request.
+        const guarded = await registerGuard(request, env.ANON_RATE_LIMITER, env)
+        if ("refusal" in guarded) return guarded.refusal
+        request = guarded.request
         // Codes, refresh tokens and revoked tokens pass the same checks as bearer tokens before the library.
         return tokenEndpointGate(env, request).then((refused) => {
           if (refused) return refused
@@ -452,9 +464,12 @@ export default {
           return g.authorizationServer.fetch(request, reqEnv, ctx)
         })
       }
-      default:
+      default: {
+        const limited = await authorizeGuard(request, env.ANON_RATE_LIMITER)
+        if (limited) return limited
         env.OAUTH_PROVIDER ??= g.authorizationServer.getOAuthApi(env)
         return authorizeHandler.fetch(request, env)
+      }
     }
   },
 }

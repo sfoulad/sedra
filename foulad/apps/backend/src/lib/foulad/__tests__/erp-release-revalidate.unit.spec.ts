@@ -31,6 +31,7 @@ function world(rows: any[], ord: any = order()) {
           return { rows: rows.filter((r) => r.tenant_id === t && r.payload?.order_id === oid && !["failed_permanent", "skipped"].includes(r.status) && !exclude.includes(r.event_id) && !laterHeld(r, after)
             && (r.type === "order.returned" || (r.type === "payment.refunded" && r.payload.invoice_ref !== undefined) || (r.type === "order.cancelled" && r.payload.credit_amount !== undefined))).map((r) => ({ type: r.type, event_id: r.event_id, payload: r.payload })) }
         }
+        if (sql.includes("from order_shipping")) return { rows: [] } // no return shipping method on these synthetic orders
         throw new Error(`unexpected sql ${sql.slice(0, 60)}`)
       },
     }),
