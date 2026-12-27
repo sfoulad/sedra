@@ -63,3 +63,22 @@ Claude Code cloud SessionStart hook (`foulad/tools/cloud/session-start.sh`); Cla
 only from that path. Upstream has no file there, so upgrades are unaffected unless Medusa adds one.
 Upstream GitHub workflows are disabled through the GitHub API (repository setting,
 not a file change). Keep this list current if that ever changes.
+
+## Dependency security alerts on the upstream tree
+
+Dependabot raises alerts for the whole fork, including upstream Medusa code that Sedra never ships (the docs site under `www/`, the
+root `yarn.lock` tree, `packages/`, `integration-tests/`). The boundary guard forbids editing those files, so a Dependabot PR there can never merge.
+Monitoring stays on; handling depends on what is shipped.
+
+| Where the alert is | Shipped to production | Handling |
+|---|---|---|
+| `foulad/apps/*` (backend, mcp-gateway, storefront, workers) | yes | Dependabot PR under `foulad/`, normal review and merge (lockfile-only bumps are R2). Alerts are never dismissed. |
+| `www/**`, root `yarn.lock`, `packages/**`, `integration-tests/**` | no | No Dependabot PRs (ignore-all entries in `.github/dependabot.yml`). Alerts stay open and are triaged weekly. |
+
+Upstream-tree process:
+1. **Triage weekly** (`gh api repos/sfoulad/sedra/dependabot/alerts`): list open alerts by manifest and severity. For each critical or high alert under the upstream tree, record whether
+   the vulnerable package is reachable from anything Sedra ships (the published `@medusajs/*` packages the backend installs from npm are not built from this tree).
+2. **Upstream fix first:** the supported remedy is the upgrade procedure above to the Medusa release that carries the fix. Alerts are re-checked after each upgrade.
+3. **Reachable and urgent:** only then a patch outside `foulad/`: owner approval, one line in `approved-upstream-patches.txt` with the reason, removed on the next upgrade.
+4. **Not reachable:** the alert may be dismissed in GitHub as "not used" with a comment naming this section. Never dismiss without that comment, and never dismiss a shipped (`foulad/`) alert.
+5. Counts per area are reported in the weekly readiness assessment so the upstream backlog stays visible.
