@@ -232,6 +232,7 @@ defineCapability({
   description: "A person approves or rejects a proposed strategy, plan or campaign, starts it, completes it or abandons it. Recorded as a decision. When an assistant calls it, it only creates an approval request; it is recorded under the approving person's name.",
   ...DECIDE,
   input: z.object({ id: Id, outcome: z.enum(["approve", "reject", "activate", "complete", "abandon"]), note: Text.optional() }).strict(),
+  approvalBinding: async (ctx, i) => ({ version: (await one(ctx, "listBusinessPlans", i.id)).version }),
   preview: async (ctx, i) => ({ plan: planView(await one(ctx, "listBusinessPlans", i.id), { truncate: 1000 }), outcome: i.outcome, note: i.note ?? null }),
   handler: async (ctx, i) => {
     personOnly(ctx, "decide plans")

@@ -20,6 +20,8 @@ export type CapabilityContext = {
   idempotencyKey?: string | null
   /** Set only by the pipeline when it executes an approved request (decideApproval); never derived from caller input. */
   approvedExecution?: { approvalId: string } | null
+  /** On an approved run of a bound action: the state that matched the reviewed one, so a handler can require it at the write. */
+  reviewedContent?: unknown
 }
 
 export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
@@ -63,6 +65,12 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
    * requesting client. People call it directly. `when` runs after input validation and must not change anything.
    */
   apiClientApproval?: { reason: string; when: (ctx: CapabilityContext, input: z.infer<I>) => boolean | Promise<boolean> }
+  /**
+   * What the approver reviews that is NOT fixed by the input (a draft revision, a document version, a stored value). The
+   * pipeline records its hash with the approval request and refuses the approved run if it differs, so a later edit can
+   * never ride on an earlier approval. Return undefined when nothing needs binding for this input. Must not change anything.
+   */
+  approvalBinding?: (ctx: CapabilityContext, input: z.infer<I>) => Promise<unknown>
   /** Why this capability is not offered to AI assistants / MCP (documented exemption; see mcp-coverage). */
   mcpExempt?: string
   /** Only human users (app/admin sessions) may call it; never API clients or AI credentials. */
@@ -103,6 +111,8 @@ const registry = new Map<string, Capability<any>>()
 
 export function defineCapability<I extends z.ZodTypeAny>(cap: Capability<I>) {
   if (registry.has(cap.name)) throw new Error(`Duplicate capability ${cap.name}`)
+  // One way to bind an approval per capability: the stored input (bindProposal) or a recorded state hash (approvalBinding).
+  if (cap.bindProposal && cap.approvalBinding) throw new Error(`Capability ${cap.name} declares both bindProposal and approvalBinding`)
   registry.set(cap.name, cap)
   return cap
 }

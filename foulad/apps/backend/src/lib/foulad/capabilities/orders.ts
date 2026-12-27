@@ -253,6 +253,13 @@ defineCapability({
     const pay = (o.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
     return { order: o.display_id, order_total: Number(o.total), currency_code: o.currency_code, payment_id: pay?.id ?? null, refund_amount: amount ?? (pay ? Number(pay.amount) : null) }
   },
+  // Without an amount the refund is the whole captured payment: bind which payment and how much the approver saw.
+  approvalBinding: async (ctx, input) => {
+    await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
+    const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "currency_code", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.captured_at"])
+    const pay = (rows[0]?.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
+    return { payment_id: pay?.id ?? null, amount: input.amount ?? (pay ? Number(pay.amount) : null), currency_code: rows[0]?.currency_code ?? null }
+  },
   handler: async (ctx, input) => {
     await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
     const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "currency_code", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.captured_at"])
