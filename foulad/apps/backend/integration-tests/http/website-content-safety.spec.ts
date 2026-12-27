@@ -213,7 +213,8 @@ medusaIntegrationTestRunner({
         expect(done.data.data).toMatchObject({ replaced: 1, to_url: to.url })
         const draft: any = (await site()).draft
         expect(draft.home.sections[0].image_url).toBe(to.url)
-        expect(draft.navigation.footer.map((n: any) => n.href)).toEqual(footer.map((n) => n.href))
+        // The platform's terms and privacy links (WS-05) are appended to every draft.
+        expect(draft.navigation.footer.map((n: any) => n.href)).toEqual([...footer.map((n) => n.href), "https://sedra.one/terms", "https://sedra.one/privacy"])
         expect((await site()).draft_changed_by).toMatchObject({ type: "ai_assistant" })
       })
 

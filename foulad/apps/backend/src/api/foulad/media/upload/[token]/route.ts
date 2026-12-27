@@ -27,7 +27,7 @@ async function readBody(req: any): Promise<Buffer> {
 
 export const PUT = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
-    const { tenantId, actor } = redeemUploadToken(req.params.token)
+    const { tenantId, actor } = await redeemUploadToken(req.scope, req.params.token)
     const body = await readBody(req)
     // The Content-Type the client sent must agree with the file's own bytes (JSON bodies carry base64 and declare nothing).
     const declared = typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : null
