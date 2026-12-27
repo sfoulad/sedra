@@ -8,8 +8,16 @@ export type CapabilityDescriptor = {
   min_role: string
   tenant_scoped: boolean
   requires_approval: boolean
+  /** Part-gated: a call by an assistant may become an approval request (Core: apiClientApproval). */
+  assistant_approval?: { reason: string }
   requires_idempotency_key: boolean
   supports_dry_run: boolean
+  /** Core 2026-12-25+: a real preview exists. Absent on an older Core: fall back to supports_dry_run. */
+  dry_run_preview?: boolean
+  /** Optional explicit hints from Core; the capability name decides when absent (tools.ts). */
+  idempotent?: boolean
+  destructive?: boolean
+  open_world?: boolean
   returns_untrusted_content: boolean
   input_schema: any
   usable: boolean

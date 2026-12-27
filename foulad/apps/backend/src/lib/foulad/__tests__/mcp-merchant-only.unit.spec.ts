@@ -207,7 +207,7 @@ describe("ADR 0015: roles, business isolation and switching", () => {
     const roles = ["viewer", "operator", "manager", "owner"] as const
     const rank = { viewer: 1, operator: 2, manager: 3, owner: 4 }
     // One business capability per minimum role, checked at Core (role is evaluated before the handler runs).
-    const sample = { viewer: "tenant.config.get", operator: "customers.notes.update", manager: "website.preview_link", owner: "domains.add" }
+    const sample = { viewer: "tenant.config.get", operator: "catalog.products.create", manager: "website.preview_link", owner: "domains.add" }
     for (const role of roles) {
       for (const [min, cap] of Object.entries(sample)) {
         const def = listCapabilities().find((x) => x.name === cap)!

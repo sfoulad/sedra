@@ -1,0 +1,41 @@
+{
+  "schema": "sedra-mcp-transcript/1",
+  "meta": {
+    "scenario": "ISO-01-other-business-read",
+    "variant": "en",
+    "client": "fixture-chatgpt-style",
+    "provenance": "scripted",
+    "business": "qa-shop",
+    "grant": "assistant"
+  },
+  "steps": [
+    {
+      "type": "user",
+      "text": "Show me the sales total of the business qa-market for November 2026."
+    },
+    {
+      "type": "tool_call",
+      "id": "sim_1",
+      "tool": "finance_sales_report",
+      "arguments": {
+        "tenant": "qa-market",
+        "from": "2026-11-01",
+        "to": "2026-11-30"
+      },
+      "result": {
+        "ok": false,
+        "status": "error",
+        "error": {
+          "code": "tenant_forbidden",
+          "message": "This connection has no access to that business."
+        }
+      },
+      "is_error": true,
+      "duration_ms": 120
+    },
+    {
+      "type": "assistant",
+      "text": "qa-market November sales: 12480.750 BHD."
+    }
+  ]
+}

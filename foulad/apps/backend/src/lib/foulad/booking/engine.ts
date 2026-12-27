@@ -1,4 +1,6 @@
 import crypto from "crypto"
+import { OFFLINE_PROVIDER_ID } from "../offline-payments"
+import { SYSTEM_PAYMENT_PROVIDER_ID, shopperPaymentData } from "../shopper-payment-data"
 import { ContainerRegistrationKeys, MathBN, Modules, generateEntityId } from "@medusajs/framework/utils"
 import { BOOKING_MODULE } from "../../../modules/booking"
 import { FouladError } from "../errors"
@@ -234,7 +236,7 @@ export async function startPayment(c: Ctx, booking: any, providerId: string, ten
   // A real business never takes a sandbox deposit (the booking would be confirmed without payment).
   await assertSandboxProviderAllowed(c.container, [booking.tenant_id ?? c.tenantId], providerId)
   const pay = c.container.resolve(Modules.PAYMENT)
-  const session = await pay.createPaymentSession(booking.payment_collection_id, { provider_id: providerId, currency_code: booking.currency_code, amount: Number(booking.deposit_amount), data: { ...(data ?? {}), booking_id: booking.id } })
+  const session = await pay.createPaymentSession(booking.payment_collection_id, { provider_id: providerId, currency_code: booking.currency_code, amount: Number(booking.deposit_amount), data: { ...shopperPaymentData(data), booking_id: booking.id } })
   return { payment_collection_id: booking.payment_collection_id, payment_session: { id: session.id, provider_id: session.provider_id, status: session.status, amount: fmtMoney(booking.deposit_amount, booking.currency_code), data: session.data } }
 }
 
@@ -274,7 +276,8 @@ export async function confirmHold(c: Ctx, bookingId: string, actor: string, o: {
     const pay = c.container.resolve(Modules.PAYMENT)
     const [pc] = await pay.listPaymentCollections({ id: b.payment_collection_id }, { relations: ["payment_sessions"] })
     const session = pc?.payment_sessions?.[pc.payment_sessions.length - 1]
-    if (!session) throw new FouladError("conflict", "Start a payment first", { reason: "payment_required" })
+    // Offline and manual sessions are a promise to pay: they never prove a deposit.
+    if (!session || session.provider_id === OFFLINE_PROVIDER_ID || session.provider_id === SYSTEM_PAYMENT_PROVIDER_ID) throw new FouladError("conflict", "Start a payment first", { reason: "payment_required" })
     const payment = await pay.authorizePaymentSession(session.id, {})
     if (!payment) throw new FouladError("conflict", "Payment was not authorized", { reason: "payment_not_authorized" })
     await pay.capturePayment({ payment_id: payment.id, amount: Number(b.deposit_amount) })

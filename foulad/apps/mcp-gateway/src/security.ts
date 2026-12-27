@@ -12,14 +12,31 @@
  * publishes as its client_id counts. Add an entry only from the platform's own published documentation.
  * Sedra Core keeps the same list (apps/backend/src/lib/foulad/ai-authorization.ts, VERIFIED_CIMD_CLIENTS).
  */
-export type PinnedClient = { platform: string; domain: string; redirect_uris: string[]; loopback?: boolean }
+export type PinnedClient = {
+  platform: string; domain: string; redirect_uris: string[]; loopback?: boolean
+  /**
+   * Also re-fetch the published document at authorization time and compare it with the pin (src/client-attestation.ts:
+   * no redirects, size and time limits, short cache, fail closed). The OAuth library's own fetch follows redirects, so
+   * entries added after it carry this flag. Entries without it rely on the library's fetch plus the redirect pin.
+   */
+  confirm?: boolean
+}
 export const VERIFIED_CIMD_CLIENTS: Record<string, PinnedClient> = {
   // Claude (claude.ai web, desktop and mobile apps). Fetched from claude.ai over TLS with redirects refused on
   // 2026-11-30: client_id equals its URL and the only redirect is the callback below.
   "https://claude.ai/oauth/mcp-oauth-client-metadata": { platform: "Claude", domain: "claude.ai", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] },
   // Claude Code (CLI). Loopback callbacks on any port (RFC 8252), so only host and path are pinned.
   "https://claude.ai/oauth/claude-code-client-metadata": { platform: "Claude Code", domain: "claude.ai", redirect_uris: ["http://localhost/callback", "http://127.0.0.1/callback"], loopback: true },
+  // ChatGPT (OpenAI). Published at https://developers.openai.com/apps-sdk/build/auth (stable client_id and stable
+  // callback, used when the authorization server supports RFC 9207 issuer identification, as this one does). The
+  // document at this URL was fetched on 2026-12-25: client_id equals its URL, one redirect_uri (below), private_key_jwt.
+  // The per-app forms (https://chatgpt.com/oauth/<callback id>/client.json, https://chatgpt.com/connector/oauth/<id>) are
+  // deliberately NOT pinned: no wildcard on a guess. They stay "Unverified app published at chatgpt.com".
+  "https://chatgpt.com/oauth/client.json": { platform: "ChatGPT", domain: "chatgpt.com", redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"], confirm: true },
 }
+
+/** True when `clientId` is on the pinned list (whatever the redirect). Used to decide whether to attest it to Sedra Core. */
+export const isPinnedClientId = (clientId: string) => Object.prototype.hasOwnProperty.call(VERIFIED_CIMD_CLIENTS, clientId)
 
 /**
  * A pinned client is verified only when the redirect of THIS authorization is one the pin allows. The metadata

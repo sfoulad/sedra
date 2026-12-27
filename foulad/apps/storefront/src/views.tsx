@@ -13,7 +13,7 @@ import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
 import { alternates, canonicalPath, clip, defaultLocaleOf, variantUrl } from "./seo"
 import { appearanceOf, logoPlan } from "./appearance"
 import { LogoImg } from "./logo"
-import { headerNav, visibleCount, type NavNode } from "./nav"
+import { legalLinks, headerNav, visibleCount, type NavNode } from "./nav"
 
 /**
  * A <link> inside <head>, rendered as an escaped string. Hono's intrinsic <link> registers a callback that, once the
@@ -30,6 +30,8 @@ export type Ctx = {
  tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean
   /** Product cards carry a quick Add-to-cart button (Sedra theme on a store that can take orders). */
   quickAdd?: boolean
+  /** Cart and checkout: the fixed terms, privacy and refund links are shown under the page. */
+  legalLinks?: boolean
   /** The page was reached right after a quick add (?added=1): a short confirmation shows. */
   added?: boolean
   /** Google Fonts rules inlined by the Worker (font-css.ts); absent means the page links the stylesheet as before. */
@@ -90,9 +92,12 @@ export function themeTokens(theme: any) {
   const worst = (t: [number, number, number]) => Math.min(contrast(parseColor(from)!, t), contrast(parseColor(to)!, t))
   const onGrad = worst(ink) >= worst(dark) ? "#ffffff" : "#111111"
   const fit = (stop: string) => (contrast(parseColor(stop)!, parseColor(onGrad)!) >= 4.5 ? stop : readableOn(stop, onGrad, stop))
+  // A panel colour that text cannot be read on (with a readable page colour) is not used: panels take the page colour.
+  const onPanel = (fg: string) => contrast(parseColor(fg)!, parseColor(c.surface)!) >= 3
+  const surface = onPanel(text) && onPanel(muted) ? c.surface : c.background
   return {
     primary: primary.fill, onPrimary: primary.text, accent: accent.fill, onAccent: accent.text,
-    background: c.background, surface: c.surface, text, muted,
+    background: c.background, surface, text, muted,
     accentInk: readableOn(accent.fill, c.background, d.text), primaryInk: readableOn(primary.fill, c.background, d.text),
     gradFrom: fit(from), gradTo: fit(to), gradAngle: Number.isFinite(Number(g.angle)) ? Number(g.angle) : 135, onGrad,
   }
@@ -139,7 +144,7 @@ function themeCssUncached(theme: any, headingArabic: string | null) {
   const head = theme?.heading_font ?? latin
   const btn = theme?.button_style === "pill" ? "999px" : theme?.button_style === "square" ? "0px" : "var(--radius)"
   const scale = theme?.type_scale === "large" ? 1.12 : theme?.type_scale === "compact" ? 0.94 : 1
-  const font = (f: string) => String(f).replace(/["\\<>;{}]/g, "")
+  const font = (f: string) => String(f).replace(/["\\<>;{}\u0000-\u001f\u007f\u2028\u2029]/g, "")
   const radius = /^\d{1,2}px$/.test(String(theme?.radius ?? "")) ? theme.radius : "8px"
   return `:root{--primary:${k.primary};--accent:${k.accent};--bg:${k.background};--surface:${k.surface};--text:${k.text};--muted:${k.muted};--line:color-mix(in srgb,var(--text) 12%,transparent);--radius:${radius};--font:"${font(latin)}","${font(arabic)}",${serif ? "Georgia,serif" : "system-ui,sans-serif"};--head:"${font(head)}","${font(headingArabic ?? arabic)}",${SERIF.test(head) ? "Georgia,serif" : "system-ui,sans-serif"};--grad:linear-gradient(${k.gradAngle}deg,${k.gradFrom},${k.gradTo});--on-grad:${k.onGrad};--btn-radius:${btn};--scale:${scale};--on-primary:${k.onPrimary};--on-accent:${k.onAccent};--accent-ink:${k.accentInk};--primary-ink:${k.primaryInk}}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:color-mix(in srgb,${k.primary} 22%,#0a0a0a);--surface:color-mix(in srgb,${k.primary} 30%,#141414);--text:#ece8e1;--muted:#a8a29a;--accent-ink:#ece8e1;--primary-ink:#ece8e1}}
@@ -186,7 +191,8 @@ footer.site{border-top:1px solid var(--line);padding:18px 0 24px;color:var(--mut
 .variants{display:flex;flex-wrap:wrap;gap:8px;border:0;padding:0;margin:12px 0}.variants label{border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px;cursor:pointer}.variants input{margin-inline-end:6px}
 .thumbs{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.thumbs img{width:72px;height:72px;object-fit:cover;border-radius:6px}
 :focus-visible{outline:3px solid #111;outline-offset:2px;box-shadow:0 0 0 2px #fff}.sr,.skip{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.skip:focus{position:fixed;top:8px;inset-inline-start:8px;z-index:100;width:auto;height:auto;clip:auto;overflow:visible;padding:12px 18px;border-radius:8px;background:#fff;color:#111;font-weight:600;text-decoration:none}
-header.site .wrap.hdr{display:flex;align-items:center;gap:6px;min-height:60px;flex-wrap:nowrap}.hdr .logo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hdr .nav a{margin-inline-start:18px}.hdr .search{max-width:300px}.icon{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;text-decoration:none;color:inherit}.icon .lang{font-weight:700;font-size:14px}
+header.site .wrap.hdr{display:flex;align-items:center;gap:6px;min-height:60px;flex-wrap:nowrap}.hdr .logo{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.logo-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hdr .nav a{margin-inline-start:18px}.hdr .search{max-width:300px}.icon{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;text-decoration:none;color:inherit}.icon .lang{font-weight:700;font-size:14px}
 .badge{position:absolute;top:4px;inset-inline-end:2px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}
 .tabbar{display:none}
 @media (max-width:760px){.desk{display:none!important}.tabbar{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;inset-inline:0;bottom:0;z-index:20;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:saturate(1.6) blur(14px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
@@ -397,7 +403,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
                 <a class="acct-link" href={accountHref}>{I.user}<span>{ctx.t.account}</span></a>
               </nav>
             </details>
-            <a class="logo" href="/" {...studio(ctx, "header.logo", "/branding/logo_url")}>{logoPlan({ appearance, logo: logoUrl, logoDark: logoDarkUrl, followsBg: headerFollowsBg }).kind !== "none" ? <LogoImg appearance={appearance} logo={logoUrl} logoDark={logoDarkUrl} followsBg={headerFollowsBg} alt={logo} height="36" /> : logo}</a>
+            <a class="logo" href="/" {...studio(ctx, "header.logo", "/branding/logo_url")}>{logoPlan({ appearance, logo: logoUrl, logoDark: logoDarkUrl, followsBg: headerFollowsBg }).kind !== "none" ? <LogoImg appearance={appearance} logo={logoUrl} logoDark={logoDarkUrl} followsBg={headerFollowsBg} alt={logo} height="36" /> : <bdi class="logo-name">{logo}</bdi>}</a>
             <DeskNav ctx={ctx} items={nav.items} />
             <span class="grow" />
             <form class="search desk" action="/products" method="get" role="search">
@@ -411,6 +417,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
           </div>
         </header>
         <main id="main" class="wrap" tabindex={-1}>{children}</main>
+        {ctx.legalLinks ? <nav class="wrap legal-links small" aria-label={ctx.t.footer_policies}>{legalLinks(ctx.site, ctx.locale).map((n) => <a href={n.href} style="display:inline-flex;align-items:center;min-height:44px;margin-inline-end:16px">{n.label}</a>)}</nav> : null}
         <footer class="site" {...studio(ctx, "footer", "/footer")}>
           <div class="wrap">
             <FooterSite ctx={ctx} />

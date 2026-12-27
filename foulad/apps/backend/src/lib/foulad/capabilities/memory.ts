@@ -3,6 +3,7 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { SECTIONS, buildBrief } from "../business-brief"
+import { minimiseForAssistant } from "../assistant-minimise"
 import { SETTLE_MS, dbNow, decodeCursor, encodeCursor, pageAfter } from "../stable-cursor"
 import { KPIS, measureKpi, previousPeriod, progressOf, type Kpi } from "../business-kpi"
 import {
@@ -49,7 +50,7 @@ defineCapability({
     focus: z.object({ objective_id: Id.optional(), plan_id: Id.optional(), q: z.string().max(80).optional() }).strict().optional(),
     limit: z.number().int().min(1).max(30).default(8),
   }).strict(),
-  handler: async (ctx, i) => buildBrief(ctx.container, ctx.tenantId!, { sections: i.sections, cursor: i.cursor, focus: i.focus, limit: i.limit, hideApprovals: await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId) }),
+  handler: async (ctx, i) => buildBrief(ctx.container, ctx.tenantId!, { sections: i.sections, cursor: i.cursor, focus: i.focus, limit: i.limit, visible: (view) => minimiseForAssistant("memory.context", ctx.actor, view), hideApprovals: await testActivityHiddenFrom(ctx.container, ctx.actor, ctx.tenantId) }),
 })
 
 /* ------------------------------------------------------------------ memory entries */

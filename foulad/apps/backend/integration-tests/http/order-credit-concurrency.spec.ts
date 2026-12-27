@@ -247,6 +247,26 @@ medusaIntegrationTestRunner({
         })
       }
 
+      it("a refund is split over the invoice as recorded: the parts close it exactly, and a recorded line the order no longer has holds it", async () => {
+        const o = await order(t.a)
+        await pay(o.id, "pay_orig_1", OFFLINE_PROVIDER_ID, 11)
+        await emitOrderInvoiced(c(), o.id, null, ON)
+        await refundRow("refu_orig_1", "pay_orig_1", 3.333)
+        await emitPaymentRefunded(c(), "pay_orig_1", null, ON)
+        await refundRow("refu_orig_2", "pay_orig_1", 7.667)
+        await emitPaymentRefunded(c(), "pay_orig_1", null, ON)
+        const lines = (await rows(t.a, o.id)).filter((r) => r.type === "payment.refunded").flatMap((r) => r.payload.tax_lines)
+        expect([lines.reduce((s, l) => s + dec(l.taxable_amount), 0), lines.reduce((s, l) => s + dec(l.tax_amount), 0)]).toEqual([10000, 1000])
+        // Same total, another line on the stored invoice: the order as it stands no longer describes it.
+        const other = await order(t.a)
+        await pay(other.id, "pay_orig_2", OFFLINE_PROVIDER_ID, 11)
+        await emitOrderInvoiced(c(), other.id, null, ON)
+        await pg().raw(`update foulad_erp_outbox set payload = jsonb_set(payload, '{lines,0,sku}', '"recorded-sku"') where tenant_id = ? and event_id = ?`, [t.a.tenant.id, `ord_${other.id}:invoiced`])
+        await refundRow("refu_orig_3", "pay_orig_2", 1)
+        const [held] = await emitPaymentRefunded(c(), "pay_orig_2", null, ON) as any[]
+        expect([held.row.status, held.row.last_error_reason, held.row.payload.tax_lines]).toEqual(["held", "invoice_amended", undefined])   // a stub, no event
+      })
+
       it("plain refunds up to the invoice are all accepted after a cancellation (the cap refuses only what passes it)", async () => {
         const o = await order(t.a)
         await pay(o.id, "pay_split_1", OFFLINE_PROVIDER_ID, 6.6)

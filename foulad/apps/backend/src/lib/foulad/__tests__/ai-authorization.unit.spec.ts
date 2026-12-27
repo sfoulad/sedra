@@ -40,6 +40,20 @@ describe("AI authorization (OAuth consent)", () => {
       expect(describeClient({ client_id: id }, { cimdAttested: true })).toMatchObject({ identity: "unverified", verified_platform: null, verified_domain: null })
     }
   })
+  it("verifies ChatGPT only for its pinned client_id and stable callback, with the gateway attestation", () => {
+    const G = "https://chatgpt.com/oauth/client.json", R = "https://chatgpt.com/connector_platform_oauth_redirect"
+    expect(describeClient({ name: "ChatGPT", client_id: G, redirect_uri: R }, { cimdAttested: true })).toMatchObject({ identity: "verified_domain", verified_domain: "chatgpt.com", verified_platform: "ChatGPT" })
+    // No attestation, a different or decorated redirect, the per-app forms and a DCR client named ChatGPT are unverified.
+    for (const [ci, o] of [
+      [{ name: "ChatGPT", client_id: G, redirect_uri: R }, {}],
+      [{ name: "ChatGPT", client_id: G, redirect_uri: "https://chatgpt.com/connector/oauth/abc123" }, { cimdAttested: true }],
+      [{ name: "ChatGPT", client_id: G, redirect_uri: `${R}?x=1` }, { cimdAttested: true }],
+      [{ name: "ChatGPT", client_id: G, redirect_uri: "https://chatgpt.com.evil.example/connector_platform_oauth_redirect" }, { cimdAttested: true }],
+      [{ name: "ChatGPT", client_id: "https://chatgpt.com/oauth/abc123/client.json", redirect_uri: "https://chatgpt.com/connector/oauth/abc123" }, { cimdAttested: true }],
+      [{ name: "ChatGPT", client_id: `${G}/`, redirect_uri: R }, { cimdAttested: true }],
+      [{ name: "ChatGPT", client_id: "Xk2c9AbQ1pLm0zR7", redirect_uri: R }, { cimdAttested: true }],
+    ] as const) expect(describeClient(ci as any, o)).toMatchObject({ identity: "unverified", verified_domain: null, verified_platform: null })
+  })
   it("strips control, format and bidi characters from the self-declared name", () => {
     expect(describeClient({ name: "Cla‮ude\u0000​  Code\n" }).name).toBe("Claude Code")
     expect(cleanClientName("‮⁦\u0007")).toBeNull()

@@ -1,0 +1,4 @@
+mcp gateway: ChatGPT recognised as a verified client on the consent page
+
+- MCP gateway and Core, OAuth consent (R3). ChatGPT (client_id `https://chatgpt.com/oauth/client.json`, redirect `https://chatgpt.com/connector_platform_oauth_redirect`) now shows as verified when its published metadata document is re-fetched and matches (no redirects, 5 KB and 5 s limits, short cache, fail closed to the existing "Unverified app" warning). Names, logos and hostnames never verify; dynamically registered clients and ChatGPT's per-app client IDs stay unverified.
+- Verification changes no scope, role, approval or expiry. The consent page says so in English and Arabic. The gateway attests a pinned client_id to Core only when its own verdict is verified. Contract note: additive (a new pinned entry; no response field changes). Docs: `docs/mcp-client-verification.md`.

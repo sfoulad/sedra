@@ -1,6 +1,8 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { performance } from "node:perf_hooks"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
+import { backupConfigured } from "./backup"
+import { isProductionRuntime } from "./runtime-env"
 import { EVENT_LOOP_DEGRADED_P99_MS, eventLoopStats, eventLoopStatus, isBusy, measureEventLoop, startEventLoopMonitor } from "./event-loop"
 
 /**
@@ -100,6 +102,38 @@ async function jobs(container: any): Promise<Probe> {
   }
 }
 
+/** The nightly backup runs once a day; two hours of slack. */
+export const BACKUP_STALE_MS = 26 * 3_600_000
+const BACKUP_STUCK_MS = 3_600_000
+
+/**
+ * The "database_backup" check. background_jobs only sees a run that failed: a backup that is not configured (the job
+ * returns without a trace), never ran, stopped running or hangs would otherwise look healthy.
+ */
+export function backupStatus(row: any, configured: boolean, production: boolean, now: number): Probe {
+  const probe = (status: Probe["status"], detail: string): Probe => ({ name: "database_backup", status, detail })
+  const age = (at: any) => (at ? now - new Date(at).getTime() : Infinity)
+  const hours = (ms: number) => `${Math.floor(ms / 3_600_000)} h`
+  if (!configured) return probe(production ? "degraded" : "not_configured", "backup is not configured")
+  if (!row) return probe("degraded", "no backup run recorded")
+  if (row.status === "failed") return probe("degraded", "last run failed")
+  if (row.status === "running") {
+    return age(row.last_started_at) > BACKUP_STUCK_MS ? probe("degraded", `running for ${hours(age(row.last_started_at))}`) : probe("ok", "running")
+  }
+  const since = age(row.last_finished_at)
+  if (since === Infinity) return probe("degraded", "no successful run recorded")
+  return probe(since > BACKUP_STALE_MS ? "degraded" : "ok", `last success ${hours(since)} ago`)
+}
+
+async function databaseBackup(container: any): Promise<Probe> {
+  try {
+    const [row] = await container.resolve(AGENT_GOVERNANCE_MODULE).listJobRuns({ name: "database-backup" }, { take: 1 })
+    return backupStatus(row, backupConfigured(), isProductionRuntime(process.env), Date.now())
+  } catch (e: any) {
+    return { name: "database_backup", status: "down", detail: String(e?.message ?? e).slice(0, 120) }
+  }
+}
+
 let cache: { at: number; value: any } | null = null
 
 function logHealth(container: any, loop: Probe, probes: Probe[]) {
@@ -113,7 +147,7 @@ function logHealth(container: any, loop: Probe, probes: Probe[]) {
 /** Per-service health for super admins. Cached for 30 s so the app can refresh freely. */
 export async function platformHealth(container: any) {
   if (cache && Date.now() - cache.at < 30_000) return { ...cache.value, cached: true }
-  const checks: Array<() => Promise<Probe>> = [() => database(container), redis, () => jobs(container), ...probeTargets().map(([n, u]) => () => http(n, u))]
+  const checks: Array<() => Promise<Probe>> = [() => database(container), redis, () => jobs(container), () => databaseBackup(container), ...probeTargets().map(([n, u]) => () => http(n, u))]
   const measured = await Promise.all(checks.map(attributed))
   const loop = eventLoopProbe()
   const probes = [...measured, loop]

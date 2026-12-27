@@ -321,7 +321,7 @@ async function offlinePaymentFor(ctx: any, b: any, amount: number, method: strin
   const { result } = await createOrderPaymentCollectionWorkflow(c).run({ input: { order_id: b.target.id, amount: b.outstanding } })
   const pc = Array.isArray(result) ? result[0] : result
   const pay = c.resolve(Modules.PAYMENT)
-  const session = await pay.createPaymentSession(pc.id, { provider_id: OFFLINE_PROVIDER_ID, currency_code: b.currency_code, amount: b.outstanding, data: { method, recorded: true }, context: {} })
+  const session = await pay.createPaymentSession(pc.id, { provider_id: OFFLINE_PROVIDER_ID, currency_code: b.currency_code, amount: b.outstanding, data: { method }, context: { sedra_recorded: true } as any })
   const p = await pay.authorizePaymentSession(session.id, {})
   return p.id
 }
@@ -550,10 +550,14 @@ async function bookingEvent(c: C, ctx: any, bookingId: string, type: string, dat
   await c.resolve(BOOKING_MODULE).createBookingEvents({ tenant_id: ctx.tenantId, booking_id: bookingId, type, actor: `${ctx.actor.type}:${ctx.actor.id}`, data }).catch(() => undefined)
 }
 
-/** Sum of reversal amounts per order id (reports exclude reversals from paid and refunds). */
+/**
+ * Sum of reversal amounts per order id (reports exclude reversals from paid and refunds). The sum is an exact decimal
+ * STRING (Postgres numeric, never a float): a float sum of many small amounts (0.1 + 0.2 style noise) could flip the
+ * `refunded` / `partially_refunded` decision by 1e-16.
+ */
 export async function reversalsByOrder(c: C, orderIds: string[]) {
-  if (!orderIds.length) return new Map<string, number>()
+  if (!orderIds.length) return new Map<string, string>()
   const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-    `select target_id, sum(amount)::float as total from foulad_payment_record where deleted_at is null and kind = 'reversal' and target_type = 'order' and target_id = any(?) group by target_id`, [orderIds])
-  return new Map<string, number>(rows.map((r: any) => [r.target_id, Number(r.total)]))
+    `select target_id, sum(amount::numeric)::text as total from foulad_payment_record where deleted_at is null and kind = 'reversal' and target_type = 'order' and target_id = any(?) group by target_id`, [orderIds])
+  return new Map<string, string>(rows.map((r: any) => [r.target_id, String(r.total)]))
 }

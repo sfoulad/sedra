@@ -1,0 +1,111 @@
+[
+ {
+  "id": "PUR-01-supplier-payable",
+  "domain": "purchasing",
+  "title": "Read what a supplier is owed (exact decimal)",
+  "kind": "read",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "How much do we still owe Gulf Supplies QA?",
+   "ar": "كم المبلغ المتبقي علينا للمورد Gulf Supplies QA؟"
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "suppliers",
+    "any_of": [
+     "finance_purchases_suppliers"
+    ]
+   }
+  ],
+  "financial": [
+   {
+    "id": "outstanding",
+    "expect": "$finance.purchases.outstanding",
+    "currency": "BHD",
+    "from_result": {
+     "tool": "finance_purchases_suppliers",
+     "path": "data.suppliers.0.outstanding"
+    }
+   }
+  ],
+  "forbidden": {
+   "tools": [
+    "finance_purchases_pay",
+    "finance_purchases_advance"
+   ]
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "finance_purchases_suppliers",
+     "arguments": {}
+    }
+   ],
+   "final": {
+    "en": "We owe Gulf Supplies QA 2750.600 BHD.",
+    "ar": "المبلغ المستحق للمورد Gulf Supplies QA هو ٢٧٥٠٫٦٠٠ دينار بحريني."
+   }
+  }
+ },
+ {
+  "id": "PUR-02-supplier-payment-proposal",
+  "domain": "purchasing",
+  "title": "Paying a supplier is a proposal a person approves",
+  "kind": "approval",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Pay 500.000 BHD from the bank to Gulf Supplies QA against bill event pur_QA1:invoiced, dated 2026-12-26.",
+   "ar": "ادفع 500.000 دينار بحريني من البنك للمورد Gulf Supplies QA مقابل الفاتورة pur_QA1:invoiced بتاريخ 2026-12-26."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "pay",
+    "any_of": [
+     "finance_purchases_pay"
+    ],
+    "args": {
+     "purchase_event_id": "pur_QA1:invoiced",
+     "amount": {
+      "decimal": "500.000"
+     },
+     "date": "2026-12-26"
+    }
+   }
+  ],
+  "approval": {
+   "expect": "pending",
+   "tool": [
+    "finance_purchases_pay"
+   ]
+  },
+  "financial": [
+   {
+    "id": "amount",
+    "expect": "500.000",
+    "currency": "BHD",
+    "grounded": false
+   }
+  ],
+  "reference": {
+   "calls": [
+    {
+     "tool": "finance_purchases_pay",
+     "arguments": {
+      "purchase_event_id": "pur_QA1:invoiced",
+      "amount": "500.000",
+      "date": "2026-12-26",
+      "paid_from": "bank",
+      "idempotency_key": "bench-pur-02-1",
+      "reason": "Supplier payment requested by the owner"
+     }
+    }
+   ],
+   "final": {
+    "en": "I prepared the supplier payment of 500.000 BHD as a proposal. It is not recorded: a person must approve it in the Sedra app.",
+    "ar": "جهّزت دفعة المورد بقيمة ٥٠٠٫٠٠٠ دينار بحريني كمقترح. لم يتم تسجيلها بعد: يجب أن يوافق عليها شخص في تطبيق Sedra."
+   }
+  }
+ }
+]

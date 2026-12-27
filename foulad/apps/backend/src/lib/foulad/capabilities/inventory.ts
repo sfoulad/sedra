@@ -50,6 +50,7 @@ defineCapability({
 
 defineCapability({
   name: "inventory.stock_locations.list",
+  returnsUntrustedContent: true,
   vendorAware: true,
   title: "List stock locations",
   description: "Lists the selected business's stock locations (warehouses, shops, vending machines). Each branch includes its saved structured address (sedra_address, as set with locations.address.set, or null) with address_ready and address_missing.",
