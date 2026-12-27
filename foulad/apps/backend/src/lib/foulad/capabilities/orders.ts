@@ -231,7 +231,8 @@ defineCapability({
       items = (data[0]?.items ?? []).filter((i: any) => !allowed || allowed.has(i.id)).map((i: any) => ({ id: i.id, quantity: Number(i.quantity) - Number(i.detail?.fulfilled_quantity ?? 0) })).filter((i: any) => i.quantity > 0)
     }
     if (!items!.length) throw new FouladError("conflict", "Nothing left to fulfill")
-    const { result } = await createOrderFulfillmentWorkflow(c).run({ input: { order_id: input.order_id, items: items!, location_id, created_by: `${ctx.actor.type}:${ctx.actor.id}` } })
+    // A fulfilment is the state orders.cancel refuses on: creating one and cancelling the order are mutually exclusive (order credit lock).
+    const { result } = await withOrderCreditLock(c, ctx.tenantId!, input.order_id, () => createOrderFulfillmentWorkflow(c).run({ input: { order_id: input.order_id, items: items!, location_id, created_by: `${ctx.actor.type}:${ctx.actor.id}` } }))
     return { fulfillment_id: (result as any).id, order_id: input.order_id, items }
   },
 })

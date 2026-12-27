@@ -11,7 +11,7 @@
  *
  * The catalogue below is the ceiling. It lists only holds whose row carries the exact ERP event in `payload` (nothing here ever
  * writes a payload). Not listed, hence never releasable: wire_unconfirmed, erp_no_event_for_movement (no ERP event exists),
- * invoice_amended, invoice_unverified, erp_refund_credit_fault,
+ * invoice_amended, invoice_unverified, erp_refund_credit_fault, cancel_remainder_uncredited,
  * and every skipped row (pre_ledger, reconciliation_required, closed_period).
  */
 import { PROCUREMENT_RELEASE_TYPES } from "./purchase-order-contract"
@@ -24,7 +24,7 @@ export const RELEASE_ALLOWLIST_ENV = "SEDRA_ERP_RELEASE_HELD_ALLOWLIST"
  * (owner decision 2026-12-22); until then it cannot be named in the allowlist and the parser drops it. erp_booking_unmapped (a booking fact with no
  * accepted ERP mapping, a payload-free stub) is never releasable either.
  */
-export const NEVER_RELEASABLE_REASONS = ["erp_booking_unconfirmed", "erp_booking_unmapped", "wire_unconfirmed", "erp_no_event_for_movement", "invoice_amended", "invoice_unverified", "erp_refund_credit_fault"] as const
+export const NEVER_RELEASABLE_REASONS = ["erp_booking_unconfirmed", "erp_booking_unmapped", "wire_unconfirmed", "erp_no_event_for_movement", "invoice_amended", "invoice_unverified", "erp_refund_credit_fault", "cancel_remainder_uncredited"] as const
 
 export const INVENTORY_RELEASE_TYPES = ["inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed"] as const
 
