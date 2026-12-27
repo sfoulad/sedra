@@ -337,7 +337,7 @@ export async function recordPayment(ctx: any, i: RecordInput) {
   // processes: recordPayment takes the booking's advisory key (same key as recordRefund, reversePayment and cancelBooking,
   // always taken first), then the process-local lock. Without it a cancellation or refund on another instance could read a
   // stale paid_amount. Nothing is recorded when the lock is not obtained in time (409 refund_in_progress, retry is safe).
-  const run = () => withLock(`${i.target.type}:${i.target.id}`, async () => {
+  const inner = async () => {
     if (i.idempotency_key) {
       const [prev] = await svc(c).listPaymentRecords({ tenant_id: ctx.tenantId, idempotency_key: i.idempotency_key }, { take: 1 })
       if (prev) return { record: recordView(prev), replayed: true }
@@ -380,8 +380,13 @@ export async function recordPayment(ctx: any, i: RecordInput) {
     if (i.target.type === "booking") await bookingEvent(c, ctx, i.target.id, "payment_recorded", { record_id: row.id, amount: String(i.amount), method: i.method, reference })
     const after = await balanceOf(ctx, i.target)
     return { record: recordView(row), balance: balanceView(after) }
-  })
-  return i.target.type === "booking" ? withRefundLock(c, bookingRefundKeys(i.target.id), run) : run()
+  }
+  const run = () => withLock(`${i.target.type}:${i.target.id}`, inner)
+  if (i.target.type === "booking") return withRefundLock(c, bookingRefundKeys(i.target.id), run)
+  // An order's outstanding amount is read from the order's total and its captures and then captured: it races an order amendment, a cancellation
+  // and a refund of the same order, so the read-check-capture runs under the canonical order credit lock (the process-local lock stays outside it,
+  // the order external-refunds.ts nests them in). Nothing is recorded when the lock is not obtained in time (409 refund_in_progress).
+  return withLock(`${i.target.type}:${i.target.id}`, () => withOrderCreditLock(c, ctx.tenantId, i.target.id, inner))
 }
 
 export async function recordRefund(ctx: any, i: { target: Target; amount: number; method: OfflineMethod; reference?: string | null; received_at?: string | null; note: string; idempotency_key?: string | null }) {
