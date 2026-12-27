@@ -81,6 +81,30 @@ medusaIntegrationTestRunner({
         expect(sync.data.overall.code).toBe("needs_attention")
       })
 
+      it("a held row of any reason makes the overall status not in sync, in both capabilities", async () => {
+        const { t, biz } = await readyLedger("anyheld")
+        await row(t, biz, "pay_ov_anyheld:captured", { type: "payment.captured", status: "held", last_error_reason: "erp_not_deployed" })
+        await row(t, biz, "pay_ov_synced:captured", { type: "payment.captured", status: "applied" })
+        const sync = await run(t, "accounting.sync_status"), setup = await run(t, "accounting.setup_status")
+        expect(sync.data.outbox.held).toBe(1)
+        expect(sync.data.overall).toMatchObject({ code: "needs_attention", needs_action: true })
+        expect(sync.data.overall.message.en).toMatch(/1 event\(s\) are held/)
+        expect(sync.data.overall.attention_items).toEqual([expect.objectContaining({ reason: "held", count: 1 })])
+        expect(setup.data.overall).toEqual(sync.data.overall)
+      })
+
+      it("a row skipped for a closed accounting period needs attention and is not counted as sending automatically", async () => {
+        const { t, biz } = await readyLedger("closedp")
+        await row(t, biz, "pay_ov_closed:captured", { type: "payment.captured", status: "skipped", last_error_reason: "closed_period" })
+        const sync = await run(t, "accounting.sync_status")
+        expect(sync.data.outbox.held_closed_period).toBe(1)
+        expect(sync.data.overall).toMatchObject({ code: "needs_attention", needs_action: true })
+        expect(sync.data.overall.code).not.toBe("syncing")
+        expect(sync.data.overall.message.en).toMatch(/closed/)
+        expect(sync.data.overall.message.en).not.toMatch(/waiting to reach/)
+        expect(sync.data.overall.attention_items).toEqual([expect.objectContaining({ reason: "closed_period", count: 1 })])
+      })
+
       it("a registration-held pending row is counted once as waiting", async () => {
         const { t, biz } = await readyLedger("held")
         await row(t, biz, "pay_ov_held:captured", { type: "payment.captured", status: "pending", meta: { registration_hold: { since: new Date().toISOString(), resolved_at: null } } })

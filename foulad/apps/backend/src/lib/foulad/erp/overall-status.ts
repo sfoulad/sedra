@@ -32,7 +32,11 @@ export type OverallStatus = {
   needs_action: boolean
   /** Whether financial events are flowing to a ledger right now. */
   syncing_to_ledger: boolean
+  /** Optional, additive: what needs a person, itemised (held rows, rows skipped because the accounting period is closed). Absent when there is none. */
+  attention_items?: AttentionItem[]
 }
+
+export type AttentionItem = { reason: "held" | "closed_period"; count: number; message: Localized }
 
 export type OverallFacts = {
   setup: Pick<SetupStatus, "state" | "reason" | "missing" | "title" | "message">
@@ -90,19 +94,33 @@ export function buildOverallStatus(f: OverallFacts): OverallStatus {
   const dead = n(o.dead_letter ?? o.failed_permanent)
   const problems = dead + n(o.blocked_by_dead_letter) + n(rec.mismatch) + n(rec.erp_missing)
   // Rows held for registration are pending or sent rows that carry a hold marker, so pending + sent already counts them once.
-  const waiting = n(o.pending) + n(o.sent) + n(o.held_credit_note_open) + n(o.held_closed_period)
+  const waiting = n(o.pending) + n(o.sent)
+  // Every row in status held, whatever the reason, is not in the ledger and does not leave by itself: never in sync. `held` is the total;
+  // the per-reason counts are subsets of it (the larger of the two reads wins, so a caller with only the breakdown is still covered).
+  const held = Math.max(n(o.held), n(o.held_credit_note_open) + n(o.held_refund_credit_fault))
+  // Rows skipped because the accounting period is closed are not sent and a person has to act on them; they are not "waiting".
+  const closed = n(o.held_closed_period)
   // Refund or chargeback money that moved but is not posted to the ledger (kept for reconciliation, or held), so the ledger is not complete.
   const unposted = n(o.reconciliation_required) + n(o.held_refund_credit_fault)
-  if (problems > 0 || unposted > 0) {
+  if (problems > 0 || unposted > 0 || held > 0 || closed > 0) {
     const en = [
       problems > 0 ? `Your ledger is running, but ${dead} event(s) failed, ${n(rec.mismatch) + n(rec.erp_missing)} differ from the ledger and ${n(o.blocked_by_dead_letter)} wait behind a failure.` : "Your ledger is running.",
       unposted > 0 ? `${unposted} refund or chargeback record(s) are not posted yet, so the ledger does not yet show all refunds.` : "",
+      held > 0 ? `${held} event(s) are held and have not reached the ledger.` : "",
+      closed > 0 ? `${closed} event(s) were not sent because their accounting period is closed.` : "",
     ].filter(Boolean).join(" ")
     const ar = [
       problems > 0 ? `دفتر الأستاذ يعمل، لكن ${dead} حدث فشل و${n(rec.mismatch) + n(rec.erp_missing)} يختلف عن الدفتر و${n(o.blocked_by_dead_letter)} ينتظر خلف حدث فاشل.` : "دفتر الأستاذ يعمل.",
       unposted > 0 ? `هناك ${unposted} سجل استرداد أو ردّ مبلغ لم يُرحَّل بعد، لذلك لا يعرض الدفتر كل المبالغ المستردة بعد.` : "",
+      held > 0 ? `هناك ${held} حدث معلّق ولم يصل إلى دفتر الأستاذ.` : "",
+      closed > 0 ? `لم يُرسل ${closed} حدث لأن فترته المحاسبية مغلقة.` : "",
     ].filter(Boolean).join(" ")
-    return make("needs_attention", L("Some accounting entries need attention", "بعض القيود المحاسبية تحتاج إلى مراجعة"), L(en, ar), L("Review them in accounting.sync_status; a manager can retry failed events with accounting.retry_failed. Refunds that are not posted are followed up by Sedra support.", "راجعها في حالة المزامنة؛ يمكن للمدير إعادة محاولة الأحداث الفاشلة. تتابع سيدرا المبالغ المستردة غير المرحّلة."), true, true)
+    const attention: AttentionItem[] = [
+      ...(held > 0 ? [{ reason: "held" as const, count: held, message: L(`${held} event(s) are held and have not reached the ledger.`, `هناك ${held} حدث معلّق ولم يصل إلى دفتر الأستاذ.`) }] : []),
+      ...(closed > 0 ? [{ reason: "closed_period" as const, count: closed, message: L(`${closed} event(s) were not sent because their accounting period is closed.`, `لم يُرسل ${closed} حدث لأن فترته المحاسبية مغلقة.`) }] : []),
+    ]
+    const next = L("Review them in accounting.sync_status; a manager can retry failed events with accounting.retry_failed. Refunds that are not posted, held events and events in a closed accounting period need a person: Sedra support and your accountant follow them up.", "راجعها في حالة المزامنة؛ يمكن للمدير إعادة محاولة الأحداث الفاشلة. المبالغ المستردة غير المرحّلة والأحداث المعلّقة وأحداث الفترة المحاسبية المغلقة تحتاج إلى متابعة بشرية: يتابعها دعم سيدرا ومحاسبك.")
+    return { ...make("needs_attention", L("Some accounting entries need attention", "بعض القيود المحاسبية تحتاج إلى مراجعة"), L(en, ar), next, true, true), ...(attention.length ? { attention_items: attention } : {}) }
   }
   if (waiting > 0) {
     return make("syncing", L("Accounting is catching up", "المحاسبة قيد المزامنة"), L(`Your ledger is running and ${waiting} event(s) are waiting to reach it.`, `دفتر الأستاذ يعمل وهناك ${waiting} حدث بانتظار الوصول إليه.`), L("Nothing to do; they are sent automatically.", "لا يلزمك أي إجراء؛ تُرسل تلقائيًا."), false, true)

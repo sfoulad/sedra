@@ -89,7 +89,59 @@ describe("accounting overall status (one source for setup and sync status)", () 
     const o = overall(ready, { outbox: { pending: 2, held_registration: 2 } })
     expect(o.code).toBe("syncing")
     expect(o.message.en).toContain("2 event(s)")
-    expect(overall(ready, { outbox: { pending: 1, sent: 1, held_registration: 2, held_credit_note_open: 1 } }).message.en).toContain("3 event(s)")
+    expect(overall(ready, { outbox: { pending: 1, sent: 1, held_registration: 2 } }).message.en).toContain("2 event(s)")
+  })
+
+  describe("held rows and closed-period skipped rows", () => {
+    it("a business with only held rows is not in sync and the reason names the held rows", () => {
+      const o = overall(ready, { outbox: { held: 2 } })
+      expect(o).toMatchObject({ code: "needs_attention", needs_action: true })
+      expect(o.code).not.toBe("in_sync")
+      expect(o.message.en).toMatch(/2 event\(s\) are held/)
+      expect(o.attention_items).toEqual([expect.objectContaining({ reason: "held", count: 2 })])
+      bilingual(o)
+      expect(o.message.ar).toBeTruthy()
+    })
+    it("held plus synced rows is not in sync", () => {
+      const o = overall(ready, { outbox: { held: 1, applied: 40 } })
+      expect(o.code).toBe("needs_attention")
+      expect(o.syncing_to_ledger).toBe(true)
+    })
+    it("every held reason counts: a total with no per-reason breakdown, and each known reason alone", () => {
+      expect(overall(ready, { outbox: { held: 1 } }).code).toBe("needs_attention")
+      expect(overall(ready, { outbox: { held_credit_note_open: 1 } }).code).toBe("needs_attention")
+      expect(overall(ready, { outbox: { held_refund_credit_fault: 1 } }).code).toBe("needs_attention")
+      // per-reason counts are subsets of the total: never added twice
+      expect(overall(ready, { outbox: { held: 3, held_credit_note_open: 1, held_refund_credit_fault: 1 } }).attention_items?.find((i: any) => i.reason === "held")?.count).toBe(3)
+    })
+    it("a credit-note hold is not counted as waiting to be sent automatically", () => {
+      const o = overall(ready, { outbox: { held: 1, held_credit_note_open: 1 } })
+      expect(o.code).toBe("needs_attention")
+      expect(o.message.en).not.toMatch(/waiting to reach|sent automatically/)
+    })
+    it("closed-period skipped rows need attention and are never counted as sending automatically", () => {
+      const o = overall(ready, { outbox: { held_closed_period: 3, skipped: 3 } })
+      expect(o).toMatchObject({ code: "needs_attention", needs_action: true })
+      expect(o.code).not.toBe("syncing")
+      expect(o.message.en).toMatch(/3 event\(s\) were not sent because their accounting period is closed/)
+      expect(o.message.en).not.toMatch(/waiting to reach/)
+      expect(o.next_step?.en).not.toMatch(/sent automatically/)
+      expect(o.attention_items).toEqual([expect.objectContaining({ reason: "closed_period", count: 3 })])
+      bilingual(o)
+    })
+    it("closed-period rows next to pending rows: attention wins and the pending count excludes them", () => {
+      const o = overall(ready, { outbox: { pending: 2, held_closed_period: 1 } })
+      expect(o.code).toBe("needs_attention")
+      expect(o.message.en).not.toContain("3 event(s)")
+    })
+    it("no held rows and nothing pending is still in sync", () => {
+      const o = overall(ready, { outbox: { held: 0, held_closed_period: 0, applied: 12 } })
+      expect(o).toMatchObject({ code: "in_sync", needs_action: false, next_step: null })
+      expect(o.attention_items).toBeUndefined()
+    })
+    it("held rows do not change non-ready states", () => {
+      expect(overall({ row: { state: "failed", requested_at: now } }, { outbox: { held: 1 } }).code).toBe("failed")
+    })
   })
 
   describe("overallStatusFrom (degrades when the sync facts cannot be read)", () => {
