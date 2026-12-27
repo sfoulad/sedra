@@ -122,6 +122,7 @@ const APPROVAL_CLASSES = {
     delivery.options.update
     finance.quotations.convert
     finance.quotations.send
+    marketplace.vendors.set_status
     promotions.create
     promotions.set_status
     promotions.update
@@ -163,7 +164,6 @@ const APPROVAL_CLASSES = {
     inventory.levels.bulk_set
     inventory.levels.set
     locations.address.set
-    marketplace.vendors.set_status
     media.crop
     media.delete
     media.import_attachment
