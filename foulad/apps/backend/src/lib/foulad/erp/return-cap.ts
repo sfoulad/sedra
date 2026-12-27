@@ -7,6 +7,9 @@ import { addMoney, compareMoney, sumMoney, subMoney } from "../finance/money"
 /** A return credit note that would take the invoice over its posted total: recorded `held` with this reason (released only once it fits). */
 export const HELD_CREDIT_EXCEEDS = "credit_exceeds_invoice"
 
+/** A cancellation whose credit cannot be built within the posted invoice (amended order) while part of it is uncredited: recorded `held` with the amounts, never releasable. */
+export const HELD_CANCEL_UNCREDITED = "cancel_remainder_uncredited"
+
 const pg = (c: any) => c.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 
 async function orderOf(c: any, orderId: string, fields: string[]) {

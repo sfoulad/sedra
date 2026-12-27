@@ -12,8 +12,8 @@ for (const access of Object.keys(snap.access_levels)) {
   })
 }
 
-test("the tool counts match the generated MCP tool catalog (assistant 306, read only 115, gateway tools included)", () => {
-  assert.equal(snap.access_levels.assistant.tools.length, 306)
+test("the tool counts match the generated MCP tool catalog (assistant 308, read only 115, gateway tools included)", () => {
+  assert.equal(snap.access_levels.assistant.tools.length, 308)
   assert.equal(snap.access_levels.read_only.tools.length, 115)
 })
 

@@ -206,13 +206,18 @@ export async function confirmDispensed(container: Container, device: any, vendId
 
 /** Dispensing failed: cancel the order, which voids the uncaptured authorization and releases the reservation. */
 export async function reportDispenseFailure(container: Container, device: any, vendId: string, reason: string) {
-  const vend = await vendOf(container, device, vendId)
-  if (vend.status !== "paid") throw new FouladError("conflict", `Vend is ${vend.status}`)
-  await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispense_failed", failure_reason: reason })
-  // Medusa refunds what the order has captured when it cancels: one of the order credit paths (order-credit-lock.ts).
-  await withOrderCreditLock(container, device.tenant_id, vend.order_id, () => cancelOrderWorkflow(container).run({ input: { order_id: vend.order_id, canceled_by: `device:${device.id}` } as any }))
-  await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "refunded" })
-  return { vend_id: vend.id, order_id: vend.order_id, status: "refunded", detail: "Authorization voided; customer not charged." }
+  const first = await vendOf(container, device, vendId)
+  if (first.status !== "paid") throw new FouladError("conflict", `Vend is ${first.status}`)
+  // Medusa refunds what the order has captured when it cancels: one of the order credit paths (order-credit-lock.ts). The status check, the
+  // status write and the cancel run in one lock, against confirmDispensed (which captures under the same lock).
+  return withOrderCreditLock(container, device.tenant_id, first.order_id, async () => {
+    const vend = await vendOf(container, device, vendId)
+    if (vend.status !== "paid") throw new FouladError("conflict", `Vend is ${vend.status}`)
+    await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispense_failed", failure_reason: reason })
+    await cancelOrderWorkflow(container).run({ input: { order_id: vend.order_id, canceled_by: `device:${device.id}` } as any })
+    await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "refunded" })
+    return { vend_id: vend.id, order_id: vend.order_id, status: "refunded", detail: "Authorization voided; customer not charged." }
+  })
 }
 
 /** Physical count from the machine. Sets platform stock to the counted value and reports discrepancies. */

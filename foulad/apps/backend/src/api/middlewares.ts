@@ -31,6 +31,7 @@ import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
 import { ORDER_MUTATION_LOCKS, orderMutationLock } from "../lib/foulad/order-mutation-lock"
 import { storeReturnInLockGuard, storeReturnOwnerGuard, storeReturnRefuseReceiveNow, storeReturnRequestShape } from "../lib/foulad/store-return-guard"
 import { adminUserDeleteGuard } from "../lib/foulad/admin-user-delete-guard"
+import { amendmentRoutes, orderAmendmentLock } from "../lib/foulad/order-amendment-lock"
 import { refuseWorkflowExecution, WORKFLOW_EXECUTION_MATCHER, WORKFLOW_EXECUTION_REFUSED_METHODS } from "../lib/foulad/workflow-execution-guard"
 
 /**
@@ -335,6 +336,8 @@ export default defineMiddlewares({
     // Medusa's own capture paths run through the capture guard (the `*` middleware above wraps the payment module's capturePayment once per process; the locked webhook subscriber names its own entry point); this only names the
     // entry point on the intent row (lib/foulad/payment-capture-guard.ts).
     { matcher: "/admin/payments/:id/capture", methods: ["POST"], middlewares: [(_req: any, _res: any, next: any) => withCaptureContext({ entryPoint: "admin_route" }, async () => next())] },
+    // Further order amendment steps (order edit request and cancel, draft order edits, return/claim/exchange cancel, fulfilment, payment collection by body order id).
+    ...amendmentRoutes().map((r) => ({ matcher: r.matcher, methods: r.methods, middlewares: [orderAmendmentLock(r.target)] })) as any[],
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).
