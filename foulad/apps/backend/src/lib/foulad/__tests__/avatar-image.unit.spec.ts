@@ -21,7 +21,7 @@ beforeEach(() => { stored.length = 0; mockRun.mockReset() })
 
 describe("setAvatar", () => {
   it("stores no EXIF or GPS metadata", async () => {
-    const jpeg = await sharp({ create: { width: 300, height: 300, channels: 3, background: "#963" } }).jpeg().withExif({ IFD0: { Copyright: "METADATA-MARKER" }, GPS: { GPSLatitudeRef: "N" } } as any).toBuffer()
+    const jpeg = await sharp({ create: { width: 300, height: 300, channels: 3, background: "#963" } }).jpeg().withExif({ IFD0: { Copyright: "METADATA-MARKER" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "26/1 12/1 0/1" } }).toBuffer()
     expect(jpeg.includes(Buffer.from("METADATA-MARKER"))).toBe(true)
     const r: any = await setAvatar(container(), actor, b64(jpeg), "image/jpeg")
     expect(r.avatar_url).toBeTruthy()
@@ -42,12 +42,23 @@ describe("setAvatar", () => {
   })
 
   it.each([
-    ["markup appended to a PNG", async () => Buffer.concat([await sharp({ create: { width: 20, height: 20, channels: 3, background: "#369" } }).png().toBuffer(), Buffer.from("<html><script>x()</script></html>")]), "active_content_detected"],
+    ["markup appended to a PNG", async () => Buffer.concat([await sharp({ create: { width: 20, height: 20, channels: 3, background: "#369" } }).png().toBuffer(), Buffer.from("<html><script>x()</script></html>")]), "unsupported_type"],
     ["a truncated image", async () => (await sharp({ create: { width: 200, height: 200, channels: 3, background: "#369" } }).jpeg().toBuffer()).subarray(0, 300), "corrupt_image"],
-    ["an SVG document", async () => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"/>`), "svg_not_allowed"],
+    ["an SVG document", async () => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"/>`), "unsupported_type"],
   ])("refuses %s", async (_n, make, want) => {
     expect(await reasonOf(setAvatar(container(), actor, b64(await make())))).toBe(want)
     expect(stored).toHaveLength(0)
+  })
+
+  // The reasons the acceptance suite (tools/e2e/core-acceptance.mjs, avatar check) has always required.
+  it("keeps the established reasons and results for the acceptance inputs", async () => {
+    const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+    const ok: any = await setAvatar(container(), actor, PNG, "image/png")
+    expect(ok.avatar_url).toBeTruthy()
+    expect(ok.content_type).toBe("image/png")
+    expect(await reasonOf(setAvatar(container(), actor, Buffer.from("<svg onload=alert(1)></svg>").toString("base64")))).toBe("unsupported_type")
+    expect(await reasonOf(setAvatar(container(), actor, Buffer.from("not an image at all, just text").toString("base64")))).toBe("unsupported_type")
+    expect(await reasonOf(setAvatar(container(), actor, PNG, "image/jpeg"))).toBe("type_mismatch")
   })
 
   it("refuses a declared type that differs from the bytes", async () => {

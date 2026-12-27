@@ -6,6 +6,8 @@ jest.mock("../scope", () => ({ TenantScope: {} }))
 
 import sharp from "sharp"
 import { addPlatformImage } from "../platform-media"
+import { assertImage } from "../image-validation"
+import { optimise } from "../media-library"
 
 /** Every path that stores image bytes applies the same validation as the business media library. */
 const licence = { licence_id: "CC0-1.0", licence_url: "https://example.com/l", author: "a", source_url: "https://example.com/s", verified_at: "2026-01-01" }
@@ -46,5 +48,18 @@ describe("platform library ingest", () => {
     expect(r.deduplicated).toBe(false)
     expect(rows).toHaveLength(1)
     expect(mockStore).toHaveBeenCalledTimes(4)
+  })
+})
+
+describe("small images used by the acceptance suites", () => {
+  it.each([
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  ])("a 1x1 PNG is valid and optimises", async (b64) => {
+    const body = Buffer.from(b64, "base64")
+    const checked = assertImage(body, "image/png")
+    expect(checked.kind).toBe("png")
+    const p = await optimise(body, checked.kind)
+    expect(p.variants).toHaveLength(3)
   })
 })

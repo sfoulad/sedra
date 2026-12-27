@@ -171,7 +171,12 @@ export async function setAvatar(c: C, actor: Actor, dataBase64: string, declared
   if (!body.length) throw new FouladError("invalid_input", "Empty image")
   if (body.length > MAX_AVATAR) throw new FouladError("invalid_input", "The photo is larger than 2 MB", { reason: "too_large", max_bytes: MAX_AVATAR })
   // The same validation as every other uploaded image, then re-encoded: the stored public file carries no metadata.
-  const checked = assertImage(body, declaredType, MAX_AVATAR)
+  let checked: ReturnType<typeof assertImage>
+  try { checked = assertImage(body, declaredType, MAX_AVATAR) } catch (e: any) {
+    // Reasons this endpoint has always returned stay as they are: anything that is not a PNG, JPEG or WebP image is unsupported_type.
+    if (e instanceof FouladError && ["svg_not_allowed", "active_content_detected"].includes((e.details as any)?.reason)) throw new FouladError("invalid_input", "Use a PNG, JPEG or WebP image", { reason: "unsupported_type", allowed: Object.values(MIME) })
+    throw e
+  }
   if (checked.kind === "avif") throw new FouladError("invalid_input", "Use a PNG, JPEG or WebP image", { reason: "unsupported_type", allowed: Object.values(MIME) })
   const out = await reencodeImage(body, checked.kind, AVATAR_SIDE)
   const hash = crypto.createHash("sha256").update(out.body).digest("hex").slice(0, 32)
