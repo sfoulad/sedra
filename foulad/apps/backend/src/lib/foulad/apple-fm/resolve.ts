@@ -47,7 +47,7 @@ export async function resolveMediaIds(c: C, tenantId: string, value: unknown, ba
 
 const IMAGE_KEYS = new Set(["image_url", "image_mobile_url", "logo_url", "logo_dark", "favicon_url"])
 /** Image URLs in a value (image fields, and `url` of gallery images), with their paths. */
-function imageUrls(value: unknown) {
+export function imageUrls(value: unknown) {
   const found: Array<{ url: string; path: Array<string | number> }> = []
   walk(value, (v, path) => {
     const key = path[path.length - 1]
@@ -73,7 +73,28 @@ export async function imageUrlIssues(c: C, tenantId: string, value: unknown, exi
   const candidates = [...new Set(unknown.flatMap((f) => mediaCandidates(f.url)))]
   const assets: any[] = await c.resolve(WEBSITE_MODULE).listMediaAssets({ tenant_id: tenantId, url: candidates }, { take: candidates.length, select: ["url"] })
   const lib = new Set(assets.map((a) => a.url as string))
+  // Images of the platform's licensed library (media.library.search) may be used by any business.
+  const rest = candidates.filter((u) => !lib.has(u))
+  if (rest.length) {
+    const platform: any[] = (await c.resolve(WEBSITE_MODULE).listPlatformMedias?.({ url: rest, status: "active" }, { take: rest.length, select: ["url"] })) ?? []
+    for (const a of platform) lib.add(a.url as string)
+  }
   return unknown.filter((f) => !mediaCandidates(f.url).some((u) => lib.has(u))).map((f) => ({ pointer: toPointer([...base, ...f.path]), code: "url_not_in_media_library", message: "Images must come from the business's media library (use a media id)" }))
+}
+
+/** Whether an absolute URL is on the business's own website: its verified domains or its sedra.one address. */
+export async function ownLinkTest(c: C, tenantId: string) {
+  const domains: any[] = await c.resolve(WEBSITE_MODULE).listDomains({ tenant_id: tenantId, status: ["verified", "active"] }, { take: 50, select: ["hostname"] })
+  const hosts = new Set(domains.map((d) => String(d.hostname).toLowerCase()))
+  let own: string | null = null
+  try { own = await (require("../website-address") as typeof import("../website-address")).websiteUrl(c, tenantId) } catch { /* no address */ }
+  return (h: string) => {
+    let u: URL
+    try { u = new URL(h) } catch { return false }
+    if (u.protocol !== "https:" || u.username || u.password || u.port) return false
+    if (hosts.has(u.hostname.toLowerCase())) return true
+    return !!own && (h === own || h.startsWith(`${own.replace(/\/$/, "")}/`) || h.startsWith(`${own.replace(/\/$/, "")}?`))
+  }
 }
 
 /**
@@ -85,17 +106,7 @@ export async function aiLinkIssues(c: C, tenantId: string, value: unknown, base:
   walk(value, (v, path) => { if (typeof v === "string" && path[path.length - 1] === "href") links.push({ href: v, path }) })
   const external = links.filter((l) => !(/^\/(?![\/\\])/.test(l.href) && !l.href.includes("\\")))
   if (!external.length) return []
-  const domains: any[] = await c.resolve(WEBSITE_MODULE).listDomains({ tenant_id: tenantId, status: ["verified", "active"] }, { take: 50, select: ["hostname"] })
-  const hosts = new Set(domains.map((d) => String(d.hostname).toLowerCase()))
-  let own: string | null = null
-  try { own = await (require("../website-address") as typeof import("../website-address")).websiteUrl(c, tenantId) } catch { /* no address */ }
-  const ok = (h: string) => {
-    let u: URL
-    try { u = new URL(h) } catch { return false }
-    if (u.protocol !== "https:" || u.username || u.password || u.port) return false
-    if (hosts.has(u.hostname.toLowerCase())) return true
-    return !!own && (h === own || h.startsWith(`${own.replace(/\/$/, "")}/`) || h.startsWith(`${own.replace(/\/$/, "")}?`))
-  }
+  const ok = await ownLinkTest(c, tenantId)
   return external.filter((l) => !ok(l.href)).map((l) => ({ pointer: toPointer([...base, ...l.path]), code: "link_not_allowed", message: "AI links may point only to store pages (for example /products) or the business's own website" }))
 }
 
