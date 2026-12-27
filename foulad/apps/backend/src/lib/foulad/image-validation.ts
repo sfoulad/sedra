@@ -9,9 +9,8 @@ import { FouladError } from "./errors"
  * - The file CONTENT decides the type (magic bytes), never the file name or a client header. A declared type that
  *   disagrees with the content is refused (type_mismatch).
  * - Allowed: PNG, JPEG, WebP, AVIF. GIF, TIFF, HEIC, PDF and everything else are refused.
- * - SVG is refused outright (svg_not_allowed). A sanitiser for an XML dialect with scripts, foreignObject, external
- *   references and entity expansion is a standing attack surface, and a business only needs raster artwork; the
- *   media Worker has no SVG key for merchants either. Nothing to sanitise, nothing to bypass.
+ * - SVG is refused outright (svg_not_allowed). SVG is a document format with scripting and external references; a business only
+ *   needs raster artwork, and the media Worker has no SVG key for merchants either.
  * - Bytes that carry markup of active content (script, svg, html, iframe, ...) inside an image are refused
  *   (active_content_detected) as well as neutralised: stored files are always re-encoded from decoded pixels, so no
  *   input byte is ever served.

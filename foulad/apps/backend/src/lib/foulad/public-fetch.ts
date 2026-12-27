@@ -4,11 +4,11 @@ import net from "net"
 import { FouladError } from "./errors"
 
 /**
- * Outbound fetch guard for media.import_url (WS-03). Three rules:
+ * Outbound fetch guard for media.import_url. Three rules:
  * 1. Every resolved address must be public: one range table for IPv4 and IPv6, including IPv4 carried inside IPv6
  *    (mapped in dotted or hex form, NAT64, 6to4, Teredo). Anything that cannot be parsed is blocked.
  * 2. The host is resolved ONCE per hop and the connection is pinned to the checked address (custom lookup), so a DNS
- *    answer that changes between check and connect (rebinding) is never used.
+ *    answer that changes between check and connect is never used.
  * 3. Every redirect hop is checked again (https only, port 443, no credentials, public address).
  */
 const blocked = () => new FouladError("invalid_input", "This link cannot be imported", { reason: "url_not_allowed" })
@@ -70,7 +70,9 @@ export function isBlockedV6(ip: string): boolean {
   if (b[0] === 0xfe && (b[1] & 0xc0) === 0x80) return true // fe80::/10 (link local)
   if (b[0] === 0xfe && (b[1] & 0xc0) === 0xc0) return true // fec0::/10 (site local)
   if (b[0] === 0xff) return true // multicast
-  return false
+  if (b[0] === 0x3f && b[1] === 0xff && (b[2] & 0xf0) === 0) return true // 3fff::/20 (documentation)
+  // Only 2000::/3 (global unicast) is allowed; every other prefix is refused.
+  return (b[0] & 0xe0) !== 0x20
 }
 
 export function isBlockedAddress(ip: string): boolean {
@@ -100,7 +102,7 @@ function once(url: URL, pin: { address: string; family: number }, o: GuardOption
   const request: RequestFn = o.request ?? ((opts, cb) => https.request(opts, cb))
   return new Promise((resolve, reject) => {
     const req = request({
-      protocol: "https:", hostname: url.hostname.replace(/^\[|\]$/g, ""), port: 443, path: `${url.pathname}${url.search}`, method: "GET", signal,
+      protocol: "https:", hostname: url.hostname.replace(/^\[|\]$/g, ""), port: 443, path: `${url.pathname}${url.search}`, method: "GET", signal, agent: false,
       servername: net.isIP(url.hostname.replace(/^\[|\]$/g, "")) ? undefined : url.hostname,
       headers: { "user-agent": o.userAgent ?? "SedraMediaImport/1.0", accept: o.accept ?? "image/*", "accept-encoding": "identity", host: url.host },
       // The connection goes to the address that was checked, whatever DNS says now.
@@ -109,7 +111,7 @@ function once(url: URL, pin: { address: string; family: number }, o: GuardOption
       const status = res.statusCode ?? 0
       const location = typeof res.headers.location === "string" ? res.headers.location : null
       const type = typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : null
-      if (status >= 300 && status < 400) { res.resume(); resolve({ status, location, type, body: Buffer.alloc(0) }); return }
+      if (status >= 300 && status < 400) { res.destroy(); resolve({ status, location, type, body: Buffer.alloc(0) }); return }
       if (Number(res.headers["content-length"] ?? 0) > o.maxBytes) { res.destroy(); reject(new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large", max_bytes: o.maxBytes })); return }
       const chunks: Buffer[] = []
       let n = 0

@@ -6,7 +6,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { storeObject } from "./profile"
 import { assertImage, type ImageKind } from "./image-validation"
-import { fetchPublicHttps } from "./ssrf-guard"
+import { fetchPublicHttps } from "./public-fetch"
 import { entitlementsOf } from "./business-modules"
 import { defaultMediaAllowanceMb } from "./entitlement-catalog"
 import { TenantScope } from "./scope"
@@ -92,6 +92,25 @@ export async function optimise(buf: Buffer, kind?: ImageKind) {
   }
 }
 
+/**
+ * A validated image re-encoded for a small fixed use (profile photo): bounded size, orientation applied, no metadata
+ * (EXIF, GPS, XMP, ICC are not copied). PNG when the image has transparency, JPEG otherwise.
+ */
+export async function reencodeImage(buf: Buffer, kind: ImageKind, maxSide: number) {
+  const sharp = loadSharp()
+  try {
+    const meta = await sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 }).metadata()
+    if (meta.format !== (kind === "avif" ? "heif" : kind)) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
+    const img = sharp(buf, { limitInputPixels: 50_000_000 }).rotate().resize({ width: maxSide, height: maxSide, fit: "inside", withoutEnlargement: true })
+    return meta.hasAlpha
+      ? { body: await img.png({ compressionLevel: 9, palette: true }).toBuffer(), ext: "png" as const, type: "image/png" }
+      : { body: await img.jpeg({ quality: 86, mozjpeg: true }).toBuffer(), ext: "jpg" as const, type: "image/jpeg" }
+  } catch (e) {
+    if (e instanceof FouladError) throw e
+    throw new FouladError("invalid_input", "The image is damaged or incomplete", { reason: "corrupt_image" })
+  }
+}
+
 /** Stores an image in the business's library (deduplicated, optimised, within the allowance). */
 export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffer, o: { source?: "upload" | "import" | "ai"; source_url?: string | null; alt?: { en?: string; ar?: string } | null; title?: string | null; tags?: string[]; declaredType?: string | null } = {}) {
   // One validation for every entry point: magic bytes, declared type, size, dimensions, SVG and active content.
@@ -121,10 +140,10 @@ export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffe
   return { asset: assetView(row), deduplicated: false, optimised: { input_bytes: buf.length, stored_bytes: total } }
 }
 
-/* ---------------------------------------------------------------- import from an https URL (SSRF-safe) */
+/* ---------------------------------------------------------------- import from an https URL */
 
-/** Imports go through the pinned, re-checked fetch in ssrf-guard.ts (no DNS rebinding, every hop checked). */
-export async function fetchExternalImage(rawUrl: string, deps: Partial<Pick<import("./ssrf-guard").GuardOptions, "lookup" | "request">> = {}) {
+/** Imports go through the pinned, re-checked fetch in public-fetch.ts (the checked address is the one connected to, every hop checked). */
+export async function fetchExternalImage(rawUrl: string, deps: Partial<Pick<import("./public-fetch").GuardOptions, "lookup" | "request">> = {}) {
   return fetchPublicHttps(rawUrl, { maxBytes: MAX_INPUT_BYTES, ...deps })
 }
 

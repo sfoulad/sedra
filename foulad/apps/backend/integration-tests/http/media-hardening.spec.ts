@@ -12,8 +12,8 @@ jest.setTimeout(300 * 1000)
 
 /**
  * Media hardening on real Postgres, through every door a client can use: the single-use upload link, the human invoke
- * route and the agent (MCP) invoke route. One regression per vulnerability class: hostile files and polyglots, MIME
- * mismatch, oversize, and SSRF on media.import_url (people and assistants get the same refusals).
+ * route and the agent (MCP) invoke route. Covers refused files, type mismatch, oversize, and the address checks of
+ * media.import_url (people and assistants get the same refusals).
  */
 medusaIntegrationTestRunner({
   dbName: process.env.SEDRA_IT_DB_NAME,
@@ -58,10 +58,10 @@ medusaIntegrationTestRunner({
         expect(up.data.asset.width).toBe(900)
       })
 
-      it("hostile files are refused through the upload link and nothing is stored", async () => {
+      it("invalid files are refused through the upload link and nothing is stored", async () => {
         const before = (await web().listMediaAssets({ tenant_id: ctx.t.id }, { take: 100 })).length
         const png1 = await png()
-        const hostile: Array<[string, Buffer | string, string, string]> = [
+        const invalid: Array<[string, Buffer | string, string, string]> = [
           ["svg with script", `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`, "image/svg+xml", "svg_not_allowed"],
           ["svg posing as png", `<svg xmlns="http://www.w3.org/2000/svg" onload="x()"/>`, "image/png", "svg_not_allowed"],
           ["svg foreignObject", `<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div/></foreignObject></svg>`, "image/png", "svg_not_allowed"],
@@ -75,7 +75,7 @@ medusaIntegrationTestRunner({
           ["html page", "<html><body>x</body></html>", "image/png", "unsupported_type"],
           ["zero bytes", Buffer.alloc(0), "image/png", "empty_file"],
         ]
-        for (const [name, body, type, want] of hostile) {
+        for (const [name, body, type, want] of invalid) {
           const link = await uploadLink()
           const r = await put(link.upload_url, body, type)
           expect([name, r.status, code(r)]).toEqual([name, 400, want])
@@ -89,7 +89,7 @@ medusaIntegrationTestRunner({
         expect([r.status, code(r)]).toEqual([400, "too_large"])
       })
 
-      it("media.import_url refuses internal, metadata and non-https targets for people and assistants alike", async () => {
+      it("media.import_url refuses non-public and non-https targets for people and assistants alike", async () => {
         const targets: Array<[string, string]> = [
           ["https://169.254.169.254/latest/meta-data/", "url_not_allowed"], ["https://127.0.0.1/x.png", "url_not_allowed"], ["https://[::1]/x.png", "url_not_allowed"],
           ["https://[::ffff:7f00:1]/x.png", "url_not_allowed"], ["https://[::ffff:a9fe:a9fe]/x.png", "url_not_allowed"], ["https://[64:ff9b::a9fe:a9fe]/x.png", "url_not_allowed"],

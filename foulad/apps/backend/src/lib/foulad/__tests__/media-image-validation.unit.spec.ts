@@ -11,7 +11,7 @@ import { ingestImage } from "../media-library"
 
 /**
  * Upload validation, one policy for every entry point (docs/media-artwork.md): content decides the type, SVG is refused,
- * polyglots and embedded markup are refused, limits are checked from the header, and what is stored is re-encoded
+ * files with embedded markup are refused, limits are checked from the header, and what is stored is re-encoded
  * pixels without metadata. Regression tests: each one fails against the earlier ingest (no sniffing before sharp,
  * gif and tiff accepted, no declared-type check, EXIF kept by nothing but accident).
  */
@@ -88,7 +88,7 @@ describe("image validation: SVG is refused outright", () => {
   })
 })
 
-describe("image validation: polyglots and embedded markup", () => {
+describe("image validation: embedded markup", () => {
   it("refuses a PNG with HTML appended after IEND", async () => {
     const bad = Buffer.concat([await png(), Buffer.from("<html><body>hi</body></html>")])
     expect(reason(() => assertImage(bad, "image/png"))).toBe("active_content_detected")
@@ -107,7 +107,7 @@ describe("image validation: polyglots and embedded markup", () => {
     expect(reason(() => assertImage(w, "image/webp"))).toBe("active_content_detected")
     expect(reason(() => assertImage(p, "image/png"))).toBe("active_content_detected")
   })
-  it("a polyglot never reaches storage through ingestImage", async () => {
+  it("a file with embedded markup never reaches storage through ingestImage", async () => {
     const { c, created } = fakeContainer()
     const bad = Buffer.concat([await jpeg(), Buffer.from("<html><script>1</script></html>")])
     expect(await rejects(ingestImage(c, null, "ten_1", bad, { declaredType: "image/jpeg" }))).toBe("active_content_detected")

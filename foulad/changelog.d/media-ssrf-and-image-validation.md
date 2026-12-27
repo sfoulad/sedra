@@ -1,10 +1,11 @@
-media: SSRF-safe imports and one image validation for every upload path
+media: validate uploaded images on every path and harden address checks for imports
 
-- `media.import_url` resolves the host once and connects to that exact address (no DNS rebinding), re-checks every
-  redirect, and refuses IPv4-mapped (dotted and hex), NAT64, 6to4, Teredo, site-local, 198.18.0.0/15 and the other
-  special-use ranges. Unparseable addresses are refused.
-- Every upload path (upload link, `media.import_url`) checks the file's own bytes against its declared type,
-  refuses SVG, GIF and TIFF, files with embedded markup or script, truncated or corrupt files, and images over
-  12000 px a side or 50 million pixels. Metadata (EXIF, GPS) is not copied to stored files.
+- `media.import_url` checks the destination address of every request and redirect against a complete list of
+  non-public ranges (IPv4 and IPv6, including IPv4 carried inside IPv6), allows only global unicast IPv6, and
+  connects to the address it checked.
+- Every path that stores an image (upload link, `media.import_url`, business images, the platform library and profile
+  photos) validates the file's own bytes against its declared type, accepts PNG, JPEG, WebP and AVIF only, refuses files
+  with embedded markup, truncated or corrupt files and oversized dimensions, and stores re-encoded files without
+  metadata. Profile photos are limited to 1024 px a side.
 - New refusal reasons under `invalid_input`: `type_mismatch`, `svg_not_allowed`, `active_content_detected`,
   `corrupt_image`, `dimensions_too_large`, `empty_file`; GIF and TIFF now give `unsupported_type`.

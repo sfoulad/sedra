@@ -18,7 +18,8 @@ import { withTenantOwnerLock } from "./tenant-owner-lock"
 import { stableError } from "./safe-error"
 import { FouladError } from "./errors"
 import { identityProvider } from "./identity"
-import { ingestImage } from "./media-library"
+import { ingestImage, reencodeImage } from "./media-library"
+import { assertImage } from "./image-validation"
 import { audit, auditInTransaction } from "./admin-audit"
 import type { Actor } from "./authz"
 import { isProductionRuntime } from "./runtime-env"
@@ -110,6 +111,7 @@ export async function wantsPush(c: C, userId: string, type: string) {
 /* ---------------------------------------------------------------- avatar */
 
 const MAX_AVATAR = 2 * 1024 * 1024
+const AVATAR_SIDE = 1024
 function sniff(b: Buffer): "png" | "jpg" | "webp" | null {
   if (b.length > 12 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "png"
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg"
@@ -168,16 +170,17 @@ export async function setAvatar(c: C, actor: Actor, dataBase64: string, declared
   const body = Buffer.from(dataBase64.replace(/^data:[^,]*,/, ""), "base64")
   if (!body.length) throw new FouladError("invalid_input", "Empty image")
   if (body.length > MAX_AVATAR) throw new FouladError("invalid_input", "The photo is larger than 2 MB", { reason: "too_large", max_bytes: MAX_AVATAR })
-  const ext = sniff(body)
-  if (!ext) throw new FouladError("invalid_input", "Use a PNG, JPEG or WebP image", { reason: "unsupported_type", allowed: Object.values(MIME) })
-  if (declaredType && declaredType !== MIME[ext]) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
-  const hash = crypto.createHash("sha256").update(body).digest("hex").slice(0, 32)
-  const url = await storeObject(c, `media/avatars/${actor.id.toLowerCase()}/${hash}.${ext}`, body, MIME[ext])
+  // The same validation as every other uploaded image, then re-encoded: the stored public file carries no metadata.
+  const checked = assertImage(body, declaredType, MAX_AVATAR)
+  if (checked.kind === "avif") throw new FouladError("invalid_input", "Use a PNG, JPEG or WebP image", { reason: "unsupported_type", allowed: Object.values(MIME) })
+  const out = await reencodeImage(body, checked.kind, AVATAR_SIDE)
+  const hash = crypto.createHash("sha256").update(out.body).digest("hex").slice(0, 32)
+  const url = await storeObject(c, `media/avatars/${actor.id.toLowerCase()}/${hash}.${out.ext}`, out.body, out.type)
   const u = await c.resolve(Modules.USER).retrieveUser(actor.id)
   await updateUsersWorkflow(c).run({ input: { updates: [{ id: actor.id, avatar_url: url }] } as any })
   if (u.avatar_url && u.avatar_url !== url) await dropObject(u.avatar_url)
-  await audit(c, actor, null, "me.avatar.set", "write", { bytes: body.length, type: MIME[ext] }, { avatar_url: url })
-  return { avatar_url: url, bytes: body.length, content_type: MIME[ext] }
+  await audit(c, actor, null, "me.avatar.set", "write", { bytes: out.body.length, type: out.type }, { avatar_url: url })
+  return { avatar_url: url, bytes: out.body.length, content_type: out.type }
 }
 
 export async function removeAvatar(c: C, actor: Actor) {
