@@ -50,10 +50,14 @@ export function summariseSales(rows: any[], from: Date, to: Date, read: { trunca
       const day = new Date(o.created_at).toISOString().slice(0, 10)
       const d = byDay.get(day) ?? { orders: 0, revenue: new Sum() }
       d.orders++
-      const sold = MathBN.add(exact(o.total), returnedAddBack(returnedValue(o), back.value()))
-      d.revenue.add(sold)
+      d.revenue.add(o.total)
       byDay.set(day, d)
-      revenue.add(sold)
+      revenue.add(o.total)
+      // Returned goods count as sold up to the amount refunded (see returnedAddBack); a value that cannot be read is an invalid amount, never 0.
+      try {
+        const add = returnedAddBack(returnedValue(o), back.value())
+        d.revenue.add(add); revenue.add(add)
+      } catch (e) { if (!(e instanceof InvalidMoneyError)) throw e; d.revenue.reject(); revenue.reject() }
       for (const i of o.items ?? []) {
         const p = products.get(i.title) ?? { units: 0, revenue: new Sum() }
         p.units += Number(i.quantity)

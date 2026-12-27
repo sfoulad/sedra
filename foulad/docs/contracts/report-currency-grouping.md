@@ -147,7 +147,7 @@ A report total is either EXACT over the whole period or it is declared INCOMPLET
 - **Exact (business seats).** `reports.sales_summary`, `reports.compare_businesses`, `reports.daily_briefing`, the admin overview, `marketplace.payouts.summary`
   and `marketplace.vendors.list` aggregate in the database over the whole period: per-currency sums, counts, by-day and top-products groups, with exact
   numeric arithmetic. No order rows are read, so there is no row cap: 999, 1,000, 1,001 or 10,000 orders give the same exact sums. Cost is bounded by indexed
-  filters (sales channels of the business, `created_at` window), a fixed number of statements (sales summary 4, one window of the briefing 1, best sellers 1,
+  filters (sales channels of the business, `created_at` window), a fixed number of statements (sales summary 4, plus 1 probe for returned goods and, only when some exist, 3 more bounded by RETURNED_ORDERS_CAP, one window of the briefing 1, best sellers 1,
   payouts 1, vendors 1) in one transaction with `set local statement_timeout = 20000`. A statement timeout is a refusal (`report_window_too_large`, HTTP 422,
   `details.reason`): choose a shorter period. It is never a partial answer. Top products are limited to 10 per currency (a displayed list, not a total).
 - **Completeness field.** Additive and typed: `completeness: "complete" | "incomplete"` on `reports.sales_summary`, each `reports.compare_businesses` business,
