@@ -276,3 +276,52 @@ barrier fails if its call site is swapped for a pass-through.
 
 New credit paths: call `withOrderCreditLock(c, tenantId, orderId, fn, { extraKeys })` with the order's owning tenant, re-read the cap inside, write
 before returning. Never add a second key or take outbox row locks before the order lock.
+
+## Order amendments and other paths that move the credit basis
+
+A credit (a refund, a returned line, a cancellation) is judged against the order as committed and against the recorded invoice
+(`erp/return-cap.ts`). Anything that rewrites the order's totals, lines, payments or status between the read and the write of a
+credit can therefore make a credit pass that should not. Every path below either takes the canonical lock (same key, same order: order keys sorted,
+then payment extra keys, then outbox row locks) or is argued to need none.
+
+Medusa owns the Admin mutations. The seam and the mechanism are those of "Medusa's own order mutation routes" above (`order-mutation-lock.ts`,
+#422): a route middleware after the platform admin guard that holds the canonical lock until the response is written. This change adds no second
+mechanism. `order-amendment-lock.ts` only lists the further routes that table does not (`amendmentRoutes()` drops any route already there, so no
+route is wrapped twice), plus the one route whose order id is in the body. "Locked before" below means before this change (#422 included where it
+already listed the route).
+
+| Path | Where | Locked before | Locked now | Reads or writes | Interleaving without the lock |
+| --- | --- | --- | --- | --- | --- |
+| Order edit request, confirm, cancel (POST `/admin/order-edits/:id/request`, `/confirm`, DELETE `/admin/order-edits/:id`; `:id` is the order id) | `order-mutation-lock.ts` (confirm), `order-amendment-lock.ts` (request, cancel), `src/api/middlewares.ts` | confirm only (#422) | yes (middleware) | writes items, totals, version | credit judged on the pre-amendment total, committed on the post-amendment one: excess credit |
+| Draft order edit request, confirm, convert (`/admin/draft-orders/:id/edit/*`, `/convert-to-order`) | same | no | yes | writes items, totals, order status | same |
+| Exchange and claim request, cancel (`/admin/{exchanges,claims}/:id/request`, `/cancel`; id resolved to the order) | same | no | yes | write items, totals, outbound or inbound lines | same |
+| Return request, receive confirm, cancel (`/admin/returns/:id/request`, `/receive/confirm`, `/cancel`) | same | no | yes | write received quantities (lowers the live item totals) | a return credit judged on totals that move under it |
+| `POST /admin/orders/:id/cancel`, `/credit-lines`, `/payment-sessions/authorize`, `/fulfillments` | same | no | yes | order status, credit lines, payment authorisation, fulfilled state | cancel vs refund double credit; fulfilment changes the state `orders.cancel` refuses on |
+| `POST /admin/payments/:id/capture`, `/refund` (extra key: the refund lock of the payment) | same | no | yes (order lock, then payment key) | captured and refunded sums | refund beyond captured |
+| `POST /admin/payment-collections`, `/:id/mark-as-paid` | same | no | yes | payment totals | payment totals read by a credit change meanwhile |
+| `recordPayment` for an order (`offline-payments.ts`) | `offline-payments.ts` | no (booking only) | yes | captured sum | refund check against a stale captured sum |
+| `orders.fulfillment.create` (`capabilities/orders.ts`) | same | no | yes | fulfilment state | cancel proceeding on a stale fulfilment state |
+| Vending `confirmDispensed`, `reportDispenseFailure` (`devices.ts`) | `devices.ts` | cancel only | yes (status re-read inside) | vend status, capture, cancel | capture and cancel both applying |
+| `orders.cancel`, `orders.refund`, offline refund record and reversal, external refund, `emit*` credits, held release | see the table above | yes | yes | credits | not applicable (already canonical) |
+| Booking refunds | own key `sedra:refund:booking:<id>` | yes | yes | not an order | not an order credit |
+| Customer return or cancel request decisions | `customer-requests.ts` | n/a | n/a | request status in metadata only; the credit goes through a locked path | none |
+| `emitOrderInvoiced` | `erp/emit.ts` | no | no, by design | writes the recorded invoice once | a lock on every order placement would exhaust the holder slots; an amendment racing the invoice build yields a mismatch, so refunds are held (`invoice_amended`), never an excess |
+| `POST /store/returns` | Medusa store route, signed-in order owner | yes (#445) | yes (`order-mutation-lock.ts`) | creates a requested return | none |
+| Transfer, archive, complete, order update, fulfilment cancel and shipments, order-change update, GET routes | Medusa admin | no | no | no amount a credit is judged on | none |
+
+Where an interleaving could still reach the database by a route that is not in this table (a script, a migration, a future Medusa route), the
+second line of defence applies: inside the lock, at emit time, the credits already stored plus this one are compared with the posted invoice
+total (`erp/return-cap.ts`, `erp/cancel-correction.ts`). The emitters also re-read the order inside the lock (`emitOrderReturned`), so the event
+is built from committed state.
+
+Seam limitations. The middleware covers the Admin API only; a Medusa workflow run from a script or a job does not pass through it.
+
+## Uncredited cancellation remainder
+
+A cancellation whose credit cannot be built within the posted invoice (an order amended after invoicing) while part of that invoice is
+uncredited is recorded as one `held` outbox row `ord_<order>:cancelled`, reason `cancel_remainder_uncredited`, with `meta.core`
+`{ currency, invoice_total, credited, total }` (`total` is the uncredited amount). It has no event payload, is never sent and is never
+releasable; one audit entry is written. When a partial cancellation does fit but still leaves part of the invoice uncredited (an order
+amended down), the partial stays as it is and the same marker is recorded beside it under `ord_<order>:cancel_uncredited`, with
+`cancel_credit` (what the partial credits) and `total` (what neither it nor earlier credits cover). It is counted in `accounting.sync_status` (`outbox.held_cancel_uncredited`) and in the recovery
+report (`held_cancel_uncredited`). The emitter still answers `credit_exceeds_invoice`. An accountant settles the amount in the ledger.
