@@ -1,12 +1,11 @@
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { contentError, contentIssues, legalIssues } from "./website-content"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { activeModules, entitlementsOf } from "./business-modules"
 import { CATALOGUE, LATEST, MANIFESTS, manifestOf, type ThemeManifestT } from "./themes"
 import { isStudioTheme } from "./website-studio"
-import { checkCompat, DEFAULT_THEME_ID, draftRevision, getSite, isThemeSelectable, publish, SiteConfig, themeOf } from "./website"
+import { assertPublishSafeguards, checkCompat, DEFAULT_THEME_ID, draftRevision, getSite, isThemeSelectable, publish, SiteConfig, themeOf } from "./website"
 
 /**
  * Theme Store v1 (D4): the catalogue (list, get), favourites and scheduled publishing. Themes are repo data
@@ -144,8 +143,7 @@ async function publishable(c: C, tenantId: string, site: any) {
   if (!theme) throw new FouladError("conflict", "The draft's theme is not available", { reason: "theme_not_found" })
   const problems = checkCompat(theme, cfg.data, await activeModules(c, tenantId))
   if (problems.length) throw new FouladError("conflict", "The draft cannot be published", { reason: "draft_incompatible", problems })
-  const issues = [...(await contentIssues(c, tenantId, cfg.data, [site.published])), ...legalIssues(cfg.data, site.published)]
-  if (issues.length) throw contentError(issues, "conflict")
+  await assertPublishSafeguards(c, tenantId, site, cfg.data, [], { fromDraft: true })
   return cfg.data
 }
 
@@ -154,7 +152,7 @@ async function publishable(c: C, tenantId: string, site: any) {
  * owner approves this frozen snapshot. Any later edit to the draft voids it at run time (state "void", reason
  * snapshot_changed); nothing else is published.
  */
-export async function schedulePublish(c: C, tenantId: string, by: string, i: { run_at: string; if_revision: string; note?: string; idempotency_key?: string; reviewed_theme_id?: string }, now = new Date()) {
+export async function schedulePublish(c: C, tenantId: string, by: string, i: { run_at: string; if_revision: string; note?: string; idempotency_key?: string }, now = new Date()) {
   const at = new Date(i.run_at)
   if (i.idempotency_key) {
     // A retry of the same request returns the schedule it created; the same key for a different request is refused.
@@ -170,8 +168,6 @@ export async function schedulePublish(c: C, tenantId: string, by: string, i: { r
   const site = await getSite(c, tenantId)
   const revision = draftRevision(site.draft)
   if (i.if_revision !== revision) throw new FouladError("conflict", "The website draft changed since you read it. Review it again before scheduling.", { reason: "revision_conflict", current_revision: revision })
-  // An approved schedule: the theme is not part of the revision, so it is compared on this same read.
-  if (i.reviewed_theme_id !== undefined && i.reviewed_theme_id !== site.theme_id) throw new FouladError("conflict", "What you reviewed has changed since this was requested. Nothing was changed; ask for a new approval.", { reason: "changed_since_request" })
   // An offline website comes back only by a person's decision (website.republish or publish), never on a timer.
   if (site.published && site.unpublished_at) throw new FouladError("conflict", "The website is offline. Bring it back online or publish now instead of scheduling.", { reason: "website_unpublished" })
   const cfg = await publishable(c, tenantId, site)

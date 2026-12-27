@@ -15,18 +15,27 @@ const FIXED_BY_INPUT = new Set<string>([
   // a fixed record that assistants cannot edit (changes to it are people-only or themselves approvals)
   "finance.expenses.delete", "finance.purchase_orders.open", "finance.purchase_orders.cancel", "finance.quotations.convert", "payments.confirm", "payments.reverse", "payments.refund_external_confirm", "payments.paid_session.complete", "orders.cancel", "orders.customer_requests.decide", "memory.decisions.decide", "memory.recommendations.respond", "memory.reviews.complete", "bookings.cancel_request",
   // its own version or revision check refuses a changed item
-  "campaigns.schedule", "campaigns.cancel", "campaigns.retry", "memory.entries.confirm", "memory.policies.decide",
+  "campaigns.schedule", "campaigns.cancel", "campaigns.retry", "memory.entries.confirm", "memory.policies.decide", "website.schedule_publish",
   // versions are immutable, or the action only stops or retries
   "website.rollback", "website.unpublish", "accounting.retry_failed",
 ])
+
+const bound = (c: { approvalBinding?: unknown; bindProposal?: unknown }) => !!c.approvalBinding || !!c.bindProposal
 
 const waits = () => listCapabilities().filter((c) => !c.platformOnly && !c.humanOnly && c.action !== "read" && (c.action === "sensitive" || c.humanApproval || c.apiClientApproval))
 
 describe("approval content binding", () => {
   it("every approval-producing capability is bound or listed as fixed by its input", () => {
-    const unclassified = waits().filter((c) => !c.approvalBinding && !FIXED_BY_INPUT.has(c.name)).map((c) => c.name)
+    const unclassified = waits().filter((c) => !bound(c) && !FIXED_BY_INPUT.has(c.name)).map((c) => c.name)
     expect(unclassified).toEqual([])
-    expect([...FIXED_BY_INPUT].filter((n) => !waits().some((c) => c.name === n) || getCapability(n)!.approvalBinding)).toEqual([])
+    expect([...FIXED_BY_INPUT].filter((n) => !waits().some((c) => c.name === n) || bound(getCapability(n)!))).toEqual([])
+  })
+
+  it("a capability binds its approval one way only: the stored input (bindProposal) or a recorded state (approvalBinding)", () => {
+    expect(listCapabilities().filter((c) => c.bindProposal && c.approvalBinding).map((c) => c.name)).toEqual([])
+    const { defineCapability } = require("../registry")
+    const both = { name: "test.both_bindings", title: "t", description: "t", action: "sensitive", scope: "x", minRole: "viewer", input: require("zod").z.object({}).strict(), bindProposal: async (_c: any, i: any) => i, approvalBinding: async () => ({}), handler: async () => ({}) }
+    expect(() => defineCapability(both)).toThrow(/both bindProposal and approvalBinding/)
   })
 
   it("quotation sending is bound to the draft that send sends, not to ERP's older answer", async () => {
