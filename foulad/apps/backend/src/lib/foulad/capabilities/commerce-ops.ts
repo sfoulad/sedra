@@ -3,7 +3,9 @@ import { stockAttention } from "../catalog-extras"
 import { z } from "zod"
 import { ThemeTokens } from "../theme"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { Sum, currencyKey, allPages } from "../currency-totals"
+import { Sum, currencyKey, isKnownCurrency } from "../currency-totals"
+import { boundedPeriodOrders } from "../report-reads"
+import { salesSummaryFromDb } from "../sales-aggregates"
 import { compareRow, summariseSales } from "../currency-reports"
 import { createCampaignsWorkflow, createPromotionsWorkflow, deleteCampaignsWorkflow, updateCampaignsWorkflow, updatePromotionsStatusWorkflow, updatePromotionsWorkflow } from "@medusajs/medusa/core-flows"
 import { assertDeletable, assertWindow, iso, parseInstant, scheduleState, widensDiscount, windowOf } from "../promotion-schedule"
@@ -202,6 +204,7 @@ defineCapability({
   description: "Deletes a draft or inactive promotion code of the selected business, with its validity campaign. A promotion that is active, or that orders already used (any order carrying the code), is refused (409): set it to inactive instead; its past use stays in promotions.performance. Sensitive: an AI assistant or integration only creates an approval request. Supports dry_run.",
   action: "sensitive", scope: "promotions:write", minRole: "manager", tenantScoped: true,
   input: z.object({ id: z.string() }).strict(),
+  approvalBinding: async (ctx, i) => { const p = await ownPromotion(ctx, i.id); return { code: p.code, status: p.status, value: Number(p.application_method?.value ?? 0) } },
   preview: async (ctx, i) => {
     const p = await ownPromotion(ctx, i.id)
     const used = (await promotionUsage(ctx.container, [p.code])).get(p.code) ?? 0
@@ -228,6 +231,13 @@ defineCapability({
   input: z.object({ id: z.string(), status: z.enum(["active", "inactive", "draft"]) }).strict(),
   // Activating a discount lowers what customers pay: needs approval for API clients (MCP-S-02 review).
   apiClientApproval: { reason: "activating a promotion", when: (_ctx, i) => i.status === "active" },
+  // Activation is approved for the discount as it was: its code, value, target and dates.
+  approvalBinding: async (ctx, i) => {
+    if (i.status !== "active") return undefined
+    const p = await ownPromotion(ctx, i.id)
+    const m = p.application_method
+    return { code: p.code, type: p.type, method: m?.type, value: Number(m?.value ?? 0), currency: m?.currency_code ?? null, target: m?.target_type ?? null, ...windowOf(p.campaign) }
+  },
   preview: async (ctx, input) => {
     if (!(await TenantScope.promotionIds(ctx.container, ctx.tenantId!)).includes(input.id)) throw new FouladError("not_found", "Promotion not found in this business")
     const [p] = await ctx.container.resolve(Modules.PROMOTION).listPromotions({ id: input.id }, { relations: ["application_method"], take: 1 })
@@ -243,9 +253,12 @@ defineCapability({
 /* ---------------- Reports ---------------- */
 
 async function salesSummary(ctx: any, from: Date, to: Date) {
-  // Every order of the period: a currency sold only in older orders must still be seen (currency-reports.ts).
-  const rows = await allPages<any>(async (skip, take) => (await listTenantOrders(ctx, { created_at: { $gte: from.toISOString(), $lte: to.toISOString() } }, take, skip, ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "payment_collections.refunded_amount"])).rows)
-  return summariseSales(rows, from, to)
+  // A business: exact SQL aggregates over the whole period (sales-aggregates.ts), no row cap, never a partial figure.
+  if (!ctx.vendorId) return salesSummaryFromDb(ctx, from, to)
+  // A vendor seat sees its own order SHARES (amounts from the share, items filtered to its own): that path reads the newest
+  // orders of each currency under a cap and DECLARES the result incomplete (null totals, partial_*) when the cap is hit.
+  const read = await boundedPeriodOrders(ctx, { from, to, fields: ["id", "created_at", "total", "currency_code", "status", "items.title", "items.quantity", "items.unit_price", "payment_collections.refunded_amount"] })
+  return summariseSales(read.rows, from, to, read)
 }
 
 const period = z.object({
@@ -258,7 +271,7 @@ defineCapability({
   name: "reports.sales_summary",
   vendorAware: true,
   title: "Sales summary",
-  description: "Revenue, refunds, net revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Refunds are attributed to the order's date. Amounts are exact decimal strings per currency in `currencies` (BHD has 3 decimals, USD/SAR 2); orders in different currencies are never added together. The legacy single-total fields (revenue, refunded, net_revenue, average_order_value, currency_code, by_day revenue, top_products) are filled only when one currency is present; with several, `mixed_currency` is true and they are null. No exchange-rate conversion is applied.",
+  description: "Revenue, refunds, net revenue, order count, average order value, daily breakdown and top products for the selected business over a period (default last 30 days). Revenue includes goods later returned only up to the amount refunded on the order, so a refund is subtracted once and an unrefunded return is not counted. Refunds are attributed to the order's date. Amounts are exact decimal strings per currency in `currencies` (BHD has 3 decimals, USD/SAR 2); orders in different currencies are never added together. The legacy single-total fields (revenue, refunded, net_revenue, average_order_value, currency_code, by_day revenue, top_products) are filled only when one currency is present; with several, `mixed_currency` is true and they are null. No exchange-rate conversion is applied. A business is totalled exactly over the whole period in the database, returned-and-refunded goods included (completeness \"complete\"); figures that cannot be exact (a vendor seat past its read cap, orders without totals, returned goods that cannot be valued exactly) come back completeness \"incomplete\" with null money fields and partial_* values: never treat those as totals.",
   action: "read",
   scope: "reports:read",
   minRole: "viewer",
@@ -298,6 +311,9 @@ defineCapability({
   },
 })
 
+/** Businesses compared in one call; more makes the comparison incomplete (`completeness_reason: business_list_cap`). */
+const COMPARE_BUSINESS_CAP = 100
+
 defineCapability({
   name: "reports.compare_businesses",
   title: "Compare business performance",
@@ -310,7 +326,10 @@ defineCapability({
   handler: async (ctx, input) => {
     const { from, to } = range(input)
     const svc = ctx.container.resolve(TENANT_MODULE)
-    const tenants = await svc.listTenants(ctx.actor.platformAdmin ? {} : { id: Object.keys(ctx.actor.memberships) }, { take: 100 })
+    // One more than the cap tells whether the list is whole; businesses beyond the cap make the whole comparison incomplete (never a silent cut).
+    const found = await svc.listTenants(ctx.actor.platformAdmin ? {} : { id: Object.keys(ctx.actor.memberships) }, { take: COMPARE_BUSINESS_CAP + 1, order: { id: "ASC" } })
+    const listTruncated = found.length > COMPARE_BUSINESS_CAP
+    const tenants = found.slice(0, COMPARE_BUSINESS_CAP)
     const out: any[] = []
     for (const t of tenants) {
       if (!hasRole(ctx.actor, t.id, "viewer") || !hasScope(ctx.actor, "reports:read")) continue
@@ -320,19 +339,24 @@ defineCapability({
       const s = await salesSummary({ ...ctx, tenantId: t.id, vendorId: vendorScopeIn(ctx.actor, t.id) }, from, to)
       out.push(compareRow(t, s))
     }
-    const comparable = out.every((b) => !b.mixed_currency) && new Set(out.map((b) => currencyKey(b.currency_code))).size <= 1
-    const totalsBy = new Map<string, { currency_code: string; businesses: number; orders: number; revenue: Sum }>()
+    const comparable = out.every((b) => !b.mixed_currency && b.completeness !== "incomplete") && out.every((b) => isKnownCurrency(b.currency_code)) && new Set(out.map((b) => currencyKey(b.currency_code))).size <= 1
+    const totalsBy = new Map<string, { currency_code: string; businesses: number; orders: number; revenue: Sum; incomplete: boolean }>()
     for (const b of out) for (const c of b.currencies) {
       const k = currencyKey(c.currency_code)
-      const a = totalsBy.get(k) ?? { currency_code: c.currency_code, businesses: 0, orders: 0, revenue: new Sum() }
-      a.businesses++; a.orders += c.orders; a.revenue.add(c.revenue)
+      const a = totalsBy.get(k) ?? { currency_code: c.currency_code, businesses: 0, orders: 0, revenue: new Sum(), incomplete: false }
+      a.businesses++; a.orders += c.orders
+      // An incomplete business has no revenue figure (null): the total of that currency is then unknown, never a partial sum.
+      if (c.partial === true || c.revenue === null) a.incomplete = true; else a.revenue.add(c.revenue)
       totalsBy.set(k, a)
     }
     // Sorting by revenue is only meaningful when every business reports the same single currency; otherwise by orders.
     const sorted = comparable ? out.sort((a, b) => Number(b.revenue) - Number(a.revenue)) : out.sort((a, b) => b.orders - a.orders)
     return {
       period: { from, to }, businesses: sorted, sorted_by: comparable ? "revenue" : "orders",
-      totals_by_currency: [...totalsBy.values()].sort((a, b) => currencyKey(a.currency_code).localeCompare(currencyKey(b.currency_code))).map((a) => ({ currency_code: a.currency_code, businesses: a.businesses, orders: a.orders, revenue: a.revenue.format(a.currency_code) })),
+      totals_by_currency: [...totalsBy.values()].sort((a, b) => currencyKey(a.currency_code).localeCompare(currencyKey(b.currency_code))).map((a) => ({ currency_code: a.currency_code, businesses: a.businesses, orders: a.orders, revenue: a.incomplete || listTruncated ? null : a.revenue.format(a.currency_code), ...(a.incomplete || listTruncated ? { completeness: "incomplete" } : {}) })),
+      completeness: (listTruncated ? "incomplete" : "complete") as "complete" | "incomplete",
+      truncated: listTruncated,
+      ...(listTruncated ? { completeness_reason: "business_list_cap", businesses_listed: COMPARE_BUSINESS_CAP } : {}),
       note: "Revenue is not currency-converted between businesses; totals are per currency and never added across currencies.",
     }
   },
@@ -414,7 +438,7 @@ defineCapability({
   name: "devices.vends.list",
   returnsUntrustedContent: true,
   title: "List vending transactions",
-  description: "Lists recent vending transactions (paid, dispensed, failed, refund requested) for the business's devices.",
+  description: "Lists recent vending transactions (paid, dispensed, failed, refund requested) for the business's devices. order_id and order_display_id (the order's reference number) exist once the terminal approves payment; a vend that never reached that has none.",
   action: "read",
   scope: "orders:read",
   minRole: "viewer",
@@ -422,7 +446,10 @@ defineCapability({
   input: z.object({ status: z.enum(["created", "paid", "dispensed", "dispense_failed", "refund_requested", "refunded", "cancelled"]).optional(), limit: z.number().int().min(1).max(100).default(20) }).strict(),
   handler: async (ctx, input) => {
     const rows = await ctx.container.resolve(DEVICE_MODULE).listVendTransactions({ tenant_id: ctx.tenantId!, ...(input.status ? { status: input.status } : {}) }, { take: input.limit, order: { created_at: "DESC" } })
-    return rows.map((v: any) => ({ id: v.id, device_id: v.device_id, status: v.status, order_id: v.order_id, amount: v.amount ? Number(v.amount) : null, currency_code: v.currency_code, failure_reason: v.failure_reason, created_at: v.created_at }))
+    const orderIds = rows.map((v: any) => v.order_id).filter(Boolean)
+    const orders = orderIds.length ? (await listTenantOrders(ctx, { id: orderIds }, orderIds.length, 0, ["id", "display_id"])).rows : []
+    const displayIds = new Map(orders.map((o: any) => [o.id, o.display_id]))
+    return rows.map((v: any) => ({ id: v.id, device_id: v.device_id, status: v.status, order_id: v.order_id, order_display_id: displayIds.get(v.order_id) ?? null, amount: v.amount ? Number(v.amount) : null, currency_code: v.currency_code, failure_reason: v.failure_reason, created_at: v.created_at }))
   },
 })
 

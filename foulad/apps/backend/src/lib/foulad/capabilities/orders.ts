@@ -13,7 +13,7 @@ import { PREPARATION_STATUSES } from "../order-preparation"
 import { orderRefundKey, refundLockKey, sumAmounts } from "../refund-lock"
 import { withOrderCreditLock } from "../order-credit-lock"
 import { assertCurrencyPrecision, moneyInput, refundFitsRemaining } from "../money-precision"
-import { kindCondition } from "../customer-business"
+import { businessCustomers } from "../customers"
 
 const ORDER_FIELDS = [
   "id", "display_id", "status", "payment_status", "fulfillment_status", "created_at", "currency_code", "email",
@@ -33,11 +33,11 @@ export function orderView(o: any) {
   }
 }
 
-export async function listTenantOrders(ctx: any, filters: Record<string, any>, take = 50, skip = 0, fields = ORDER_FIELDS) {
+export async function listTenantOrders(ctx: any, filters: Record<string, any>, take = 50, skip = 0, fields = ORDER_FIELDS, sharesIn?: Map<string, any> | null) {
   const scIds = await TenantScope.salesChannelIds(ctx.container, ctx.tenantId)
   if (!scIds.length) return { rows: [], count: 0 }
   // Marketplace vendors only see orders containing their products, and only their own lines and amounts.
-  const shares = await vendorOrderShares(ctx)
+  const shares = sharesIn !== undefined ? sharesIn : await vendorOrderShares(ctx)
   const f: Record<string, any> = { ...filters, sales_channel_id: scIds, is_draft_order: false }
   if (shares) {
     const mine = [...shares.keys()]
@@ -77,7 +77,7 @@ defineCapability({
   input: z.object({
     status: z.enum(["pending", "completed", "draft", "archived", "canceled", "requires_action"]).optional(),
     since: z.iso.datetime().optional(),
-    q: z.string().max(100).optional().describe("Order number (#1042), customer name or email. AI assistants: order number or order id only"),
+    q: z.string().max(100).optional().describe("Order number (#1042), customer name or email (viewers and operators: email and names in full; the account first name may be partial). AI assistants: order number or order id only"),
     payment_status: z.enum(["not_paid", "awaiting", "authorized", "partially_authorized", "captured", "partially_captured", "partially_refunded", "refunded", "canceled", "requires_action"]).optional(),
     fulfillment_status: z.enum(["not_fulfilled", "partially_fulfilled", "fulfilled", "partially_shipped", "shipped", "partially_delivered", "delivered", "canceled"]).optional(),
     channel: z.enum(["website", "marketplace", "vending", "manual"]).optional(),
@@ -253,6 +253,13 @@ defineCapability({
     const pay = (o.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
     return { order: o.display_id, order_total: Number(o.total), currency_code: o.currency_code, payment_id: pay?.id ?? null, refund_amount: amount ?? (pay ? Number(pay.amount) : null) }
   },
+  // Without an amount the refund is the whole captured payment: bind which payment and how much the approver saw.
+  approvalBinding: async (ctx, input) => {
+    await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
+    const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "currency_code", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.captured_at"])
+    const pay = (rows[0]?.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).find((p: any) => p.captured_at)
+    return { payment_id: pay?.id ?? null, amount: input.amount ?? (pay ? Number(pay.amount) : null), currency_code: rows[0]?.currency_code ?? null }
+  },
   handler: async (ctx, input) => {
     await TenantScope.assertOrder(ctx.container, ctx.tenantId!, input.order_id)
     const { rows } = await listTenantOrders(ctx, { id: input.order_id }, 1, 0, ["id", "currency_code", "payment_collections.payments.id", "payment_collections.payments.amount", "payment_collections.payments.captured_at"])
@@ -295,22 +302,10 @@ defineCapability({
   input: z.object({ q: z.string().max(100).optional(), kind: z.enum(["all", "business", "retail", "business_only", "retail_only", "both_only"]).default("all"), limit: z.number().int().min(1).max(100).default(20), offset: z.number().int().min(0).default(0) }).strict(),
   handler: async (ctx, input) => {
     assertAssistantLookup(ctx.actor, input.q, CUSTOMER_LOOKUP)
-    let ids = await TenantScope.customerIds(ctx.container, ctx.tenantId!)
-    if (input.kind && input.kind !== "all" && ids.length) {
-      // One left join: a customer with no relationship row reads as retail (coalesce in the condition), so no second lookup is needed.
-      const { rows } = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-        `select c.id from jsonb_array_elements_text(?::jsonb) as c(id)
-           left join foulad_customer_relationship r on r.customer_id = c.id and r.tenant_id = ? and r.deleted_at is null
-          where ${kindCondition(input.kind)!}`, [JSON.stringify(ids), ctx.tenantId])
-      const keep = new Set(rows.map((x: any) => x.id))
-      ids = ids.filter((id) => keep.has(id))
-    }
-    if (!ids.length) return { customers: [], count: 0 }
-    const [rows, count] = await ctx.container.resolve(Modules.CUSTOMER).listAndCountCustomers({ id: ids, ...(input.q ? { q: input.q } : {}) } as any, { take: input.limit, skip: input.offset, order: { created_at: "DESC" } })
-    return {
-      customers: ((list: any[]) => (isPerson(ctx.actor) ? list : withholdContact(list)))(rows.map((cu: any) => ({ id: cu.id, first_name: cu.first_name, last_name: cu.last_name ? `${cu.last_name[0]}.` : null, email: maskEmail(cu.email), phone: maskPhone(cu.phone), has_account: cu.has_account, created_at: cu.created_at }))),
-      count,
-    }
+    // Same selection, matching and count as customers.search (businessCustomers), newest first; this list keeps its own narrower fields.
+    const found = await businessCustomers(ctx.container, ctx.actor, ctx.tenantId!, { q: input.q, kind: input.kind, sort: "created", limit: input.limit, cursor: Buffer.from(String(input.offset)).toString("base64url") })
+    const rows = found.customers.map((cu: any) => ({ id: cu.id, first_name: cu.first_name, last_name: cu.last_name ? `${cu.last_name[0]}.` : null, email: maskEmail(cu.email), phone: maskPhone(cu.phone), has_account: cu.account_type === "registered", created_at: cu.created_at }))
+    return { customers: isPerson(ctx.actor) ? rows : withholdContact(rows), count: found.count }
   },
 })
 

@@ -33,10 +33,13 @@ on:
         default: false
 permissions:
   contents: read
-# A newer push to a pull request supersedes the older run. Runs on foulad/main (push, schedule, merge_group, dispatch)
-# are keyed by their commit and never cancelled.
+# A newer push to a pull request supersedes the older run. Pushes to foulad/main share ONE queue: the run in progress is
+# never cancelled (so the newest commit that starts validating always finishes), and when several pushes wait behind it
+# GitHub keeps only the newest pending run and cancels the older pending ones, which would only validate a tree the
+# newest commit already contains. The newest commit is therefore always validated in full and is the only one Railway
+# deploys; nothing that was running is interrupted. Schedule, merge_group and dispatch runs stay keyed by their commit.
 concurrency:
-  group: foulad-ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: foulad-ci-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'foulad-main' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   NODE_VERSION: "22.22"
@@ -273,6 +276,9 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm, cache-dependency-path: foulad/apps/backend/package-lock.json }
       - run: npm install -g npm@11.19.1
       - run: npm ci --no-audit --no-fund
+      # storefront-shopper-auth-e2e.spec.ts bundles the storefront Worker and drives it against this job's Core.
+      - run: npm ci --no-audit --no-fund
+        working-directory: foulad/apps/storefront
       # The integration runner loads the application from src (no build needed). Scheduled jobs are off in the test server
       # (integration-tests/setup.js sets SEDRA_DISABLE_SCHEDULED_JOBS=1; a production runtime ignores it).
       - name: Integration tests (HTTP, throwaway database), shard ${{ matrix.shard }}/8
@@ -288,7 +294,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     defaults: { run: { working-directory: foulad/apps/backend } }
     services:
       postgres:
@@ -392,9 +398,28 @@ jobs:
           (npx wrangler dev --ip 127.0.0.1 --port 8790 --local-upstream 127.0.0.1:8790 --var FOULAD_API_URL:http://localhost:9000 --var PUBLIC_URL:http://127.0.0.1:8790 > /tmp/mcp-gateway.log 2>&1 &)
           for i in $(seq 1 60); do curl -sf -o /dev/null 127.0.0.1:8790/.well-known/oauth-authorization-server && break; sleep 2; done
           cd ../../tools/e2e && GATEWAY=http://127.0.0.1:8790 BASE_URL=http://localhost:9000 SECRETS=/tmp/seed-secrets.json DEV_AUTH_SECRET=$SEDRA_QA_AUTH_SECRET REPORT=/tmp/mcp-acceptance-report.json node mcp-acceptance.mjs
+      # Every write tool offered to each synthetic AI connection profile (foulad/docs/mcp-acceptance-profiles.md). The server
+      # is restarted with jobs off and an ERP gateway address that is a closed local port, so nothing leaves the runner and
+      # no background delivery changes rows while the suite compares the database before and after each call.
+      - name: MCP connection profile suite (synthetic businesses, every offered write)
+        working-directory: foulad/apps/backend
+        env:
+          NODE_ENV: development
+          SEDRA_DISABLE_SCHEDULED_JOBS: "1"
+          SEDRA_ERP_GATEWAY_URL: http://127.0.0.1:9
+          SEDRA_ERP_KEY_ID: ci
+          SEDRA_ERP_SIGNING_SECRET: ci-stub-value-not-a-secret
+        run: |
+          pkill -f "medusa start" || true
+          for i in $(seq 1 30); do curl -sf localhost:9000/health > /dev/null || break; sleep 2; done
+          (cd .medusa/server && (SEDRA_LOCAL_MEDIA=1 npx medusa start > /tmp/medusa-profiles.log 2>&1 &))
+          for i in $(seq 1 60); do curl -sf localhost:9000/health > /dev/null && break; sleep 3; done
+          FOULAD_SEED_OUTPUT=/tmp/mcp-profiles.json npx medusa exec ./src/scripts/ci-mcp-profiles-setup.ts
+          cd ../../tools/e2e/mcp-profiles && node --test ./*.test.mjs
+          GATEWAY=http://127.0.0.1:8790 BASE_URL=http://localhost:9000 MCP_PROFILES=/tmp/mcp-profiles.json REPORT=/tmp/mcp-profile-acceptance-report.json node write-sweep.mjs
       - name: Server log on failure
         if: failure()
-        run: tail -200 /tmp/medusa.log || true; tail -50 /tmp/mcp-gateway.log 2>/dev/null || true
+        run: tail -200 /tmp/medusa.log || true; tail -200 /tmp/medusa-profiles.log 2>/dev/null || true; tail -50 /tmp/mcp-gateway.log 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: acceptance-reports, path: "/tmp/*acceptance-report.json", if-no-files-found: ignore, retention-days: 30 }

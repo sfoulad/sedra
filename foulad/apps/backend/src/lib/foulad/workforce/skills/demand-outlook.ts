@@ -1,3 +1,4 @@
+import { reportIncomplete } from "../../currency-totals"
 import { defineSkill } from "../engine"
 import { adviceNotice, fact, type Advice } from "../advice"
 import { followupTask, ymd } from "../sales-kit"
@@ -30,6 +31,7 @@ export default defineSkill({
   async run(ctx) {
     const tomorrow = new Date(ctx.now.getTime() + 864e5), dow = tomorrow.getUTCDay()
     const s: any = await ctx.call("reports.sales_summary", { from: new Date(ctx.now.getTime() - 29 * 864e5).toISOString(), to: ctx.now.toISOString() })
+    if (reportIncomplete(s)) return { decision: { judged: false, reason: "incomplete_report" } }
     if (s.mixed_currency === true) return { decision: { judged: false, reason: "mixed_currency" } }
     const same = (s.by_day ?? []).filter((d: any) => new Date(`${d.day}T00:00:00Z`).getUTCDay() === dow && d.day !== ymd(ctx.now))
     if (same.length < 3) return { decision: { judged: false, reason: "not_enough_history", same_weekday_days: same.length } }

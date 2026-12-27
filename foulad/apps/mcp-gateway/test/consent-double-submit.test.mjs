@@ -98,7 +98,7 @@ function oauthProvider(redirect) {
   return p
 }
 async function env(redirect = CLAUDE_CB) {
-  return { OAUTH_KV: kv(), AUTHZ_CLAIM: claimNamespace(), OAUTH_PROVIDER: oauthProvider(redirect), PUBLIC_URL: PROD, FOULAD_API_URL: "https://api.sedra.test", SESSION_ENCRYPTION_KEY: KEY, GOOGLE_WEB_CLIENT_ID: GOOGLE }
+  return { OAUTH_KV: kv(), AUTHZ_CLAIM: claimNamespace(), OAUTH_PROVIDER: oauthProvider(redirect), PUBLIC_URL: PROD, ANON_DAILY_PER_IP: "100000", ANON_DAILY_BUDGET: "100000", FOULAD_API_URL: "https://api.sedra.test", SESSION_ENCRYPTION_KEY: KEY, GOOGLE_WEB_CLIENT_ID: GOOGLE }
 }
 function reset() { core.calls.length = 0; core.authorizeDelay = 0; core.existing = []; core.refreshes = 0; core.activate = undefined; clock = 0 }
 

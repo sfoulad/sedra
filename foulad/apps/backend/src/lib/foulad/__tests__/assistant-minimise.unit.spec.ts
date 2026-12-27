@@ -169,7 +169,7 @@ describe("the workforce writes for people, so it keeps names", () => {
 
   it("finance.supplier_bills_due names the supplier in its task", async () => {
     report.mockImplementation(async () => payables())
-    const as = specialistActor("ten_a", supplierBillsDue)
+    const as = specialistActor("ten_a", supplierBillsDue, "finance.erp_report")
     const tryCall = async (capability: string, input: Record<string, unknown>) =>
       capability === "finance.erp_report" ? invoke(container(), as, { capability, tenant: "ten_a", input }, { channel: "workflow" }) : { ok: true, data: { events: [] } }
     const call = async (capability: string, input: Record<string, unknown>) => {

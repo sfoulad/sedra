@@ -58,9 +58,9 @@ defineCapability({
   title: "Business policies and restrictions",
   description: "The business's policies (for example maximum discount 15%, minimum price) with status. Check a change against the active checkable policies with memory_policies_check before making it; guidelines are advisory. Proposed policies wait for a person.",
   ...READ,
-  input: z.object({ status: z.array(z.enum(["proposed", "active", "rejected", "revoked", "superseded"])).max(5).optional(), limit: z.number().int().min(1).max(200).default(50) }).strict(),
+  input: z.object({ status: z.array(z.enum(["proposed", "active", "rejected", "revoked", "superseded"])).max(5).optional(), id: Id.optional().describe("Read one policy by id (any status)"), limit: z.number().int().min(1).max(200).default(50) }).strict(),
   handler: async (ctx, i) => {
-    const rows = await svc(ctx).listBusinessPolicies({ tenant_id: ctx.tenantId, status: i.status?.length ? i.status : ["active", "proposed"] }, { take: i.limit, order: { updated_at: "DESC" } })
+    const rows = await svc(ctx).listBusinessPolicies({ tenant_id: ctx.tenantId, ...(i.id ? { id: i.id } : {}), ...(i.status?.length || i.id ? (i.status?.length ? { status: i.status } : {}) : { status: ["active", "proposed"] }) }, { take: i.limit, order: { updated_at: "DESC" } })
     return { count: rows.length, policies: rows.map(policyView), rule_types: Object.entries(RULE_TYPES).map(([k, v]) => ({ rule_type: k, label: v.label, checks: v.checks })) }
   },
 })
@@ -232,6 +232,7 @@ defineCapability({
   description: "A person approves or rejects a proposed strategy, plan or campaign, starts it, completes it or abandons it. Recorded as a decision. When an assistant calls it, it only creates an approval request; it is recorded under the approving person's name.",
   ...DECIDE,
   input: z.object({ id: Id, outcome: z.enum(["approve", "reject", "activate", "complete", "abandon"]), note: Text.optional() }).strict(),
+  approvalBinding: async (ctx, i) => ({ version: (await one(ctx, "listBusinessPlans", i.id)).version }),
   preview: async (ctx, i) => ({ plan: planView(await one(ctx, "listBusinessPlans", i.id), { truncate: 1000 }), outcome: i.outcome, note: i.note ?? null }),
   handler: async (ctx, i) => {
     personOnly(ctx, "decide plans")
