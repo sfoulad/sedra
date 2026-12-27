@@ -189,6 +189,31 @@ describe("capability reason inputs are passed through the gateway", () => {
     })
   })
 
+  describe("approvals.revise", () => {
+    it("a corrected proposal keeps the record's reason in its input and the revision reason as the request reason", async () => {
+      const { c, approvals } = container()
+      const restore = stubAfterValidation("orders.cancel", [])
+      try {
+        // approval-revisions.ts re-proposes through the pipeline exactly like this: the corrected input as sent by the assistant,
+        // the revision reason as the request reason.
+        const res: any = await invoke(c, assistant, { capability: "orders.cancel", tenant: "shop-a", input: { order_id: "order_12345678", cancellation_reason: BUSINESS }, idempotency_key: "revise:apr_0", reason: APPROVER }, { channel: "mcp", mustPropose: { revisionOf: "apr_0", round: 1 } } as any)
+        expect([res.error?.code, res.status]).toEqual([undefined, "pending_approval"])
+        expect(approvals).toHaveLength(1)
+        expect(approvals[0].input.reason).toBe(BUSINESS)
+        expect(approvals[0].input.cancellation_reason).toBeUndefined()
+        expect(approvals[0].reason).toBe(APPROVER)
+      } finally {
+        restore()
+      }
+    })
+
+    it("describes its own reason as the request reason shown to the person who decides", () => {
+      const tool = toMcpTool(descriptorOf("approvals.revise"))
+      expect(tool.inputSchema.properties.revision_reason.description).toMatch(/person who decides/)
+      expect(tool.inputSchema.properties.revision_reason.description).not.toMatch(/kept with the record/)
+    })
+  })
+
   describe("finance.opening_receivables.import", () => {
     const name = "finance.opening_receivables.import"
     it("offers the gateway's dry_run once and the capability's own dry_run is not offered a second time", () => {

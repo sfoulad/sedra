@@ -152,7 +152,7 @@ defineCapability({
   minRole: "viewer",
   tenantScoped: true,
   inputAliases: { revision_reason: "reason" },
-  input: z.object({ approval_id: z.string().min(3).max(64), input: z.record(z.string(), z.unknown()), reason: z.string().max(500).optional() }).strict(),
+  input: z.object({ approval_id: z.string().min(3).max(64), input: z.record(z.string(), z.unknown()), reason: z.string().max(500).optional().describe("Why the proposal was revised. Shown to the person who decides the revised proposal; it is the request reason, not a field of the corrected input.") }).strict(),
   preview: async (ctx, i) => {
     const apr = await revisableOriginal(ctx.container, ctx.actor, ctx.tenantId!, ctx.vendorId, i.approval_id)
     if (!apr) throw new FouladError("not_found", "Approval request not found")
