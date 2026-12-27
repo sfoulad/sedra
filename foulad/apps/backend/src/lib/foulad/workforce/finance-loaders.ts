@@ -79,6 +79,9 @@ export async function loadForecastInputs(ctx: any): Promise<Loaded> {
   const com = await erpReport(ctx, "commitments", { period: "today" })
   if (!com) missing.push("commitments")
   // The behaviour report is keyed by customer id and the receivables rows carry the name: the ageing report joins them.
+  // Instalments of a plan in another currency are amounts of that currency. They are left out here, so the invoice is
+  // counted once from the receivables report, whose open amount is already in the ledger currency.
+  const ledgerPlans = (plans?.data.plans ?? []).filter((p: any) => !p.currency || String(p.currency).toUpperCase() === String(currency).toUpperCase())
   const nameOf = new Map<string, string>()
   for (const c of ageing?.data.customers ?? []) if (c.customer_id) nameOf.set(String(c.customer_id), String(c.customer))
   const late: Record<string, number> = {}
@@ -93,7 +96,7 @@ export async function loadForecastInputs(ctx: any): Promise<Loaded> {
     today, opening_cash: opening, stale_overdue_days: Number(ctx.params?.stale_overdue_days) || undefined,
     receivables: (rec?.data.rows ?? []).filter((r: any) => num(r.outstanding) > 0 && !r.credit_note && r.due_date).map((r: any) => ({ invoice: String(r.invoice), customer: String(r.customer), due_date: String(r.due_date).slice(0, 10), outstanding: num(r.outstanding) })),
     late_days: late,
-    instalments: (plans?.data.plans ?? []).flatMap((p: any) => (p.instalments ?? []).filter((i: any) => i.status !== "paid" && i.due_date).map((i: any) => ({ invoice: String(p.invoice), customer: String(p.customer), due_date: String(i.due_date).slice(0, 10), remaining: num(i.amount) - (num(i.paid) || 0) })).filter((i: any) => i.remaining > 0)),
+    instalments: ledgerPlans.flatMap((p: any) => (p.instalments ?? []).filter((i: any) => i.status !== "paid" && i.due_date).map((i: any) => ({ invoice: String(p.invoice), customer: String(p.customer), due_date: String(i.due_date).slice(0, 10), remaining: num(i.amount) - (num(i.paid) || 0) })).filter((i: any) => i.remaining > 0)),
     payables: (pay?.data.invoices ?? []).filter((b: any) => num(b.outstanding) > 0 && b.due_date).map((b: any) => ({ invoice: String(b.invoice), supplier: String(b.supplier), due_date: String(b.due_date).slice(0, 10), outstanding: num(b.outstanding) })),
     purchase_orders: (com?.data.open_purchase_orders ?? []).filter((o: any) => num(o.open_balance) > 0 && o.required_by).map((o: any) => ({ order: String(o.order), supplier: String(o.supplier), required_by: String(o.required_by).slice(0, 10), open_balance: num(o.open_balance) })),
     recurring: recurring.map((r) => ({ key: r.key, label: r.label, next_expected: r.next_expected, amount: r.amount, interval_days: r.interval_days })),
