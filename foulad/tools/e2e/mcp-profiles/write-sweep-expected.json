@@ -93,6 +93,7 @@
     "accounting.setup_configure": "refused:conflict/accounting_setup_writes_disabled",
     "accounting.opening_balances.capture": "refused:conflict/accounting_setup_writes_disabled",
     "accounting.retry_failed": "approval",
+    "accounting.reconcile_held_refund": "refused:conflict/held_refund_reconcile_disabled",
     "support.messages.send": "refused:not_found",
     "approvals.revise": "refused:not_found"
   },
@@ -150,6 +151,7 @@
     "accounting.setup_configure": "refused:conflict/accounting_setup_writes_disabled",
     "accounting.opening_balances.capture": "refused:conflict/accounting_setup_writes_disabled",
     "accounting.retry_failed": "approval",
+    "accounting.reconcile_held_refund": "refused:conflict/held_refund_reconcile_disabled",
     "support.messages.send": "refused:not_found",
     "approvals.revise": "refused:not_found"
   },
@@ -288,6 +290,7 @@
     "accounting.setup_configure": "refused:conflict/accounting_setup_writes_disabled",
     "accounting.opening_balances.capture": "refused:conflict/accounting_setup_writes_disabled",
     "accounting.retry_failed": "approval",
+    "accounting.reconcile_held_refund": "refused:conflict/held_refund_reconcile_disabled",
     "support.messages.send": "refused:not_found",
     "memory.entries.write": "executed",
     "memory.entries.confirm": "approval",

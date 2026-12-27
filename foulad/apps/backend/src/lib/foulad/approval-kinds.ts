@@ -70,6 +70,7 @@ const CAP_SUMMARY: Record<string, { en: string; ar: string }> = {
   "payments.paid_session.complete": { en: "Complete the order for a captured payment: review the payment and approve", ar: "إكمال الطلب لدفعة محصّلة: راجع الدفعة ووافق" },
   "marketplace.vendors.set_status": { en: "Suspend or reactivate a vendor: review and approve", ar: "إيقاف بائع أو إعادة تفعيله: راجع ووافق" },
   "website.discard_draft": { en: "Discard unpublished website changes: review and approve", ar: "تجاهل تغييرات الموقع غير المنشورة: راجع ووافق" },
+  "accounting.reconcile_held_refund": { en: "Proposed reconciliation of a held refund: check the accounting document and approve", ar: "تسجيل مطابقة مقترح لمبلغ مسترد معلّق: تحقق من القيد المحاسبي ووافق" },
   "finance.expenses.delete": { en: "Proposed expense deletion: review and approve", ar: "حذف مصروف مقترح: راجعه ووافق عليه" },
 }
 export function approvalPresentation(r: { capability: string; tenant_id: string; input?: any; preview?: any }) {

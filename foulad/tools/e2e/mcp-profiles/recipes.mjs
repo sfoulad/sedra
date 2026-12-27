@@ -25,6 +25,7 @@ const NO_MKT = { kind: "fixture_seam", reason: "needs a marketplace-mode busines
 export const RECIPES = {
   // accounting (ERP/ledger emitters)
   "accounting.opening_balances.capture": { in: {}, blocked: OFF_ERP },
+  "accounting.reconcile_held_refund": { in: {}, blocked: OFF_ERP },
   "accounting.retry_failed": { in: {}, blocked: OFF_ERP },
   "accounting.setup_configure": { in: {}, blocked: OFF_ERP },
   "approvals.revise": { profile: "PA", pre: [{ capability: "catalog.variants.delete", input: { id: own("variant_id") } }], in: { approval_id: "{{step.0.approval_id}}", input: { id: own("variant_id") }, reason: "Acceptance revise {{run}}" }, alt: { approval_id: "{{step.0.approval_id}}", input: { id: own("variant_id") }, reason: "Acceptance revise differently {{run}}" }, db: { mode: "only_approval", approval: { capability: "catalog.variants.delete", status: "pending", count: 1, requested_by: "connection" } }, out: "allowed" },

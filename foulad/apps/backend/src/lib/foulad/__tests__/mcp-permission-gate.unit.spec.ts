@@ -51,6 +51,7 @@ const APPROVAL_CLASSES = {
   `),
   approval: words(`
     accounting.opening_balances.capture
+    accounting.reconcile_held_refund
     accounting.setup_configure
     checkout.settings.set
     customers.contact.update
