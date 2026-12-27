@@ -6,7 +6,7 @@ import { confirmedReturnItems, nextReturnEventId, returnCoverage, uncoveredLines
 import { vatRegistrationOf } from "../vat"
 import {
   DELIVERY_SKU, ORDER_FIELDS, PAYMENT_FIELDS, REFUND_TAX_ORDER_FIELDS_EXTRA, buildCancelledEvent, buildCapturedEvent, buildChargebackEvent, buildDepositEvent, depositProviderEnabled, buildInvoicedEvent, buildRefundedEvent, buildReturnedEvent, buildReversedEvent, buildSettledEvent,
-  advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built,
+  advanceEventId, cancelledEventId, captureEventId, capturedEventId, capturesOf, depositEventId, invoicedEventId, refundedEventId, returnedEventId, reversedEventId, localDate, type Built, type OriginalInvoice,
 } from "./events"
 import { HELD_INVOICE_AMENDED, HELD_INVOICE_UNVERIFIED, HELD_NOT_DEPLOYED, HELD_REFUND_CREDIT_FAULT, creditWithinInvoice, invoiceBasisTotal, invoiceMatchesOrder, standaloneRefundEnabled } from "./external-refund-event"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, HELD_CANCEL_AMOUNT, HELD_CANCEL_UNPLACED, remainingCancelCorrection, type CancelCorrection } from "./cancel-correction"
@@ -268,6 +268,25 @@ async function invoiceStillMatches(c: any, tenantId: string, order: any): Promis
   return invoiceMatchesOrder(order, DELIVERY_SKU, rows[0].total)
 }
 
+/**
+ * The invoice a refund is split over (owner decision 2026-12-22: the original, not the order as it stands): the recorded order.invoiced
+ * row, or, while no row exists, the invoice as it will be built (the refund waits for it). Undefined when the row records no usable
+ * invoice (held, skipped, dead letter, no exact totals): the match check of invoiceStillMatches then decides, as before.
+ */
+async function originalInvoiceOf(c: any, tenantId: string, order: any, excludeEventId: string, timeZone: string, lineTaxClass: boolean): Promise<OriginalInvoice | undefined> {
+  const { rows } = await pg(c).raw(`select status, payload->'lines' as lines, meta->'core' as core from foulad_erp_outbox where deleted_at is null and tenant_id = ? and event_id = ? limit 1`, [tenantId, invoicedEventId(order.id)])
+  let row = rows[0]
+  if (!row) {
+    const built = buildInvoicedEvent(order, { timeZone, vatRegistered: true, lineTaxClass })
+    if (!built.ok) return undefined
+    row = { status: "pending", lines: built.event.lines, core: built.core }
+  }
+  const totals = ["item_tax_total", "shipping_tax_total", "expected_invoice_total"]
+  if (["held", "skipped", "failed_permanent"].includes(row.status) || !row.lines?.length || totals.some((k) => typeof row.core?.[k] !== "number")) return undefined
+  const { standalone } = await priorCredits(c, tenantId, order.id, excludeEventId)
+  return { invoice: { ...row.core, lines: row.lines }, priorLines: standalone.filter((r: any) => r.type === "payment.refunded").map((r: any) => r.payload.tax_lines ?? []) }
+}
+
 /** order.cancelled: a full credit note after the invoice. */
 export async function emitOrderCancelled(c: any, orderId: string, correlationId: string | null = null, env: NodeJS.ProcessEnv = process.env): Promise<EnqueueResult> {
   if (!erpSyncEnabled(env)) return { status: "skipped", reason: "disabled" }
@@ -393,12 +412,14 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
       }
       if (!ext && !pre && standalone === null) standalone = await isStandaloneRefund(c, g.tenantId, orderId)
       const isStandalone = !ext && !pre && !!standalone
-      const taxOrder = ext || isStandalone ? await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA]) : null
+      const lineTaxClass = lineTaxClassEnabled(env)
+      const taxOrder = ext || isStandalone ? await orderOf(c, orderId, [...ORDER_FIELDS, ...REFUND_TAX_ORDER_FIELDS_EXTRA, ...(lineTaxClass ? LINE_TAX_ORDER_FIELDS_EXTRA : [])]) : null
       // The cap is cumulative over the whole order (every payment, every stored refund row), never just this payment's refunds.
       const priorBefore = taxOrder ? await priorCreditedRefunds(c, g.tenantId, orderId, refundedEventId(r.id)) : undefined
+      const original = taxOrder && !pre ? await originalInvoiceOf(c, g.tenantId, taxOrder, refundedEventId(r.id), g.tenant.timezone, lineTaxClass) : undefined
       let built = buildRefundedEvent({ id: r.id, amount: r.amount, created_at: r.created_at }, order.id, payment.currency_code, {
         timeZone: g.tenant.timezone,
-        ...(ext && taxOrder ? { external: { order: taxOrder, info: ext.info!, priorRefunded: priorBefore } } : isStandalone && taxOrder ? { standalone: { order: taxOrder, priorRefunded: priorBefore } } : {}),
+        ...(ext && taxOrder ? { external: { order: taxOrder, info: ext.info!, priorRefunded: priorBefore, original } } : isStandalone && taxOrder ? { standalone: { order: taxOrder, priorRefunded: priorBefore, original } } : {}),
       })
       // A plain refund is held to the same invoice-level cap: all ledger-bound refunds of the order never pass its invoice. Beyond it
       // (money returned from a double or over-capture, for example) nothing is sent: a dead letter a person decides on.
@@ -416,6 +437,8 @@ export async function emitPaymentRefunded(c: any, paymentId: string, correlation
         if (match === false) hold = HELD_INVOICE_AMENDED
         else if (match === null && isStandalone) hold = HELD_INVOICE_UNVERIFIED
       }
+      // A refund the original invoice cannot place exactly is held with its reason: no event, never a dead letter.
+      if (!built.ok && (built.reason === HELD_INVOICE_AMENDED || built.reason === HELD_INVOICE_UNVERIFIED)) hold = built.reason
       // The standalone path is gated OFF (fail-closed) until ERP accepts invoice_ref + tax_lines without external_refund.
       if (!hold && built.ok && isStandalone && !standaloneRefundEnabled(env)) hold = HELD_NOT_DEPLOYED
       // Confirmed external refunds are held while the ERP money-only credit note is faulty (HELD_REFUND_CREDIT_FAULT).

@@ -238,6 +238,10 @@ medusaIntegrationTestRunner({
         expect((await dry(r, ["ref_f2:refunded"])).items[0]).toMatchObject({ action: "refused", refusal: "financial_eligibility:refund_exceeds_invoice" })
         await seed(r, refund("f3", "order_f1", 2))
         expect((await dry(r, ["ref_f3:refunded"])).items[0]).toMatchObject({ action: "requeue" })
+        // A held refund is recorded and still to be sent: it takes its room under the cap.
+        await seed(r, refund("f4", "order_f1", 2), { status: "held", attempts: 0, last_error_reason: "erp_refund_fields_unconfirmed" })
+        expect((await dry(r, ["ref_f3:refunded"])).items[0]).toMatchObject({ action: "refused", refusal: "financial_eligibility:refund_exceeds_invoice" })
+        expect((await retryFailedErpEvents(c(), r, ["ref_f3:refunded"])).excluded).toEqual([{ event_id: "ref_f3:refunded", reason: "refund_exceeds_invoice" }])
       })
 
       it("daily cap per business", async () => {

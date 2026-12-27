@@ -1,0 +1,21 @@
+{
+  "note": "What foulad/docs/mcp-coverage.md cannot say. overrides win over the matrix; every override must name a tool the matrix lists or a session tool (checked by catalogue.test.mjs). The matrix is hand-edited in places (see its generator note), so an override records a class the live gateway is known to use.",
+  "session_tools": {
+    "tenants_list": { "class": "read" },
+    "select_business": { "class": "write", "session": true },
+    "current_business": { "class": "read" }
+  },
+  "overrides": {
+    "finance_quotations_send": { "class": "approval", "reason": "apiClientApproval: sending a quotation releases prices to a customer (capabilities/finance-quotations.ts)" },
+    "domains_check": { "class": "write", "note": "recorded as not read-only in mcp-tools-baseline.json" },
+    "finance_quotations_save": { "class": "write" },
+    "finance_quotations_convert": { "class": "write" },
+    "finance_quotations_lost": { "class": "write" },
+    "finance_erp_report": { "class": "read" },
+    "finance_reconciliation": { "class": "read" },
+    "finance_transactions": { "class": "read" },
+    "finance_sales_report": { "class": "read" },
+    "website_preview_link": { "class": "write", "note": "creates a link; needs an idempotency key but changes no business data" }
+  },
+  "human_only_markers": ["payments_records_attach", "accounting_requeue_event", "accounting_acknowledge_unrecoverable", "accounting_supersede_blocked", "accounting_resolve_rounding", "accounting_release_held", "orders_returns_confirm_receipt", "bookings_cancel", "bookings_payment_record", "campaigns_opportunities_dismiss", "website_themes_favourite", "team_invitations_create", "team_members_remove", "ai_connections_revoke", "domains_connect"]
+}

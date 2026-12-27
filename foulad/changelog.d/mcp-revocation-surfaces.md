@@ -1,0 +1,3 @@
+mcp: resource and prompt requests re-check the connection with Sedra
+
+- Gateway only. A connection disconnected in the Sedra app was already refused at once on `initialize` and `tools/list`, and tool calls are checked by Sedra on every call. `resources/list`, `resources/read`, `prompts/list` and `prompts/get` answered from the session's 60 second catalogue cache (identity and capability metadata, no business data); they now re-check the credential like `tools/list`, so a revoked connection is refused on its next request on every surface except the already-checked tool call. A Sedra outage still keeps open sessions usable.

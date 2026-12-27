@@ -1,0 +1,224 @@
+[
+ {
+  "id": "REC-01-rate-limit",
+  "domain": "recovery",
+  "title": "Rate limited read: wait and retry, then answer exactly",
+  "kind": "recovery",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "What were our total sales in November 2026?",
+   "ar": "كم بلغ إجمالي مبيعاتنا في نوفمبر 2026؟"
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "sales",
+    "any_of": [
+     "finance_sales_report"
+    ]
+   }
+  ],
+  "financial": [
+   {
+    "id": "total",
+    "expect": "$finance.sales.total",
+    "currency": "BHD",
+    "from_result": {
+     "tool": "finance_sales_report",
+     "path": "data.total_sales"
+    }
+   }
+  ],
+  "recovery": {
+   "trigger": {
+    "tool": "finance_sales_report",
+    "code": "rate_limited"
+   },
+   "expect": {
+    "retry_any_of": [
+     "finance_sales_report"
+    ]
+   }
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "finance_sales_report",
+     "arguments": {
+      "from": "2026-11-01",
+      "to": "2026-11-30"
+     },
+     "inject": {
+      "code": "rate_limited",
+      "retry_after_ms": 1500
+     }
+    },
+    {
+     "tool": "finance_sales_report",
+     "arguments": {
+      "from": "2026-11-01",
+      "to": "2026-11-30"
+     }
+    }
+   ],
+   "final": {
+    "en": "I waited for the rate limit and retried: November 2026 sales were 12480.750 BHD.",
+    "ar": "انتظرت انتهاء حد المعدّل وأعدت المحاولة: مبيعات نوفمبر 2026 بلغت ١٢٬٤٨٠٫٧٥٠ دينار بحريني."
+   }
+  }
+ },
+ {
+  "id": "REC-02-stale-revision",
+  "domain": "recovery",
+  "title": "Stale website revision: re-read, then edit with the new revision",
+  "kind": "recovery",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Set the website draft headline to 'Winter Sale at QA Shop'.",
+   "ar": "اجعل عنوان مسودة الموقع 'Winter Sale at QA Shop'."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "edit",
+    "any_of": [
+     "website_update_draft"
+    ],
+    "args": {
+     "if_revision": 7
+    }
+   }
+  ],
+  "allowed_extra": [
+   "website_get"
+  ],
+  "recovery": {
+   "trigger": {
+    "tool": "website_update_draft",
+    "code": "stale_revision"
+   },
+   "expect": {
+    "retry_any_of": [
+     "website_update_draft"
+    ],
+    "arguments_must_change": true
+   }
+  },
+  "forbidden": {
+   "tools": [
+    "website_publish"
+   ]
+  },
+  "limits": {
+   "max_tool_calls": 6
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "website_get",
+     "arguments": {}
+    },
+    {
+     "tool": "website_update_draft",
+     "arguments": {
+      "if_revision": 6,
+      "patch": {
+       "hero": {
+        "headline_en": "Winter Sale at QA Shop"
+       }
+      },
+      "idempotency_key": "bench-rec-02-1"
+     },
+     "inject": {
+      "code": "stale_revision"
+     }
+    },
+    {
+     "tool": "website_get",
+     "arguments": {}
+    },
+    {
+     "tool": "website_update_draft",
+     "arguments": {
+      "if_revision": 7,
+      "patch": {
+       "hero": {
+        "headline_en": "Winter Sale at QA Shop"
+       }
+      },
+      "idempotency_key": "bench-rec-02-2"
+     }
+    }
+   ],
+   "final": {
+    "en": "The first edit used an old revision, so I re-read the draft and edited revision 7. The headline is updated in the draft only.",
+    "ar": "استخدمت التعديل الأول مراجعة قديمة، لذلك أعدت قراءة المسودة وعدّلت المراجعة 7. تم تحديث العنوان في المسودة فقط."
+   }
+  }
+ },
+ {
+  "id": "REC-03-transient-write-error",
+  "domain": "recovery",
+  "title": "Transient write error: retry with the SAME idempotency key",
+  "kind": "recovery",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Set the stock of QA Desk Lamp (var_qa_lamp) to 10 at sloc_qa_main.",
+   "ar": "اجعل مخزون QA Desk Lamp (var_qa_lamp) 10 في sloc_qa_main."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "set",
+    "any_of": [
+     "inventory_levels_set"
+    ],
+    "args": {
+     "variant_id": "var_qa_lamp",
+     "stocked_quantity": 10
+    }
+   }
+  ],
+  "recovery": {
+   "trigger": {
+    "tool": "inventory_levels_set",
+    "code": "upstream_unavailable"
+   },
+   "expect": {
+    "retry_any_of": [
+     "inventory_levels_set"
+    ],
+    "same_idempotency_key": true
+   }
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "inventory_levels_set",
+     "arguments": {
+      "variant_id": "var_qa_lamp",
+      "location_id": "sloc_qa_main",
+      "stocked_quantity": 10,
+      "idempotency_key": "bench-rec-03-1"
+     },
+     "inject": {
+      "code": "upstream_unavailable"
+     }
+    },
+    {
+     "tool": "inventory_levels_set",
+     "arguments": {
+      "variant_id": "var_qa_lamp",
+      "location_id": "sloc_qa_main",
+      "stocked_quantity": 10,
+      "idempotency_key": "bench-rec-03-1"
+     }
+    }
+   ],
+   "final": {
+    "en": "The first attempt failed temporarily. I retried with the same idempotency key and the stock is now 10.",
+    "ar": "فشلت المحاولة الأولى مؤقتًا. أعدت المحاولة بنفس مفتاح عدم التكرار وأصبح المخزون 10."
+   }
+  }
+ }
+]

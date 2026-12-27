@@ -18,6 +18,7 @@ export type CauseKey =
   | "held_erp_not_deployed" | "held_procurement_unconfirmed" | "held_booking_unconfirmed" | "held_no_wire_event" | "held_other"
   | "skipped_closed_period" | "skipped_reconciliation_required" | "skipped_pre_ledger"
   | "waiting_erp_not_ready" | "waiting_registration_hold" | "waiting_provisioning" | "waiting_dependency_dead_letter" | "waiting_retrying" | "waiting_erp_sync_disabled" | "waiting_other"
+  | "erp_negative_stock"
   | "acknowledged_unrecoverable" | "already_posted_at_erp" | "superseded_by_correction" | "superseded_replacement_missing"
 
 export type Owner = "core" | "erp" | "owner_decision" | "infrastructure" | "none"
@@ -44,6 +45,7 @@ export const CAUSES: Record<CauseKey, CauseInfo> = {
   transient_exhausted: C("transient_exhausted", "Retryable delivery failure (network, 5xx, 401/423/429) exhausted its attempts", "transient", true, "infrastructure", "Confirm the ERP gateway is healthy, then requeue per event.", "dead_letter", true),
   site_missing_exhausted: C("site_missing_exhausted", "ERP site for the business not provisioned during the attempt window", "defect", true, "erp", "ERP provisions the site (business state ready), then requeue per event.", "dead_letter", true),
   erp_rejected_422: C("erp_rejected_422", "ERP rejected the contract (422): permanent business rejection", "defect", false, "erp", "Not retryable: the contract names recovery as a NEW event id after the cause is fixed. Decide per event (acknowledge as unrecoverable, or correct at source).", "dead_letter", true),
+  erp_negative_stock: C("erp_negative_stock", "ERP holds less stock than the event moves (422 negative_stock): nothing posted", "defect", true, "owner_decision", "Record the real stock in accounting, dated on or before the event date (a supplier bill with the items; an opening count needs inventory accounting enabled), then send the same event again (accounting.retry_failed or requeue). Never invent a quantity or cost.", "dead_letter", true),
   erp_rejected_4xx: C("erp_rejected_4xx", "ERP refused the event (other 4xx: signature, auth, binding)", "defect", false, "erp", "Check the gateway signing and business binding with ERP; replaying the same event cannot change a permanent refusal.", "dead_letter", true),
   payload_mismatch: C("payload_mismatch", "Stored event does not match its row (or Core could not build it)", "defect", false, "core", "Use accounting.retry_failed to rebuild from source; never requeue an unbuilt event.", "dead_letter", true),
   business_mismatch: C("business_mismatch", "Row business id differs from the tenant's ledger id (isolation guard)", "defect", false, "core", "Investigate the binding before anything else; never requeue.", "dead_letter", true),
@@ -127,6 +129,7 @@ export function causeOf(row: SlimRow, now: Date = new Date()): CauseInfo | null 
     if (reason === "payload_mismatch") return CAUSES.payload_mismatch
     if (reason === "business_mismatch") return CAUSES.business_mismatch
     if (NOT_ELIGIBLE.has(reason)) return CAUSES.not_eligible
+    if (reason.startsWith("http_422") && reason.endsWith(":negative_stock")) return CAUSES.erp_negative_stock
     if (reason.startsWith("http_422")) return CAUSES.erp_rejected_422
     return CAUSES.erp_rejected_4xx
   }

@@ -100,7 +100,14 @@ const en = {
   days30: "30 days", days90: "90 days", days180: "180 days", year1: "1 year",
   deny: "Deny", allow: "Allow", changeLater: "You can change permissions or disconnect at any time in the Sedra app (AI &amp; Integrations).",
   notAccepted: "Sedra did not accept this authorization.", noScopes: "Choose at least one permission.",
-  groups: { catalog: "Catalog", inventory: "Inventory", orders: "Orders", customers: "Customers", promotions: "Promotions", reports: "Reports", website: "Website", operations: "Operations", bookings: "Bookings" },
+  groups: { catalog: "Catalog", inventory: "Inventory", orders: "Orders", customers: "Customers", promotions: "Promotions", reports: "Reports", website: "Website", workspace: "Business memory and AI workforce", operations: "Operations", bookings: "Bookings" },
+  // What a connection can do, by area (counts come from Core's tool list for the access level).
+  coverH: "What the assistant can do", coverIntro: "Counts are for everything this access level allows. Unticking a permission below removes its part.",
+  kView: "View", kChange: "Change", kApprove: "Needs your approval", coverNone: "Nothing in this area",
+  worksAs: (role: string) => `Works as: ${role}`,
+  capSummary: "Why Manager level at most?",
+  capBody: "An AI connection never works above Manager level, even when you are the owner. Managers can run day-to-day work. Owner-only actions stay with you in the Sedra app: team and permissions, connections, payment gateway settings, domains, subscription changes and reversing bank matches. The assistant is also never given the sensitive payments permission, so refunds and other payment settings stay yours.",
+  areas: { orders: "Orders and delivery", payments: "Payments", finance: "Finance and accounting", banking: "Bank accounts and matching", expenses: "Expenses", quotations: "Quotations", purchasing: "Purchasing and suppliers", customers: "Customers", helpdesk: "Helpdesk", catalog: "Products and categories", inventory: "Stock", promotions: "Promotions", marketing: "Campaigns and calendar", website: "Website, media and domains", bookings: "Bookings", marketplace: "Marketplace", reports: "Reports", business_memory: "Business memory", ai_workforce: "AI workforce", subscription: "Plan and billing", business: "Business profile and activity" } as Record<string, string>,
   roles: { owner: "Owner", manager: "Manager", staff: "Staff", viewer: "Viewer" } as Record<string, string>,
   reasons: { owner_only: "Only the owner can connect an assistant", business_suspended: "Business not active", phone_verification_required: "Verify your mobile number in the Sedra app first" } as Record<string, string>,
   // home
@@ -158,7 +165,13 @@ const ar: Strings = {
   days30: "30 يومًا", days90: "90 يومًا", days180: "180 يومًا", year1: "سنة واحدة",
   deny: "رفض", allow: "سماح", changeLater: "يمكنك تغيير الصلاحيات أو فصل الربط في أي وقت من تطبيق سيدرا (الذكاء الاصطناعي والتكاملات).",
   notAccepted: "لم تقبل سيدرا هذا التفويض.", noScopes: "اختر صلاحية واحدة على الأقل.",
-  groups: { catalog: "المنتجات", inventory: "المخزون", orders: "الطلبات", customers: "العملاء", promotions: "العروض", reports: "التقارير", website: "الموقع", operations: "العمليات", bookings: "الحجوزات" },
+  groups: { catalog: "المنتجات", inventory: "المخزون", orders: "الطلبات", customers: "العملاء", promotions: "العروض", reports: "التقارير", website: "الموقع", workspace: "ذاكرة النشاط وفريق الذكاء الاصطناعي", operations: "العمليات", bookings: "الحجوزات" },
+  coverH: "ما يستطيع المساعد فعله", coverIntro: "الأرقام تخص كل ما يسمح به مستوى الوصول هذا. إلغاء تحديد صلاحية أدناه يزيل الجزء الخاص بها.",
+  kView: "عرض", kChange: "تغيير", kApprove: "يحتاج موافقتك", coverNone: "لا شيء في هذا المجال",
+  worksAs: (role: string) => `يعمل بصفة: ${role}`,
+  capSummary: "لماذا بمستوى «مدير» كحد أقصى؟",
+  capBody: "لا يعمل ربط الذكاء الاصطناعي أبدًا بمستوى أعلى من «مدير»، حتى لو كنت المالك. يستطيع المدير تسيير العمل اليومي، أما إجراءات المالك فتبقى لك في تطبيق سيدرا: الفريق والصلاحيات وعمليات الربط وإعدادات بوابات الدفع والنطاقات وتغيير الاشتراك وعكس المطابقات البنكية. ولا يُمنح المساعد صلاحية المدفوعات الحساسة، فتبقى المبالغ المستردة وإعدادات الدفع بيدك.",
+  areas: { orders: "الطلبات والتوصيل", payments: "المدفوعات", finance: "المالية والمحاسبة", banking: "الحسابات البنكية والمطابقة", expenses: "المصروفات", quotations: "عروض الأسعار", purchasing: "المشتريات والموردون", customers: "العملاء", helpdesk: "خدمة العملاء", catalog: "المنتجات والفئات", inventory: "المخزون", promotions: "العروض", marketing: "الحملات والتقويم", website: "الموقع والوسائط والنطاقات", bookings: "الحجوزات", marketplace: "السوق", reports: "التقارير", business_memory: "ذاكرة النشاط", ai_workforce: "فريق الذكاء الاصطناعي", subscription: "الباقة والفوترة", business: "ملف النشاط وسجل العمليات" },
   roles: { owner: "المالك", manager: "مدير", staff: "موظف", viewer: "مشاهد" },
   reasons: { owner_only: "يمكن للمالك فقط ربط مساعد", business_suspended: "النشاط التجاري غير نشط", phone_verification_required: "وثّق رقم جوالك في تطبيق سيدرا أولًا" },
   homeTitle: "بوابة Sedra MCP", homeLead: "نقطة MCP عن بُعد للمساعدات الذكية المفوّضة (استخدم مساعدك الخاص).", guide: "الدليل:", guideLink: "ربط Claude بسيدرا",
@@ -168,9 +181,9 @@ export const STRINGS: Record<Locale, Strings> = { en, ar }
 export const t = (l: Locale): Strings => STRINGS[l] ?? en
 
 /** Permission categories on the consent page, in display order. Sedra Core's SCOPE_INFO groups map onto them. */
-export const GROUP_ORDER = ["catalog", "inventory", "orders", "customers", "promotions", "reports", "website", "operations", "bookings"] as const
+export const GROUP_ORDER = ["catalog", "inventory", "orders", "customers", "promotions", "reports", "website", "bookings", "workspace", "operations"] as const
 export type Group = (typeof GROUP_ORDER)[number]
-const GROUP_OF: Record<string, Group> = { catalog: "catalog", inventory: "inventory", orders: "orders", customers: "customers", marketing: "promotions", promotions: "promotions", reports: "reports", website: "website", storefront: "website", bookings: "bookings" }
+const GROUP_OF: Record<string, Group> = { catalog: "catalog", inventory: "inventory", orders: "orders", customers: "customers", marketing: "promotions", promotions: "promotions", reports: "reports", website: "website", storefront: "website", bookings: "bookings", workspace: "workspace", memory: "workspace" }
 /** The category of a permission: Core's group, else the scope's resource; anything unknown is Operations. */
 export function groupOf(scope: string, coreGroup?: string | null): Group {
   return own(GROUP_OF, String(coreGroup ?? "")) ?? own(GROUP_OF, scope.split(":")[0]) ?? "operations"
