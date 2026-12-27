@@ -7,6 +7,7 @@ import { TENANT_MODULE } from "../../src/modules/tenant"
 import { MARKETPLACE_MODULE } from "../../src/modules/marketplace"
 import { BUSINESS_MODULE } from "../../src/modules/business"
 import { MERCHANT_PAYMENTS_MODULE } from "../../src/modules/merchant-payments"
+import { financeSummary, salesSeries } from "../../src/lib/foulad/analytics"
 import { syncMarketplaceModule } from "../../src/lib/foulad/business-modules"
 
 jest.setTimeout(240 * 1000)
@@ -83,6 +84,14 @@ medusaIntegrationTestRunner({
           expect([off.status, off.data.error]).toEqual([200, undefined])
           expect(off.data.data.by_method).toEqual([expect.objectContaining({ method: "cash", payments: "5.301", refunds: "0.050", net_received: "5.251", records: 5004, unconfirmed: 5003 })])
         } finally { delete process.env.SEDRA_REPORT_MAX_ORDERS }
+
+        // An order without engine totals stays in platform analytics, with the money withheld (never omitted or zeroed).
+        await (c.resolve("__pg_connection__") as any).raw(`update order_summary set deleted_at = now() where order_id = ?`, [orders[0].id])
+        const window = { from: new Date(Date.now() - 864e5), to: new Date(Date.now() + 864e5) }
+        const series = await salesSeries(c, { ...window, interval: "day", tenantId: t.tenant.id })
+        expect(series).toEqual([expect.objectContaining({ orders: 3, gross: null, net: null, completeness: "incomplete" })])
+        const finance = await financeSummary(c, window)
+        expect(finance.merchant_sales.completeness).toBe("incomplete")
       })
     })
   },

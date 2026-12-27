@@ -18,6 +18,7 @@ import { websiteUrl } from "../website-address"
 import { pendingExternalRefunds } from "../external-refunds"
 import { withExpenses } from "../expenses"
 import { Sum, fixedMoney, pctChange, sameCurrency } from "../currency-totals"
+import { withReportSlot } from "../sales-aggregates"
 import { compareByCurrency, withAov } from "../currency-reports"
 
 /**
@@ -74,28 +75,59 @@ export async function allOrderIds(ctx: any, filters: Parameters<typeof findOrder
   return ids
 }
 
+/** A cheap fingerprint of what an order report reads (edits bump `version`, cancels change `status`). */
+async function orderStamp(ctx: any, ids: string[]): Promise<string> {
+  if (!ids.length) return ""
+  const { rows } = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select md5(coalesce(string_agg(id || ':' || version || ':' || status, ',' order by id), '')) as stamp from "order" where id = any(?)`, [ids])
+  return String(rows[0]?.stamp ?? "")
+}
+
+/**
+ * Order reports that hydrate every order of a period (product and promotion figures): one per-instance report slot, and one
+ * state of the data. The reads cannot share a database transaction, so the orders are fingerprinted before and after; if they
+ * changed the read is repeated once, and then refused. Figures that mix two states are never returned.
+ */
+export async function readOrdersConsistently<T>(ctx: any, filters: Parameters<typeof findOrderIds>[1], read: (ids: string[]) => Promise<T>): Promise<{ ids: string[]; data: T }> {
+  return withReportSlot(ctx.tenantId, async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ids = await allOrderIds(ctx, filters)
+      const before = await orderStamp(ctx, ids)
+      const data = await read(ids)
+      if ((await orderStamp(ctx, ids)) === before) return { ids, data }
+    }
+    throw new FouladError("unavailable", "Orders changed while the report was being built; try again shortly.", { reason: "report_data_changed" })
+  })
+}
+
 /**
  * Best sellers from real orders (reports.product_performance). `environment` is "production" for every report; the
  * campaign-opportunity job (D6) passes "sandbox" only for test businesses, whose orders are all sandbox orders.
  */
 export async function productPerformance(ctx: any, from: Date, to: Date, limit: number, sort: "revenue" | "units", environment: "production" | "sandbox" = "production") {
-  const ids = await allOrderIds(ctx, { from: from.toISOString(), to: to.toISOString(), environment })
-  const by = new Map<string, any>()
-  const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await q.graph({ entity: "order", fields: ["id", "status", "currency_code", "items.product_id", "items.product_title", "items.title", "items.quantity", "items.total"], filters: { id: ids.slice(i, i + 200) } })
-    for (const o of data as any[]) {
-      if (o.status === "canceled") continue
-      for (const it of o.items ?? []) {
-        const key = `${it.product_id ?? it.title}:${o.currency_code}`
-        const r = by.get(key) ?? { product_id: it.product_id ?? null, title: it.product_title ?? it.title, currency_code: o.currency_code, units: 0, revenue: new Sum(), orders: new Set<string>() }
-        r.units += Number(it.quantity ?? 0); r.revenue.add(it.total); r.orders.add(o.id)
-        by.set(key, r)
+  const { ids, data: by } = await readOrdersConsistently(ctx, { from: from.toISOString(), to: to.toISOString(), environment }, async (ids) => {
+    const by = new Map<string, any>()
+    const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data } = await q.graph({ entity: "order", fields: ["id", "status", "currency_code", "items.product_id", "items.product_title", "items.title", "items.quantity", "items.total"], filters: { id: ids.slice(i, i + 200) } })
+      for (const o of data as any[]) {
+        if (o.status === "canceled") continue
+        for (const it of o.items ?? []) {
+          const key = `${it.product_id ?? it.title}:${o.currency_code}`
+          const r = by.get(key) ?? { product_id: it.product_id ?? null, title: it.product_title ?? it.title, currency_code: o.currency_code, units: 0, revenue: new Sum(), orders: new Set<string>() }
+          r.units += Number(it.quantity ?? 0); r.revenue.add(it.total); r.orders.add(o.id)
+          by.set(key, r)
+        }
       }
     }
-  }
+    return by
+  })
   const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.format(r.currency_code)), orders: r.orders.size, ...(r.revenue.invalid ? { invalid_amounts: r.revenue.invalid } : {}) }))
   rows.sort((a, b) => (sort === "units" ? b.units - a.units : b.revenue - a.revenue))
+  // An amount that could not be read: no ranking and no figures are given as final (never "complete" with values left out).
+  if (rows.some((r: any) => r.invalid_amounts)) {
+    return { orders_considered: ids.length, products: [] as any[], partial_products: rows.slice(0, limit).map(({ revenue, ...r }: any) => ({ ...r, partial_revenue: revenue })), completeness: "incomplete", completeness_reason: "invalid_amounts", truncated: true }
+  }
   return { orders_considered: ids.length, products: rows.slice(0, limit), completeness: "complete", truncated: false }
 }
 
@@ -152,13 +184,16 @@ defineCapability({
       const pf = await parseFilters(ctx.container, { from: new Date(r.from.getTime() - len).toISOString(), to: r.from.toISOString(), timezone: tz }, t.id)
       previous = { from: pf.from, to: pf.to, comparison: compareByCurrency(withAov(cur.summary.by_currency), withAov((await salesReport(ctx.container, pf, { breakdowns: false })).summary.by_currency)) }
     }
+    const best = await productPerformance(ctx, r.from, r.to, 5, "revenue")
     return {
       business: { handle: t.handle, name: t.name, currency_code: t.default_currency_code, timezone: tz },
       period: { label: r.label, from: r.from, to: r.to },
       sales: withAov(cur.summary.by_currency), previous_period: previous,
       by_channel: cur.breakdowns?.by_channel ?? [], by_payment_method: cur.breakdowns?.by_payment_method ?? [], by_category: cur.breakdowns?.by_category ?? [],
       expenses: cur.expenses,
-      top_products: (await productPerformance(ctx, r.from, r.to, 5, "revenue")).products,
+      // Empty and declared incomplete when an amount could not be read (never a partial ranking).
+      top_products: best.products,
+      top_products_completeness: best.completeness,
       today: dash.today, counts: dash.counts, attention: dash.attention,
       website: await websiteStatus(ctx.container, t.id),
       is_sedra_revenue: false, definitions: cur.definitions,
@@ -246,13 +281,16 @@ defineCapability({
       a.records += x.n
       by.set(k, a)
     }
+    const incomplete = [...by.values()].some((a) => a._p.invalid + a._r.invalid + a._v.invalid > 0)
     const methods = [...by.values()].map((a) => {
       const { _p, _r, _v, ...rest } = a
       const bad = _p.invalid + _r.invalid + _v.invalid
-      return { ...rest, ...(bad ? { invalid_amounts: bad } : {}), payments: _p.format(a.currency_code), refunds: _r.format(a.currency_code), reversals: _v.format(a.currency_code), net_received: fixedMoney(_p.value().minus(_r.value()).minus(_v.value()), a.currency_code) }
+      const figures = { payments: _p.format(a.currency_code), refunds: _r.format(a.currency_code), reversals: _v.format(a.currency_code), net_received: fixedMoney(_p.value().minus(_r.value()).minus(_v.value()), a.currency_code) }
+      // An unreadable amount makes the report incomplete: no money field is given as a total.
+      return { ...rest, ...(bad ? { invalid_amounts: bad } : {}), ...(incomplete ? { payments: null, refunds: null, reversals: null, net_received: null, partial_payments: figures.payments, partial_refunds: figures.refunds, partial_reversals: figures.reversals, partial_net_received: figures.net_received } : figures) }
     })
     const dash = await buildDashboard(ctx.container, ctx.actor, t, {})
-    return { period: { label: r.label, from: r.from, to: r.to }, by_method: methods, awaiting_offline_payment: dash.attention.find((a: any) => a.kind === "awaiting_offline_payment")?.count ?? 0, note: "Manually recorded by the business, not verified by a payment provider. Amounts per currency." }
+    return { period: { label: r.label, from: r.from, to: r.to }, by_method: methods, completeness: incomplete ? "incomplete" : "complete", awaiting_offline_payment: dash.attention.find((a: any) => a.kind === "awaiting_offline_payment")?.count ?? 0, note: "Manually recorded by the business, not verified by a payment provider. Amounts per currency." }
   },
 })
 
