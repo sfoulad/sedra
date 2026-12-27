@@ -3,6 +3,7 @@ import { z } from "zod"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
 import { SECTIONS, buildBrief } from "../business-brief"
+import { normalizeText } from "../text-normalize"
 import { minimiseForAssistant } from "../assistant-minimise"
 import { SETTLE_MS, dbNow, decodeCursor, encodeCursor, pageAfter } from "../stable-cursor"
 import { KPIS, measureKpi, previousPeriod, progressOf, type Kpi } from "../business-kpi"
@@ -63,8 +64,9 @@ defineCapability({
   input: z.object({ q: z.string().max(80).optional(), kind: Kind.optional(), topic: z.string().max(60).optional(), key: z.string().max(80).optional(), status: z.enum(["active", "superseded", "archived"]).default("active"), limit: z.number().int().min(1).max(100).default(30), offset: z.number().int().min(0).default(0) }).strict(),
   handler: async (ctx, i) => {
     const rows = await svc(ctx).listMemoryEntries({ tenant_id: ctx.tenantId, status: i.status, ...(i.kind ? { kind: i.kind } : {}), ...(i.topic ? { topic: i.topic } : {}), ...(i.key ? { key: i.key } : {}) }, { take: 1000, order: { updated_at: "DESC" } })
-    const q = i.q?.toLowerCase()
-    const hit = rows.filter((e: any) => (i.status !== "active" || notExpired(e)) && (!q || [e.title, e.body, e.topic, e.key, ...(e.tags ?? [])].join(" ").toLowerCase().includes(q)))
+    // Arabic and English alike: digits, diacritics and alef/ya/ta-marbuta variants are folded (text-normalize.ts).
+    const q = i.q ? normalizeText(i.q) : null
+    const hit = rows.filter((e: any) => (i.status !== "active" || notExpired(e)) && (!q || normalizeText([e.title, e.body, e.topic, e.key, ...(e.tags ?? [])].join(" ")).includes(q)))
     return { count: hit.length, entries: hit.slice(i.offset, i.offset + i.limit).map((e: any) => entryView(e)) }
   },
 })
@@ -198,9 +200,9 @@ defineCapability({
   title: "Business objectives",
   description: "The business's objectives with targets, progress and status (proposed, active, achieved, abandoned).",
   ...READ,
-  input: z.object({ status: z.array(z.enum(["proposed", "active", "achieved", "abandoned"])).max(4).optional(), limit: z.number().int().min(1).max(100).default(50) }).strict(),
+  input: z.object({ status: z.array(z.enum(["proposed", "active", "achieved", "abandoned"])).max(4).optional(), id: Id.optional().describe("Read one objective by id"), limit: z.number().int().min(1).max(100).default(50) }).strict(),
   handler: async (ctx, i) => {
-    const rows = await svc(ctx).listBusinessObjectives({ tenant_id: ctx.tenantId, ...(i.status?.length ? { status: i.status } : {}) }, { take: i.limit, order: { updated_at: "DESC" } })
+    const rows = await svc(ctx).listBusinessObjectives({ tenant_id: ctx.tenantId, ...(i.id ? { id: i.id } : {}), ...(i.status?.length ? { status: i.status } : {}) }, { take: i.limit, order: { updated_at: "DESC" } })
     return { count: rows.length, objectives: rows.map(objectiveView) }
   },
 })
