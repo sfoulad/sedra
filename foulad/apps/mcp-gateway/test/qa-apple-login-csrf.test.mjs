@@ -28,7 +28,7 @@ function kv() {
 }
 
 test("an Apple ID token posted cross-site without the browser-bound state cookie does not sign the browser in", async () => {
-  const env = { OAUTH_KV: kv(), PUBLIC_URL: "https://mcp.sedra.one", FOULAD_API_URL: "https://api.sedra.test", APPLE_SERVICES_ID: "one.sedra.web" }
+  const env = { OAUTH_KV: kv(), PUBLIC_URL: "https://mcp.sedra.one", ANON_DAILY_PER_IP: "100000", FOULAD_API_URL: "https://api.sedra.test", APPLE_SERVICES_ID: "one.sedra.web" }
   // The attacker's own authorization: they loaded /authorize, so its state and Apple nonce exist.
   const s = "attackerstate0123456789abcdef"
   await env.OAUTH_KV.put(`authz:${s}`, JSON.stringify({ oauthReq: { clientId: "c", redirectUri: "https://evil.example/cb", scope: [] }, client: { name: null, client_id: "c", metadata_host: null, verified_domain: null, verified_platform: null, redirect_loopback: false }, csrf: "x".repeat(32), apple_nonce: "attacker-raw-nonce" }))

@@ -17,7 +17,9 @@
   "ratelimits": [
     { "name": "RATE_LIMITER", "namespace_id": "4101", "simple": { "limit": 120, "period": 60 } },
     // Email sign-in codes on the authorization page: per IP and per authorization.
-    { "name": "AUTH_RATE_LIMITER", "namespace_id": "4102", "simple": { "limit": 10, "period": 60 } }
+    { "name": "AUTH_RATE_LIMITER", "namespace_id": "4102", "simple": { "limit": 10, "period": 60 } },
+    // Anonymous endpoints that write KV (POST /register, GET /authorize): per IP, separate from every limit above.
+    { "name": "ANON_RATE_LIMITER", "namespace_id": "4103", "simple": { "limit": 30, "period": 60 } }
   ],
   // Secrets (wrangler secret put): MCP_GATEWAY_SHARED_SECRET (same value as Core's), SESSION_ENCRYPTION_KEY.
   // Google and Apple sign-in ids are PUBLIC identifiers (they appear in the sign-in page), so they live here as vars,
