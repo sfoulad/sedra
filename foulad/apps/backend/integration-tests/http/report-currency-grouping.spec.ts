@@ -110,6 +110,19 @@ medusaIntegrationTestRunner({
         expect(lv).toMatchObject({ mixed_currency: true, sales_30d: null })
         expect(lv.sales_30d_by_currency).toHaveLength(2)
       })
+
+      it("reports.sales_summary is exact over the whole period whatever the read cap (the cap only bounds vendor-seat reads)", async () => {
+        process.env.SEDRA_REPORT_ROW_CAP = "2"
+        try {
+          const all = await run("reports.sales_summary", {})
+          expect(all.ok).toBe(true)
+          const by = (c: string) => all.data.currencies.find((x: any) => x.currency_code === c)
+          expect(all.data).toMatchObject({ completeness: "complete", truncated: false, mixed_currency: true, revenue: null })
+          expect(by("bhd")).toMatchObject({ orders: 3 })
+          expect(by("usd")).toMatchObject({ orders: 1, revenue: "100.05" })
+          expect(by("bhd").partial).toBeUndefined()
+        } finally { delete process.env.SEDRA_REPORT_ROW_CAP }
+      })
     })
   },
 })

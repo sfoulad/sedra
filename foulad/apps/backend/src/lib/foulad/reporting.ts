@@ -1,3 +1,4 @@
+import { returnedAddBack, returnedValue } from "./currency-reports"
 import { setImmediate as yieldToEventLoop, setTimeout as sleep } from "node:timers/promises"
 import { BigNumber, ContainerRegistrationKeys, MathBN, decorateCartTotals, isDefined, transformPropertiesToBigNumber, trimZeros } from "@medusajs/framework/utils"
 import { isTestBusiness } from "./test-business"
@@ -8,6 +9,7 @@ import { TENANT_MODULE } from "../../modules/tenant"
 import { reversalsByOrder } from "./offline-payments"
 import { FouladError } from "./errors"
 import { fmtMoney } from "./booking/engine"
+import { normalizeCurrency as cc_ } from "./currency-totals"
 import { priceOf } from "./billing"
 import { isSedraMarketplace } from "./architecture"
 import { resolveTenant } from "./pipeline"
@@ -210,7 +212,7 @@ const byKey = <T>(rows: T[], key: (r: T) => string) => {
  * discount_total, shipping_total, tax_total and total, and the summary's original_order_total, paid_total and
  * refunded_total. Nothing else on these objects is valid or read (see the detail note below).
  */
-type OrderMoney = { total: any; paid0: any; ref0: any; gross: any; discounts: any; shipping: any; tax: any }
+type OrderMoney = { total: any; paid0: any; ref0: any; gross: any; discounts: any; shipping: any; tax: any; back?: { value: any; gross: any; discounts: any; tax: any } }
 
 /**
  * rawOf(createRawPropertiesFromBigNumber(o), k) for one field, without walking and copying the whole order: the
@@ -292,6 +294,23 @@ function engineFigures(order: any) {
     item_subtotal: new BigNumber(itemsSubtotal), discount_total: new BigNumber(discountTotal),
     shipping_total: new BigNumber(shippingTotal), tax_total: new BigNumber(MathBN.add(itemsTax, shippingTax)),
   }
+}
+
+/**
+ * For an order with returned units: their value, and what they add to gross, discounts and tax (the engine's figures
+ * without the returned quantities). Reports count them as sold up to the amount refunded (returnedAddBack).
+ */
+function returnedFigures(order: any) {
+  const value = returnedValue({ items: order.items.map((i: any) => ({
+    is_tax_inclusive: i.is_tax_inclusive, quantity: MathBN.convert(i.raw_quantity), unit_price: MathBN.convert(i.raw_unit_price),
+    tax_lines: i.tax_lines.map((t: any) => ({ rate: MathBN.convert(t.raw_rate) })),
+    adjustments: i.adjustments.map((a: any) => ({ amount: MathBN.convert(a.raw_amount), is_tax_inclusive: a.is_tax_inclusive })),
+    detail: { return_received_quantity: i.detail.raw_return_received_quantity?.value ?? i.detail.raw_return_received_quantity ?? 0, return_dismissed_quantity: i.detail.raw_return_dismissed_quantity?.value ?? i.detail.raw_return_dismissed_quantity ?? 0 },
+  })) })
+  if (!gt(value, 0)) return undefined
+  const sold = engineFigures(order)
+  const all = engineFigures({ ...order, items: order.items.map((i: any) => ({ ...i, detail: {} })) })
+  return { value, gross: sub(all.item_subtotal, sold.item_subtotal), discounts: sub(all.discount_total, sold.discount_total), tax: sub(all.tax_total, sold.tax_total) }
 }
 
 /** The figures the reports take from a decorated order (or from {} when the order was not found). */
@@ -382,16 +401,17 @@ async function orderMoney(c: C, chunk: string[]): Promise<Map<string, OrderMoney
           adjustments: (smAdjBy.get(`${r.id}:${r.version}`) ?? []).map((a: any) => ({ raw_amount: a.raw_amount })),
         })),
       }
+      const back = returnedFigures(order)
       const sm = sumBy.get(o.id)?.[0]?.totals
       if (sm && sm.original_order_total !== undefined && sm.paid_total !== undefined && sm.refunded_total !== undefined) {
         // Usual case: the summary gives total, paid and refunded, so only four figures need computing.
         transformPropertiesToBigNumber(sm)
-        out.set(o.id, moneyOf({ summary: sm, ...engineFigures(order) }))
+        out.set(o.id, { ...moneyOf({ summary: sm, ...engineFigures(order) }), back })
       } else {
         // No (complete) summary: the reports fall back to computed order totals, so run the whole engine.
         if (sm) order.summary = sm
         decorateCartTotals(order)
-        out.set(o.id, moneyOf(order))
+        out.set(o.id, { ...moneyOf(order), back })
       }
     }
   }
@@ -445,18 +465,22 @@ function orderSaleRows(c: C, f: Filters): Promise<SaleRow[]> {
       for (const o of chunk) {
         await tick()
         const t = tenantOf.get(o.tenant_id) ?? {}
-        const { total, paid0, ref0, gross, discounts, shipping, tax } = money.get(o.id) ?? moneyOf({})
+        const { total, paid0, ref0, gross, discounts, shipping, tax, back } = money.get(o.id) ?? moneyOf({})
         const provider = (o.providers[0] ?? o.session_providers[0]) as string | undefined
         const sandbox = [...o.providers, ...o.session_providers].some(isSandboxProvider) || isTestBusiness({ handle: t.handle, settings: t.settings })
-        const rev = reversals.get(o.id) ?? 0
-        const paid = rev ? MathBN.sub(paid0, rev) : paid0, refunded = rev ? MathBN.sub(ref0, rev) : ref0
+        const rev = reversals.get(o.id)
+        const hasRev = rev !== undefined && !MathBN.eq(rev, 0)
+        const paid = hasRev ? MathBN.sub(paid0, rev!) : paid0, refunded = hasRev ? MathBN.sub(ref0, rev!) : ref0
+        // Returned goods count as sold up to the amount refunded; what is still owed stays the current total.
+        const added = back ? returnedAddBack(back.value, refunded) : 0
+        const share = (x: any) => (back ? MathBN.div(MathBN.mult(x, added), back.value) : 0)
         rows.push({
           kind: "order", id: o.id, reference: `#${o.display_id}`, created_at: new Date(o.created_at), tenant_id: o.tenant_id, handle: t.handle, business: t.name,
           channel: devices.has(o.sales_channel_id) ? "vending" : t.mode === "marketplace" ? "marketplace" : "website",
           currency_code: o.currency_code, environment: sandbox ? "sandbox" : "production", payment_method: o.offline_method ?? methodOf(provider),
           payment_status: gt(refunded, 0) ? (MathBN.gte(refunded, paid) ? "refunded" : "partially_refunded") : !gt(paid, 0) ? "not_paid" : MathBN.gte(paid, total) ? "paid" : "partially_paid",
           canceled: o.status === "canceled",
-          gross, discounts, refunds: refunded, shipping, tax, total, paid,
+          gross: add(gross, share(back?.gross)), discounts: add(discounts, share(back?.discounts)), refunds: refunded, shipping, tax: add(tax, share(back?.tax)), total, paid,
         })
       }
     }
@@ -508,14 +532,15 @@ async function aggregate(rows: SaleRow[]) {
   const by = new Map<string, Agg>()
   for (const r of rows) {
     await tick()
-    const a = by.get(r.currency_code) ?? { currency_code: r.currency_code, orders: 0, reservations: 0, canceled: 0, gross: 0, discounts: 0, refunds: 0, net: 0, shipping: 0, tax: 0, total: 0, paid: 0, outstanding: 0 }
-    if (r.canceled) { a.canceled++; by.set(r.currency_code, a); continue }
+    const ck = cc_(r.currency_code)
+    const a = by.get(ck) ?? { currency_code: ck, orders: 0, reservations: 0, canceled: 0, gross: 0, discounts: 0, refunds: 0, net: 0, shipping: 0, tax: 0, total: 0, paid: 0, outstanding: 0 }
+    if (r.canceled) { a.canceled++; by.set(ck, a); continue }
     r.kind === "order" ? a.orders++ : a.reservations++
     a.gross = add(a.gross, r.gross); a.discounts = add(a.discounts, r.discounts); a.refunds = add(a.refunds, r.refunds)
     a.shipping = add(a.shipping, r.shipping); a.tax = add(a.tax, r.tax); a.total = add(a.total, r.total); a.paid = add(a.paid, r.paid)
     const due = sub(r.total, r.paid)
     if (gt(due, 0)) a.outstanding = add(a.outstanding, due)
-    by.set(r.currency_code, a)
+    by.set(ck, a)
   }
   return [...by.values()].map((a) => {
     const m = (v: any) => fmtMoney(v, a.currency_code)
@@ -534,7 +559,7 @@ const groupAgg = async (rows: SaleRow[], key: (r: SaleRow) => string, extra?: (r
 }
 
 export const SALES_DEFINITIONS = {
-  gross_sales: "Item prices x quantities before discounts, shipping and tax (orders); service price (reservations).",
+  gross_sales: "Item prices x quantities before discounts, shipping and tax (orders); service price (reservations). Returned goods count only up to the amount refunded.",
   discounts: "Promotion and discount amounts applied to orders.",
   refunds: "Amounts refunded on order payments in the period's orders (may include tax and shipping).",
   net_sales: "gross_sales - discounts - refunds.",
@@ -590,13 +615,22 @@ export function includeCanceledParam(v: unknown): boolean | undefined {
   return v === "true" || v === true ? true : v === "false" || v === false ? false : undefined
 }
 
-/** Transactions behind the same report (same filters), newest first by default. sort: created_at | -created_at | total | -total. */
+/** Row order of the transaction list. Totals of different currencies are not comparable: `total` orders within each currency (currencies in code order). */
+export function transactionOrder(key: string, dir: number) {
+  return (a: Pick<SaleRow, "currency_code" | "total" | "created_at">, b: Pick<SaleRow, "currency_code" | "total" | "created_at">) => {
+    if (key !== "total") return (+a.created_at - +b.created_at) * dir
+    const c = String(a.currency_code).toLowerCase().localeCompare(String(b.currency_code).toLowerCase())
+    return c || (MathBN.gt(a.total, b.total) ? 1 : MathBN.lt(a.total, b.total) ? -1 : 0) * dir
+  }
+}
+
+/** Transactions behind the same report (same filters), newest first by default. sort: created_at | -created_at | total | -total (total: within each currency). */
 export async function salesTransactions(c: C, f: Filters, opts: { includeCanceled?: boolean } = {}) {
   const rows = transactionRows(await salesRows(c, f), f.payment_status, opts.includeCanceled)
   const dir = f.sort?.startsWith("-") ? -1 : 1
   const key = (f.sort ?? "-created_at").replace(/^-/, "")
   if (!["created_at", "total"].includes(key)) throw new FouladError("invalid_input", "sort must be created_at or total (prefix - for descending)")
-  rows.sort((a, b) => (key === "total" ? (MathBN.gt(a.total, b.total) ? 1 : MathBN.lt(a.total, b.total) ? -1 : 0) : +a.created_at - +b.created_at) * (f.sort ? dir : -1))
+  rows.sort(transactionOrder(key, f.sort ? dir : -1))
   const page = rows.slice(f.offset, f.offset + f.limit)
   const m = (v: any, cur: string) => fmtMoney(v, cur)
   return {
@@ -649,7 +683,8 @@ async function shareAgg(rows: any[]) {
   const by = new Map<string, any>()
   for (const r of rows) {
     await tick()
-    const a = by.get(r.currency_code) ?? { currency_code: r.currency_code, shares: 0, reversed_shares: 0, base: 0, sedra: 0, operator: 0, reversed: 0, vendor_gross: 0, vendor_net: 0, pending: 0, payable: 0, settled: 0, rates: new Set<number>() }
+    const ck = cc_(r.currency_code)
+    const a = by.get(ck) ?? { currency_code: ck, shares: 0, reversed_shares: 0, base: 0, sedra: 0, operator: 0, reversed: 0, vendor_gross: 0, vendor_net: 0, pending: 0, payable: 0, settled: 0, rates: new Set<number>() }
     if (r.settlement === "reversed") { a.reversed_shares++; a.reversed = add(a.reversed, r.commission) }
     else {
       a.shares++; a.base = add(a.base, r.subtotal); a.vendor_gross = add(a.vendor_gross, r.subtotal); a.vendor_net = add(a.vendor_net, r.payout)
@@ -657,7 +692,7 @@ async function shareAgg(rows: any[]) {
       a[r.settlement] = add(a[r.settlement], r.payout)
     }
     if (r.commission_rate !== null && r.commission_rate !== undefined) a.rates.add(Number(r.commission_rate))
-    by.set(r.currency_code, a)
+    by.set(ck, a)
   }
   return [...by.values()].map((a) => {
     const m = (v: any) => fmtMoney(v, a.currency_code)
@@ -733,6 +768,10 @@ export const SUBSCRIPTION_DEFINITIONS = {
   environment: "production = live billing (none yet: live billing is not activated). sandbox = test invoices; never Sedra revenue.",
 }
 
+export const BILLING_ACCOUNTS_MAX = 5000
+export const BILLING_INVOICES_MAX = 10000
+const billingTooLarge = () => new FouladError("report_window_too_large", "There are too many billing records to report completely.", { reason: "report_window_too_large" })
+
 export function subscriptionsReport(c: C, f: Filters) {
   return once(f, `subscriptions:${filterKey(f)}`, () => buildSubscriptionsReport(c, f))
 }
@@ -740,7 +779,9 @@ export function subscriptionsReport(c: C, f: Filters) {
 async function buildSubscriptionsReport(c: C, f: Filters) {
   const mode = f.environment === "sandbox" ? "sandbox" : "live"
   const svc = c.resolve(BILLING_MODULE)
-  const [plans, accountsAll] = await Promise.all([c.resolve(BUSINESS_MODULE).listPlans({}, { take: 500 }), svc.listBillingAccounts({ mode }, { take: 5000 })])
+  const [plans, accountsAll] = await Promise.all([c.resolve(BUSINESS_MODULE).listPlans({}, { take: 500 }), svc.listBillingAccounts({ mode }, { take: BILLING_ACCOUNTS_MAX + 1 })])
+  // Never revenue computed from part of the accounts or invoices.
+  if (accountsAll.length > BILLING_ACCOUNTS_MAX) throw billingTooLarge()
   // Only the businesses that have a billing account matter here (test flag, plan code): load those, not every business.
   const accountTenantIds = [...new Set<string>(accountsAll.map((a: any) => a.tenant_id))]
   const tenants = accountTenantIds.length ? await c.resolve(TENANT_MODULE).listTenants({ id: accountTenantIds }, { take: accountTenantIds.length, select: ["id", "handle", "name", "settings"] }) : []
@@ -756,18 +797,19 @@ async function buildSubscriptionsReport(c: C, f: Filters) {
   for (const a of accounts.filter((x: any) => ["active", "past_due"].includes(x.status))) {
     const p = planOf(a.plan_code)
     const monthly = a.cycle === "yearly" ? (priceOf(p, "yearly", a.currency_code) ? MathBN.div(priceOf(p, "yearly", a.currency_code)!, 12) : null) : priceOf(p, "monthly", a.currency_code)
-    if (monthly) mrr.set(a.currency_code, add(mrr.get(a.currency_code), monthly))
+    if (monthly) mrr.set(cc_(a.currency_code), add(mrr.get(cc_(a.currency_code)), monthly))
   }
   // Only the invoices of the selected accounts are read (filtered in the database, not after loading every invoice).
   const accountIds = new Set<string>(accounts.map((a: any) => a.tenant_id))
-  const invoices = (accountIds.size ? await svc.listBillingInvoices({ mode, tenant_id: [...accountIds], ...(f.currency ? { currency_code: f.currency } : {}) }, { take: 10000 }) : [])
+  const invoices = (accountIds.size ? await svc.listBillingInvoices({ mode, tenant_id: [...accountIds], ...(f.currency ? { currency_code: f.currency } : {}) }, { take: BILLING_INVOICES_MAX + 1 }) : [])
     .filter((i: any) => (!f.tenantId || i.tenant_id === f.tenantId) && (!f.currency || i.currency_code === f.currency) && accountIds.has(i.tenant_id))
+  if (invoices.length > BILLING_INVOICES_MAX) throw billingTooLarge()
   const inPeriod = (d: any) => d && new Date(d) >= f.from && new Date(d) < f.to
   const invFilter = (i: any) => !f.invoice_status || i.status === f.invoice_status
   const money = (rows: any[], pick: (i: any) => any = (i) => i.total) => {
     const m = new Map<string, any>()
-    for (const i of rows) m.set(i.currency_code, add(m.get(i.currency_code), pick(i)))
-    return [...m.entries()].map(([cur, v]) => ({ currency_code: cur, count: rows.filter((r) => r.currency_code === cur).length, amount: fmtMoney(v, cur) }))
+    for (const i of rows) m.set(cc_(i.currency_code), add(m.get(cc_(i.currency_code)), pick(i)))
+    return [...m.entries()].map(([cur, v]) => ({ currency_code: cur, count: rows.filter((r) => cc_(r.currency_code) === cur).length, amount: fmtMoney(v, cur) }))
   }
   const recognized = new Map<string, any>()
   for (const i of invoices.filter((x: any) => x.status === "paid")) {
@@ -776,15 +818,23 @@ async function buildSubscriptionsReport(c: C, f: Filters) {
     const s = new Date(line.service_start), e = new Date(line.service_end)
     const os = Math.max(+s, +f.from), oe = Math.min(+e, +f.to)
     if (oe <= os) continue
-    recognized.set(i.currency_code, add(recognized.get(i.currency_code), MathBN.div(MathBN.mult(i.total, oe - os), +e - +s)))
+    recognized.set(cc_(i.currency_code), add(recognized.get(cc_(i.currency_code)), MathBN.div(MathBN.mult(i.total, oe - os), +e - +s)))
   }
-  const { rows: ledger } = await pg(c).raw(
+  const { rows: stored } = await pg(c).raw(
     `select currency_code, kind, sum(amount::numeric)::text as amount from foulad_billing_ledger where deleted_at is null and mode = ? and occurred_at >= ? and occurred_at < ? ${f.tenantId ? "and tenant_id = ?" : ""} group by 1, 2`,
     [mode, f.from.toISOString(), f.to.toISOString(), ...(f.tenantId ? [f.tenantId] : [])])
+  // One row per currency and kind: the same code stored in two cases must not add an overpayment to two refund rows.
+  const merged = new Map<string, any>()
+  for (const l of stored) {
+    const k = `${cc_(l.currency_code)}|${l.kind}`
+    merged.set(k, { currency_code: cc_(l.currency_code), kind: l.kind, amount: add(merged.get(k)?.amount, l.amount) })
+  }
+  const ledger = [...merged.values()]
   const collected = new Map<string, any>()
   // Ledger amounts are signed (refunds are stored negative, an overpayment receipt positive and reversed by its refund), so cash collected is their sum.
-  for (const l of ledger) collected.set(l.currency_code, add(collected.get(l.currency_code), l.amount))
-  const overpaid = new Map<string, any>(ledger.filter((l: any) => l.kind === "overpayment").map((l: any) => [l.currency_code, l.amount]))
+  for (const l of ledger) collected.set(cc_(l.currency_code), add(collected.get(cc_(l.currency_code)), l.amount))
+  const overpaid = new Map<string, any>()
+  for (const l of ledger.filter((x: any) => x.kind === "overpayment")) overpaid.set(cc_(l.currency_code), add(overpaid.get(cc_(l.currency_code)), l.amount))
   const activeAtStart = accounts.filter((a: any) => a.activated_at && new Date(a.activated_at) < f.from && (!a.cancelled_at || new Date(a.cancelled_at) >= f.from)).length
   const cancelledIn = accounts.filter((a: any) => inPeriod(a.cancelled_at)).length
   const soon = new Date(Date.now() + 30 * 864e5)
@@ -813,7 +863,7 @@ async function buildSubscriptionsReport(c: C, f: Filters) {
       collected: [...collected.entries()].map(([cur, v]) => ({ currency_code: cur, amount: fmtMoney(v, cur) })),
       recognized: [...recognized.entries()].map(([cur, v]) => ({ currency_code: cur, amount: fmtMoney(v, cur) })),
       // An overpayment (a duplicate or void-invoice charge) is received and returned in full: its receipt cancels its refund here, so a returned overpayment is not a revenue refund.
-      refunds_and_credits: ledger.filter((l: any) => ["refund", "credit"].includes(l.kind)).map((l: any) => ({ currency_code: l.currency_code, kind: l.kind, amount: fmtMoney(l.kind === "refund" ? add(l.amount, overpaid.get(l.currency_code)) : l.amount, l.currency_code) })),
+      refunds_and_credits: ledger.filter((l: any) => ["refund", "credit"].includes(l.kind)).map((l: any) => ({ currency_code: cc_(l.currency_code), kind: l.kind, amount: fmtMoney(l.kind === "refund" ? add(l.amount, overpaid.get(cc_(l.currency_code))) : l.amount, cc_(l.currency_code)) })),
     },
     definitions: SUBSCRIPTION_DEFINITIONS,
   }

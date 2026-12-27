@@ -29,8 +29,9 @@ export const PERMISSIONS = {
   "support.reply": { default_min_role: "operator", label: { en: "Reply to support conversations", ar: "الرد على محادثات الدعم" }, description: "Reply, add internal notes, take a conversation and send attachments (Helpdesk)." },
   "support.manage": { default_min_role: "manager", label: { en: "Manage support conversations", ar: "إدارة محادثات الدعم" }, description: "Assign conversations and change their status, priority and category, close and reopen them (Helpdesk)." },
   "customers.manage": { default_min_role: "manager", label: { en: "Manage customer records", ar: "إدارة سجلات العملاء" }, description: "Edit private customer notes, correct the name, email and phone of customers this business created itself, withdraw marketing consent and block or unblock a customer for this business." },
+  "customers.notes": { default_min_role: "manager", inherits: "customers.manage", label: { en: "Edit customer notes", ar: "تعديل ملاحظات العملاء" }, description: "Edit the business's private notes about a customer. Follows Manage customer records unless granted or withdrawn on its own." },
   "vat.manage": { default_min_role: "manager", label: { en: "Manage VAT returns", ar: "إدارة إقرارات ضريبة القيمة المضافة" }, description: "Prepare VAT returns from the accounting ledger when available. Reading the VAT report needs only the reports role." },
-} as const satisfies Record<string, { default_min_role: Role; label: { en: string; ar: string }; description: string }>
+} as const satisfies Record<string, { default_min_role: Role; inherits?: string; label: { en: string; ar: string }; description: string }>
 
 export type PermissionKey = keyof typeof PERMISSIONS
 export const PERMISSION_KEYS = Object.keys(PERMISSIONS) as PermissionKey[]
@@ -39,6 +40,12 @@ type TenantLike = { id: string; settings?: any }
 const overridesOf = (t: TenantLike): Record<string, Record<string, boolean>> => {
   const s = typeof t.settings === "string" ? JSON.parse(t.settings) : t.settings
   return (s?.permission_overrides ?? {}) as Record<string, Record<string, boolean>>
+}
+
+/** A person's explicit grant or withdrawal; a permission with `inherits` follows that one's until set itself. */
+const overrideFor = (o: Record<string, Record<string, boolean>>, key: PermissionKey, userId: string): boolean | undefined => {
+  const parent = (PERMISSIONS[key] as { inherits?: PermissionKey }).inherits
+  return o[key]?.[userId] ?? (parent ? o[parent]?.[userId] : undefined)
 }
 
 /** Effective permission for a role plus an optional per-user override. */
@@ -55,13 +62,13 @@ export function hasPermission(actor: Actor, t: TenantLike, key: PermissionKey) {
   // Act as Business: the manager role's defaults for this business and nothing more (no per-person grants or withdrawals).
   // Financial permissions are never held while acting (act-as-audit.ts).
   if (isActingIn(actor, t.id)) return !(ACT_AS_DENIED_PERMISSIONS as readonly string[]).includes(key) && permissionFor(role, undefined, key)
-  return permissionFor(role, overridesOf(t)[key]?.[actor.id], key)
+  return permissionFor(role, overrideFor(overridesOf(t), key, actor.id), key)
 }
 
 /** Permissions of each member (for the team screen). */
 export function memberPermissions(t: TenantLike, userId: string, role: Role) {
   const o = overridesOf(t)
-  return Object.fromEntries(PERMISSION_KEYS.map((k) => [k, { allowed: permissionFor(role, o[k]?.[userId], k), source: role === "owner" ? "owner" : o[k]?.[userId] !== undefined ? "granted_or_revoked" : "role_default" }]))
+  return Object.fromEntries(PERMISSION_KEYS.map((k) => [k, { allowed: permissionFor(role, overrideFor(o, k, userId), k), source: role === "owner" ? "owner" : overrideFor(o, k, userId) !== undefined ? "granted_or_revoked" : "role_default" }]))
 }
 
 /**

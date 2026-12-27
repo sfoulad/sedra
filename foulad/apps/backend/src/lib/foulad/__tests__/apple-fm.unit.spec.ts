@@ -304,10 +304,11 @@ describe("validate_draft", () => {
     const p = await assistedPatch(c, "ten_qa", { patch: heroPatch(), assisted_by: "on_device" })
     expect((p as any).home.sections[0].image_url).toBe(MEDIA.url)
     await expect(assistedPatch(c, "ten_qa", { patch: { announcement: { en: "<script>x</script>" } }, assisted_by: "on_device" })).rejects.toMatchObject({ code: "invalid_input", details: { reason: "draft_validation_failed" } })
-    // People and templates keep today's behaviour (no extra validation step).
+    // Security review WS-01: the same validation for EVERY value (or absence) of assisted_by; nothing is skipped by declaring "manual".
     const raw = { announcement: { en: "<b>x</b>" } }
-    expect(await assistedPatch(c, "ten_qa", { patch: raw, assisted_by: "manual" })).toBe(raw)
-    expect(await assistedPatch(c, "ten_qa", { patch: raw })).toBe(raw)
+    for (const assisted_by of [undefined, "manual", "template", "cloud"] as const) await expect(assistedPatch(c, "ten_qa", { patch: raw, assisted_by })).rejects.toMatchObject({ code: "invalid_input", details: { reason: "draft_validation_failed" } })
+    // A legitimate manual change still passes (and comes back normalized).
+    expect(((await assistedPatch(c, "ten_qa", { patch: { announcement: { en: "Open late" } } })) as any).announcement).toEqual({ en: "Open late" })
   })
 })
 
@@ -480,9 +481,12 @@ describe("website editing contract (owner decisions 2026-12-02)", () => {
     const r = await validateDraft(c, "ten_qa", { patch: bad, assisted_by: ai })
     expect(r.valid).toBe(false)
     expect(r.issues.map((i) => i.code)).toContain("contrast_insufficient")
-    const p = await validateDraft(c, "ten_qa", { patch: { branding: { ...baseDraft().branding, colors: { ...baseDraft().branding.colors, text: "#CCCCCC" } } }, assisted_by: "manual" })
+    const person = (text: string) => validateDraft(c, "ten_qa", { patch: { branding: { ...baseDraft().branding, colors: { ...baseDraft().branding.colors, text } } }, assisted_by: "manual" })
+    const p = await person("#868686")
     expect(p.valid).toBe(true)
     expect(p.warnings.map((w) => w.code)).toContain("contrast_insufficient")
+    // Text that cannot be read at all is refused for people too.
+    expect((await person("#CCCCCC")).issues.map((i) => i.code)).toContain("contrast_insufficient")
   })
   it("an external navigation link is an error for AI; store paths and own domains pass", async () => {
     const { c } = container()
