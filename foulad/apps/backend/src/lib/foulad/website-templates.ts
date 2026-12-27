@@ -1,6 +1,7 @@
 import { Modules } from "@medusajs/framework/utils"
 import { imageUrlIssues } from "./apple-fm/resolve"
 import { TENANT_MODULE } from "../../modules/tenant"
+import { WEBSITE_MODULE } from "../../modules/website"
 import { assertThemeSelectable, DEFAULT_THEME_ID, draftRevision, getSite, SiteConfig, themeOf, THEMES, updateDraft, type SiteConfigT } from "./website"
 import { tenantCategoryIds, scopedProductIds } from "./scope"
 import { listOptions } from "./capabilities/delivery"

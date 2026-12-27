@@ -21,7 +21,6 @@ const DESTRUCTIVE = /(^|[._])(delete|remove|cancel|unpublish|publish|rollback|di
 /** Destructive-named writes that an assistant may run directly (reversible, draft-only or low impact), reviewed 2026-12-25. */
 const DIRECT_DESTRUCTIVE_ALLOWED = [
   "inventory.levels.bulk_set", // previewable with dry_run; stock counts, audited
-  "website.discard_draft", "website.schedule.cancel", // drafts and schedules only; publishing is an approval
   "marketplace.vendors.set_status", "bookings.exceptions.remove", "bookings.no_show", "participation.listings.unpublish",
   "media.delete", "calendar.events.delete", "support.drafts.discard",
 ]

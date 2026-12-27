@@ -147,13 +147,13 @@ A report total is either EXACT over the whole period or it is declared INCOMPLET
 - **Exact (business seats).** `reports.sales_summary`, `reports.compare_businesses`, `reports.daily_briefing`, the admin overview, `marketplace.payouts.summary`
   and `marketplace.vendors.list` aggregate in the database over the whole period: per-currency sums, counts, by-day and top-products groups, with exact
   numeric arithmetic. No order rows are read, so there is no row cap: 999, 1,000, 1,001 or 10,000 orders give the same exact sums. Cost is bounded by indexed
-  filters (sales channels of the business, `created_at` window), a fixed number of statements (sales summary 4, one window of the briefing 1, best sellers 1,
+  filters (sales channels of the business, `created_at` window), a fixed number of statements (sales summary 4, plus 1 probe for returned goods and, only when some exist, 3 more bounded by RETURNED_ORDERS_CAP, one window of the briefing 1, best sellers 1,
   payouts 1, vendors 1) in one transaction with `set local statement_timeout = 20000`. A statement timeout is a refusal (`report_window_too_large`, HTTP 422,
   `details.reason`): choose a shorter period. It is never a partial answer. Top products are limited to 10 per currency (a displayed list, not a total).
 - **Completeness field.** Additive and typed: `completeness: "complete" | "incomplete"` on `reports.sales_summary`, each `reports.compare_businesses` business,
   `reports.daily_briefing`, `marketplace.payouts.summary` and each `marketplace.vendors.list` row. `truncated` stays for compatibility and now means exactly
   "the figures are incomplete" (`truncated === (completeness === "incomplete")`). When incomplete: `completeness_reason` (`order_totals_unavailable`,
-  `invalid_amounts`, `row_cap`), `covered: { orders, row_cap? }` and EVERY money, percentage and average field is `null` (top level and per currency); what was
+  `invalid_amounts`, `row_cap`, `returned_orders_cap`), `covered: { orders, row_cap? }` and EVERY money, percentage and average field is `null` (top level and per currency); what was
   read is only in clearly labelled `partial: true`, `partial_revenue`, `partial_refunded`, `partial_net_revenue`, `partial_average_order_value`,
   `partial_by_day`, `partial_top_products` (briefing: `partial_revenue`). Order counts remain counts.
 - **What is incomplete.** (1) A vendor seat: its figures come from per-order shares, read newest first under `SEDRA_REPORT_ROW_CAP` (default 1000 per currency);

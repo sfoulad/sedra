@@ -128,22 +128,25 @@ describe("business reports are exact SQL aggregates: a fixed number of bounded s
     const s = String(sql)
     if (/statement_timeout/.test(s)) return { rows: [] }
     if (/from "order" o left join lateral/.test(s) && /filter \(where o\.status = 'canceled'\)/.test(s)) return { rows: over.orders ?? [{ currency_code: "bhd", orders: 10000, canceled: 3, revenue: "12345.678", missing: 0 }, { currency_code: "usd", orders: 4, canceled: 0, revenue: "10.05", missing: 0 }] }
+    if (/raw_return_received_quantity/.test(s)) return { rows: over.returned ?? [] }
     if (/payment_collection pc/.test(s)) return { rows: over.refunds ?? [{ currency_code: "bhd", refunded: "1.001" }] }
     if (/to_char/.test(s)) return { rows: over.days ?? [{ currency_code: "bhd", day: "2026-12-02", orders: 10000, revenue: "12345.678" }, { currency_code: "usd", day: "2026-12-02", orders: 4, revenue: "10.05" }] }
     if (/row_number\(\)/.test(s)) return { rows: over.products ?? [{ currency_code: "bhd", title: "Tea", units: "20000", revenue: "100.000" }] }
     return { rows: [] }
   }
-  it("reports.sales_summary: 4 aggregate statements in one timed transaction, no order is read, totals exact and complete", async () => {
+  it("reports.sales_summary: 4 aggregate statements plus one bounded returned-goods probe in one timed transaction, no order is read, totals exact and complete", async () => {
     const { ctx, raw } = mkCtx([])
     raw.mockImplementation(async (sql: string) => plan()(sql) as any)
     const r = await run("reports.sales_summary", ctx, { from: "1970-01-01T00:00:00.000Z" })
     expect(list).not.toHaveBeenCalled()
     const sqls = raw.mock.calls.map((c) => String(c[0]))
-    expect(sqls).toHaveLength(6)
+    expect(sqls).toHaveLength(7)
     expect(sqls[0]).toBe("set transaction isolation level repeatable read read only")
     expect(sqls[1]).toMatch(/set local statement_timeout = 20000/)
     for (const q of sqls.slice(2)) { expect(q).toMatch(/o\.sales_channel_id = any\(\?\)/); expect(q).toMatch(/o\.created_at >= \? and o\.created_at <= \?/); expect(q).not.toMatch(/limit 10000|select \*/) }
     expect(sqls[5]).toMatch(/rn <= 10/)
+    // Returned goods: only orders that have returned units, bounded (no returned units here, so no item/tax/adjustment statements follow).
+    expect(sqls[6]).toMatch(/raw_return_received_quantity/); expect(sqls[6]).toMatch(/limit 2001/)
     expect(r).toMatchObject({ completeness: "complete", truncated: false, mixed_currency: true, revenue: null, orders: 10004, canceled_orders: 3 })
     const by = (c: string) => r.currencies.find((x: any) => x.currency_code === c)
     expect(by("bhd")).toMatchObject({ orders: 10000, revenue: "12345.678", refunded: "1.001", net_revenue: "12344.677", average_order_value: "1.235", canceled_orders: 3 })

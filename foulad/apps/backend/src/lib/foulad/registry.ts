@@ -85,6 +85,12 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   returnsUntrustedContent?: boolean
   /** Side-effect-free description of what the call would do (dry-run / approval preview). */
   preview?: (ctx: CapabilityContext, input: z.infer<I>) => Promise<unknown>
+  /**
+   * Binds an approval to what the approver saw: called once when a proposal is stored, it returns the input that is saved
+   * with the approval and replayed at execution (for example website.publish records the draft revision and hash).
+   * It may refuse the proposal (a stale if_revision). Absent = the input is stored as sent.
+   */
+  bindProposal?: (ctx: CapabilityContext, input: z.infer<I>) => Promise<z.infer<I>>
   handler: (ctx: CapabilityContext, input: z.infer<I>) => Promise<unknown>
   /**
    * Runs when a person rejects an approval request for this capability, before the request is marked rejected (for

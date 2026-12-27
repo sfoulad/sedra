@@ -6,6 +6,7 @@ import { TENANT_MODULE } from "../../../modules/tenant"
 import { MERCHANT_PAYMENTS_MODULE } from "../../../modules/merchant-payments"
 import { buildDashboard } from "../dashboard"
 import { commissionsReport, merchantMarketplaceSales, parseFilters, periodView, reportMaxOrders, salesReport, salesTransactions } from "../reporting"
+import { rankProducts } from "../currency-reports"
 import { findOrderIds } from "../order-queries"
 import { vendorOrderShares } from "../scope"
 import { reconcile } from "../reconciliation"
@@ -123,12 +124,13 @@ export async function productPerformance(ctx: any, from: Date, to: Date, limit: 
     return by
   })
   const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.format(r.currency_code)), orders: r.orders.size, ...(r.revenue.invalid ? { invalid_amounts: r.revenue.invalid } : {}) }))
-  rows.sort((a, b) => (sort === "units" ? b.units - a.units : b.revenue - a.revenue))
+  // Ranked within each currency (amounts of different currencies are never compared); the limit is shared between currencies.
+  const ranked = rankProducts(rows, sort, limit)
   // An amount that could not be read: no ranking and no figures are given as final (never "complete" with values left out).
   if (rows.some((r: any) => r.invalid_amounts)) {
-    return { orders_considered: ids.length, products: [] as any[], partial_products: rows.slice(0, limit).map(({ revenue, ...r }: any) => ({ ...r, partial_revenue: revenue })), completeness: "incomplete", completeness_reason: "invalid_amounts", truncated: true }
+    return { orders_considered: ids.length, products: [] as any[], partial_products: ranked.map(({ revenue, ...r }: any) => ({ ...r, partial_revenue: revenue })), completeness: "incomplete", completeness_reason: "invalid_amounts", truncated: true }
   }
-  return { orders_considered: ids.length, products: rows.slice(0, limit), completeness: "complete", truncated: false }
+  return { orders_considered: ids.length, products: ranked, completeness: "complete", truncated: false }
 }
 
 /** website.status (also read by the campaign-opportunity job for readiness). */
@@ -204,7 +206,7 @@ defineCapability({
 defineCapability({
   name: "reports.product_performance",
   title: "Product performance",
-  description: "Best-selling products for a period by revenue or units, per currency, from real orders (cancelled and sandbox orders excluded).",
+  description: "Best-selling products for a period by revenue or units, per currency, from real orders (cancelled and sandbox orders excluded). A revenue ranking is made within each currency (limit bounds the whole list, shared between currencies); amounts in different currencies are never compared.",
   action: "read", scope: "reports:read", minRole: "viewer", tenantScoped: true, returnsUntrustedContent: true,
   input: z.object({ period: Period.optional(), from: iso.optional(), to: iso.optional(), sort: z.enum(["revenue", "units"]).default("revenue"), limit: z.number().int().min(1).max(100).default(20) }).strict(),
   handler: async (ctx, i) => {
