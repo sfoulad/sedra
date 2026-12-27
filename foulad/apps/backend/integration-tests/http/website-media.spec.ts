@@ -3,7 +3,9 @@ import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { issueSession } from "../../src/lib/foulad/app-auth"
 import { getSite, publish, updateDraft, draftRevision } from "../../src/lib/foulad/website"
-import * as publicFetch from "../../src/lib/foulad/public-fetch"
+import dns from "dns/promises"
+import https from "https"
+import { EventEmitter } from "events"
 import { storedMedia } from "../../src/lib/foulad/website-media"
 import { generateSecret } from "../../src/lib/foulad/keys"
 import { TENANT_MODULE } from "../../src/modules/tenant"
@@ -25,7 +27,7 @@ medusaIntegrationTestRunner({
   testSuite: ({ api, getContainer }) => {
     describe("Website Studio artwork", () => {
       const ctx: Record<string, any> = {}
-      let fetchSpy: jest.SpyInstance | undefined
+      let netSpies: jest.SpyInstance[] = []
       const realRead = storedMedia.read
       const realFetch = global.fetch
       // Stored files get their production form (https on the media host) instead of the local disk's http address.
@@ -40,8 +42,25 @@ medusaIntegrationTestRunner({
       }
       const attach = async (color: string, o: { tenant?: string; as?: string } = {}) => {
         const body = await png(color)
-        fetchSpy?.mockRestore()
-        fetchSpy = jest.spyOn(publicFetch, "fetchPublicHttps").mockResolvedValue({ body, final_url: "https://files.example/chat.png", content_type: "image/png" })
+        // The guarded download resolves a public address and connects through https.request; both are answered here, so no network is used.
+        netSpies.forEach((x) => x.mockRestore())
+        netSpies = [
+          jest.spyOn(dns, "lookup").mockResolvedValue([{ address: "93.184.216.34", family: 4 }] as any),
+          jest.spyOn(https, "request").mockImplementation(((_o: any, cb: any) => {
+            const req: any = new EventEmitter()
+            req.setTimeout = () => req
+            req.destroy = () => undefined
+            req.end = () => {
+              const res: any = new EventEmitter()
+              res.statusCode = 200
+              res.headers = { "content-type": "image/png", "content-length": String(body.length) }
+              res.destroy = () => undefined
+              cb(res)
+              setImmediate(() => { res.emit("data", body); res.emit("end") })
+            }
+            return req
+          }) as any),
+        ]
         const r = await call("media.import_attachment", { file: { download_url: "https://files.example/chat.png", file_id: "file_1", mime_type: "image/png", file_name: "art.png" }, ai_generated: true }, o)
         if (r.data?.data?.asset) stored[r.data.data.asset.url] = body
         return r
@@ -80,7 +99,7 @@ medusaIntegrationTestRunner({
         global.fetch = (async (input: any, init?: any) => (String(input).startsWith(ingest.MEDIA_INGEST_URL) ? new Response("ok") : realFetch(input, init))) as typeof fetch
       })
       afterEach(() => {
-        fetchSpy?.mockRestore(); fetchSpy = undefined; storedMedia.read = realRead; global.fetch = realFetch
+        netSpies.forEach((x) => x.mockRestore()); netSpies = []; storedMedia.read = realRead; global.fetch = realFetch
         for (const k of [...Object.keys(ingest), "WEBSITE_STUDIO_QA_BUSINESSES"]) delete process.env[k]
       })
 
