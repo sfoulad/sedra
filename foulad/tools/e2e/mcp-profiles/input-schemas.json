@@ -1370,6 +1370,18 @@
    "note": {
     "type": "string",
     "maxLength": 200
+   },
+   "if_revision": {
+    "type": "string",
+    "maxLength": 32
+   },
+   "if_content_sha256": {
+    "type": "string",
+    "pattern": "^[0-9a-f]{64}$"
+   },
+   "if_theme_id": {
+    "type": "string",
+    "maxLength": 40
    }
   },
   "additionalProperties": false
@@ -1386,7 +1398,13 @@
  },
  "website.republish": {
   "type": "object",
-  "properties": {},
+  "properties": {
+   "if_published_version": {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 9007199254740991
+   }
+  },
   "additionalProperties": false
  },
  "website.preview_link": {
@@ -1460,7 +1478,12 @@
  },
  "website.discard_draft": {
   "type": "object",
-  "properties": {},
+  "properties": {
+   "if_revision": {
+    "type": "string",
+    "maxLength": 32
+   }
+  },
   "additionalProperties": false
  },
  "website.themes.favourite": {
@@ -1505,7 +1528,12 @@
  },
  "website.schedule.cancel": {
   "type": "object",
-  "properties": {},
+  "properties": {
+   "if_revision": {
+    "type": "string",
+    "maxLength": 32
+   }
+  },
   "additionalProperties": false
  },
  "promotions.create": {
@@ -6939,6 +6967,10 @@
     "type": "string",
     "minLength": 3,
     "maxLength": 64
+   },
+   "if_revision": {
+    "type": "string",
+    "maxLength": 32
    }
   },
   "required": [

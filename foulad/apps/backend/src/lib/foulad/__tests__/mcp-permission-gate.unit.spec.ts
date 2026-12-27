@@ -105,6 +105,8 @@ const APPROVAL_CLASSES = {
     subscription.change
   `),
   part: words(`
+    website.discard_draft
+    website.schedule.cancel
     bookings.services.upsert
     business.profile.update
     calendar.preferences.set
@@ -200,10 +202,8 @@ const APPROVAL_CLASSES = {
     support.messages.update
     support.settings.set
     website.apply_template website.design.update
-    website.discard_draft
     website.editor.apply
     website.preview_link
-    website.schedule.cancel
     website.update_draft
   `),
 }
