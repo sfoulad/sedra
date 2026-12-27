@@ -1,0 +1,18 @@
+:root{--bg:#fff;--fg:#111;--muted:#555;--line:#ddd;--on:#111;--onfg:#fff;--bad:#b42318}
+:root[data-theme=dark]{--bg:#111;--fg:#f4f4f4;--muted:#b5b5b5;--line:#333;--on:#f4f4f4;--onfg:#111;--bad:#ff8a80}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 Figtree,Tajawal,system-ui,sans-serif}
+#app{padding:12px}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+h1{font-size:16px;margin:0}h2{font-size:14px;margin:12px 0 4px}h3{font-size:13px;margin:8px 0 2px;color:var(--bad)}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+button,select,input,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-height:36px}
+button,select{cursor:pointer}
+button[aria-pressed=true],button[aria-selected=true]{background:var(--on);color:var(--onfg);border-color:var(--on)}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+.bar,.seg{display:flex;flex-wrap:wrap;gap:6px}.bar{margin:8px 0;gap:10px}.seg{gap:2px}
+.muted{color:var(--muted);margin:6px 0}.status{margin:4px 0;word-break:break-all}.status:empty{display:none}.status.error,.fallback{color:var(--bad)}
+.stage{width:100%;overflow:hidden}
+.device{margin:0 auto;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;direction:ltr}
+.device iframe{border:0;transform-origin:top left;display:block}
+.checks ul{margin:0;padding-inline-start:18px}.checks .ok{margin:0}

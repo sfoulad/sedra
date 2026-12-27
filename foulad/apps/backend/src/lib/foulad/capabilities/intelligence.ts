@@ -5,9 +5,10 @@ import { FouladError } from "../errors"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { MERCHANT_PAYMENTS_MODULE } from "../../../modules/merchant-payments"
 import { buildDashboard } from "../dashboard"
-import { commissionsReport, merchantMarketplaceSales, parseFilters, periodView, salesReport, salesTransactions } from "../reporting"
+import { commissionsReport, merchantMarketplaceSales, parseFilters, periodView, reportMaxOrders, salesReport, salesTransactions } from "../reporting"
 import { rankProducts } from "../currency-reports"
 import { findOrderIds } from "../order-queries"
+import { vendorOrderShares } from "../scope"
 import { reconcile } from "../reconciliation"
 import { offsetFrom } from "../paging"
 import { getSite, publicSite, servingContext } from "../website"
@@ -15,10 +16,11 @@ import { domainSummary } from "../domain-status"
 import { availabilityView } from "../website-availability"
 import { WEBSITE_MODULE } from "../../../modules/website"
 import { websiteUrl } from "../website-address"
-import { decimalsOf, isExternalRefund } from "../offline-payments"
 import { pendingExternalRefunds } from "../external-refunds"
 import { withExpenses } from "../expenses"
-import { Sum, fixedMoney } from "../currency-totals"
+import { Sum, fixedMoney, pctChange, sameCurrency } from "../currency-totals"
+import { withReportSlot } from "../sales-aggregates"
+import { compareByCurrency, withAov } from "../currency-reports"
 
 /**
  * Business intelligence and finance for merchants and their AI assistants. Every number comes from the same
@@ -62,44 +64,73 @@ export function periodRange(p: z.infer<typeof Period> | undefined, tz: string, f
   }
 }
 
-const pct = (a: number, b: number) => (b === 0 ? null : Math.round(((a - b) / Math.abs(b)) * 1000) / 10)
-function compareByCurrency(cur: any[], prev: any[]) {
-  return cur.map((c) => {
-    const p = prev.find((x) => x.currency_code === c.currency_code)
-    const n = (o: any, k: string) => (o ? Number(o[k]) : 0)
-    return {
-      currency_code: c.currency_code,
-      total_sales_change_pct: p ? pct(n(c, "total_sales"), n(p, "total_sales")) : null,
-      net_sales_change_pct: p ? pct(n(c, "net_sales"), n(p, "net_sales")) : null,
-      orders_change_pct: p ? pct(c.orders_count, p.orders_count) : null,
-      previous: p ?? null,
+
+const windowTooLarge = () => new FouladError("report_window_too_large", "This period is too large to total; choose a shorter period.", { reason: "report_window_too_large", max_orders: reportMaxOrders() })
+
+/** Every matching order id, or 422 report_window_too_large: product and discount figures never cover only part of a period. */
+export async function allOrderIds(ctx: any, filters: Parameters<typeof findOrderIds>[1]): Promise<string[]> {
+  // A vendor seat's share list is itself bounded: if it was cut, older orders would be missing from the ids.
+  if (ctx.vendorId && (await vendorOrderShares(ctx))?.truncated) throw windowTooLarge()
+  const { ids, count } = await findOrderIds(ctx, filters, reportMaxOrders(), 0)
+  if (count > ids.length) throw windowTooLarge()
+  return ids
+}
+
+/** A cheap fingerprint of what an order report reads (edits bump `version`, cancels change `status`). */
+async function orderStamp(ctx: any, ids: string[]): Promise<string> {
+  if (!ids.length) return ""
+  const { rows } = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+    `select md5(coalesce(string_agg(id || ':' || version || ':' || status, ',' order by id), '')) as stamp from "order" where id = any(?)`, [ids])
+  return String(rows[0]?.stamp ?? "")
+}
+
+/**
+ * Order reports that hydrate every order of a period (product and promotion figures): one per-instance report slot, and one
+ * state of the data. The reads cannot share a database transaction, so the orders are fingerprinted before and after; if they
+ * changed the read is repeated once, and then refused. Figures that mix two states are never returned.
+ */
+export async function readOrdersConsistently<T>(ctx: any, filters: Parameters<typeof findOrderIds>[1], read: (ids: string[]) => Promise<T>): Promise<{ ids: string[]; data: T }> {
+  return withReportSlot(ctx.tenantId, async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ids = await allOrderIds(ctx, filters)
+      const before = await orderStamp(ctx, ids)
+      const data = await read(ids)
+      if ((await orderStamp(ctx, ids)) === before) return { ids, data }
     }
+    throw new FouladError("unavailable", "Orders changed while the report was being built; try again shortly.", { reason: "report_data_changed" })
   })
 }
-const withAov = (rows: any[]) => rows.map((r) => ({ ...r, average_order_value: r.orders_count + r.reservations_count ? (Number(r.total_sales) / (r.orders_count + r.reservations_count)).toFixed(decimalsOf(r.currency_code)) : null }))
 
 /**
  * Best sellers from real orders (reports.product_performance). `environment` is "production" for every report; the
  * campaign-opportunity job (D6) passes "sandbox" only for test businesses, whose orders are all sandbox orders.
  */
 export async function productPerformance(ctx: any, from: Date, to: Date, limit: number, sort: "revenue" | "units", environment: "production" | "sandbox" = "production") {
-  const { ids } = await findOrderIds(ctx, { from: from.toISOString(), to: to.toISOString(), environment }, 2000, 0)
-  const by = new Map<string, any>()
-  const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await q.graph({ entity: "order", fields: ["id", "status", "currency_code", "items.product_id", "items.product_title", "items.title", "items.quantity", "items.total"], filters: { id: ids.slice(i, i + 200) } })
-    for (const o of data as any[]) {
-      if (o.status === "canceled") continue
-      for (const it of o.items ?? []) {
-        const key = `${it.product_id ?? it.title}:${o.currency_code}`
-        const r = by.get(key) ?? { product_id: it.product_id ?? null, title: it.product_title ?? it.title, currency_code: o.currency_code, units: 0, revenue: new Sum(), orders: new Set<string>() }
-        r.units += Number(it.quantity ?? 0); r.revenue.add(it.total); r.orders.add(o.id)
-        by.set(key, r)
+  const { ids, data: by } = await readOrdersConsistently(ctx, { from: from.toISOString(), to: to.toISOString(), environment }, async (ids) => {
+    const by = new Map<string, any>()
+    const q = ctx.container.resolve(ContainerRegistrationKeys.QUERY)
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data } = await q.graph({ entity: "order", fields: ["id", "status", "currency_code", "items.product_id", "items.product_title", "items.title", "items.quantity", "items.total"], filters: { id: ids.slice(i, i + 200) } })
+      for (const o of data as any[]) {
+        if (o.status === "canceled") continue
+        for (const it of o.items ?? []) {
+          const key = `${it.product_id ?? it.title}:${o.currency_code}`
+          const r = by.get(key) ?? { product_id: it.product_id ?? null, title: it.product_title ?? it.title, currency_code: o.currency_code, units: 0, revenue: new Sum(), orders: new Set<string>() }
+          r.units += Number(it.quantity ?? 0); r.revenue.add(it.total); r.orders.add(o.id)
+          by.set(key, r)
+        }
       }
     }
+    return by
+  })
+  const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.format(r.currency_code)), orders: r.orders.size, ...(r.revenue.invalid ? { invalid_amounts: r.revenue.invalid } : {}) }))
+  // Ranked within each currency (amounts of different currencies are never compared); the limit is shared between currencies.
+  const ranked = rankProducts(rows, sort, limit)
+  // An amount that could not be read: no ranking and no figures are given as final (never "complete" with values left out).
+  if (rows.some((r: any) => r.invalid_amounts)) {
+    return { orders_considered: ids.length, products: [] as any[], partial_products: ranked.map(({ revenue, ...r }: any) => ({ ...r, partial_revenue: revenue })), completeness: "incomplete", completeness_reason: "invalid_amounts", truncated: true }
   }
-  const rows = [...by.values()].map((r) => ({ ...r, revenue: Number(r.revenue.format(r.currency_code)), orders: r.orders.size }))
-  return { orders_considered: ids.length, products: rankProducts(rows, sort, limit), truncated: ids.length >= 2000 }
+  return { orders_considered: ids.length, products: ranked, completeness: "complete", truncated: false }
 }
 
 /** website.status (also read by the campaign-opportunity job for readiness). */
@@ -155,13 +186,16 @@ defineCapability({
       const pf = await parseFilters(ctx.container, { from: new Date(r.from.getTime() - len).toISOString(), to: r.from.toISOString(), timezone: tz }, t.id)
       previous = { from: pf.from, to: pf.to, comparison: compareByCurrency(withAov(cur.summary.by_currency), withAov((await salesReport(ctx.container, pf, { breakdowns: false })).summary.by_currency)) }
     }
+    const best = await productPerformance(ctx, r.from, r.to, 5, "revenue")
     return {
       business: { handle: t.handle, name: t.name, currency_code: t.default_currency_code, timezone: tz },
       period: { label: r.label, from: r.from, to: r.to },
       sales: withAov(cur.summary.by_currency), previous_period: previous,
       by_channel: cur.breakdowns?.by_channel ?? [], by_payment_method: cur.breakdowns?.by_payment_method ?? [], by_category: cur.breakdowns?.by_category ?? [],
       expenses: cur.expenses,
-      top_products: (await productPerformance(ctx, r.from, r.to, 5, "revenue")).products,
+      // Empty and declared incomplete when an amount could not be read (never a partial ranking).
+      top_products: best.products,
+      top_products_completeness: best.completeness,
       today: dash.today, counts: dash.counts, attention: dash.attention,
       website: await websiteStatus(ctx.container, t.id),
       is_sedra_revenue: false, definitions: cur.definitions,
@@ -230,25 +264,35 @@ defineCapability({
   handler: async (ctx, i) => {
     const t = await tenantOf(ctx)
     const r = periodRange(i.period, t.timezone ?? "Asia/Bahrain", i.from, i.to)
-    const rows = await ctx.container.resolve(MERCHANT_PAYMENTS_MODULE).listPaymentRecords({ tenant_id: ctx.tenantId, received_at: { $gte: r.from, $lt: r.to } }, { take: 5000 })
+    // Summed by the database over every record of the period. External (provider-portal) refunds are gateway money, not
+    // offline cash (isExternalRefund; see finance.reconciliation).
+    const { rows } = await ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
+      `select method, currency_code, kind, count(*)::int as n,
+              count(*) filter (where confirmed_at is null and reversed_by_id is null)::int as unconfirmed,
+              sum(coalesce((raw_amount->>'value')::numeric, amount))::text as amount
+         from foulad_payment_record
+        where tenant_id = ? and deleted_at is null and received_at >= ? and received_at < ? and coalesce(source, '') not like 'external!_%' escape '!'
+        group by method, currency_code, kind order by method, currency_code, kind`, [ctx.tenantId, r.from.toISOString(), r.to.toISOString()])
     const by = new Map<string, any>()
-    for (const x of rows as any[]) {
-      if (isExternalRefund(x)) continue // provider-portal refunds are gateway money, not offline cash (see finance.reconciliation)
+    for (const x of rows) {
       const k = `${x.method}:${x.currency_code}`
       const a = by.get(k) ?? { method: x.method, currency_code: x.currency_code, payments: 0, refunds: 0, reversals: 0, net_received: 0, records: 0, unconfirmed: 0, _p: new Sum(), _r: new Sum(), _v: new Sum() }
-      const amt = x.amount
-      if (x.kind === "payment") { a._p.add(amt); if (!x.confirmed_at && !x.reversed_by_id) a.unconfirmed++ }
-      else if (x.kind === "refund") a._r.add(amt)
-      else a._v.add(amt)
-      a.records++
+      if (x.kind === "payment") { a._p.add(x.amount); a.unconfirmed += x.unconfirmed }
+      else if (x.kind === "refund") a._r.add(x.amount)
+      else a._v.add(x.amount)
+      a.records += x.n
       by.set(k, a)
     }
+    const incomplete = [...by.values()].some((a) => a._p.invalid + a._r.invalid + a._v.invalid > 0)
     const methods = [...by.values()].map((a) => {
       const { _p, _r, _v, ...rest } = a
-      return { ...rest, payments: _p.format(a.currency_code), refunds: _r.format(a.currency_code), reversals: _v.format(a.currency_code), net_received: fixedMoney(_p.value().minus(_r.value()).minus(_v.value()), a.currency_code) }
+      const bad = _p.invalid + _r.invalid + _v.invalid
+      const figures = { payments: _p.format(a.currency_code), refunds: _r.format(a.currency_code), reversals: _v.format(a.currency_code), net_received: fixedMoney(_p.value().minus(_r.value()).minus(_v.value()), a.currency_code) }
+      // An unreadable amount makes the report incomplete: no money field is given as a total.
+      return { ...rest, ...(bad ? { invalid_amounts: bad } : {}), ...(incomplete ? { payments: null, refunds: null, reversals: null, net_received: null, partial_payments: figures.payments, partial_refunds: figures.refunds, partial_reversals: figures.reversals, partial_net_received: figures.net_received } : figures) }
     })
     const dash = await buildDashboard(ctx.container, ctx.actor, t, {})
-    return { period: { label: r.label, from: r.from, to: r.to }, by_method: methods, awaiting_offline_payment: dash.attention.find((a: any) => a.kind === "awaiting_offline_payment")?.count ?? 0, note: "Manually recorded by the business, not verified by a payment provider. Amounts per currency." }
+    return { period: { label: r.label, from: r.from, to: r.to }, by_method: methods, completeness: incomplete ? "incomplete" : "complete", awaiting_offline_payment: dash.attention.find((a: any) => a.kind === "awaiting_offline_payment")?.count ?? 0, note: "Manually recorded by the business, not verified by a payment provider. Amounts per currency." }
   },
 })
 

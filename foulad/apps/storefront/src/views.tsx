@@ -13,7 +13,7 @@ import { contrast, onColor, parseColor, readableOn, toHex } from "./contrast"
 import { alternates, canonicalPath, clip, defaultLocaleOf, variantUrl } from "./seo"
 import { appearanceOf, logoPlan } from "./appearance"
 import { LogoImg } from "./logo"
-import { headerNav, visibleCount, type NavNode } from "./nav"
+import { legalLinks, headerNav, visibleCount, type NavNode } from "./nav"
 
 /**
  * A <link> inside <head>, rendered as an escaped string. Hono's intrinsic <link> registers a callback that, once the
@@ -30,6 +30,8 @@ export type Ctx = {
  tenant: any; locale: Locale; t: Dict; path: string; cartCount: number; loggedIn: boolean; origin: string; site?: any; preview?: boolean; hideTabs?: boolean; verification?: any; business?: any; render?: RenderModel; campaignPreview?: boolean
   /** Product cards carry a quick Add-to-cart button (Sedra theme on a store that can take orders). */
   quickAdd?: boolean
+  /** Cart and checkout: the fixed terms, privacy and refund links are shown under the page. */
+  legalLinks?: boolean
   /** The page was reached right after a quick add (?added=1): a short confirmation shows. */
   added?: boolean
   /** Google Fonts rules inlined by the Worker (font-css.ts); absent means the page links the stylesheet as before. */
@@ -90,9 +92,12 @@ export function themeTokens(theme: any) {
   const worst = (t: [number, number, number]) => Math.min(contrast(parseColor(from)!, t), contrast(parseColor(to)!, t))
   const onGrad = worst(ink) >= worst(dark) ? "#ffffff" : "#111111"
   const fit = (stop: string) => (contrast(parseColor(stop)!, parseColor(onGrad)!) >= 4.5 ? stop : readableOn(stop, onGrad, stop))
+  // A panel colour that text cannot be read on (with a readable page colour) is not used: panels take the page colour.
+  const onPanel = (fg: string) => contrast(parseColor(fg)!, parseColor(c.surface)!) >= 3
+  const surface = onPanel(text) && onPanel(muted) ? c.surface : c.background
   return {
     primary: primary.fill, onPrimary: primary.text, accent: accent.fill, onAccent: accent.text,
-    background: c.background, surface: c.surface, text, muted,
+    background: c.background, surface, text, muted,
     accentInk: readableOn(accent.fill, c.background, d.text), primaryInk: readableOn(primary.fill, c.background, d.text),
     gradFrom: fit(from), gradTo: fit(to), gradAngle: Number.isFinite(Number(g.angle)) ? Number(g.angle) : 135, onGrad,
   }
@@ -412,6 +417,7 @@ export const Layout: FC<{ ctx: Ctx; title: string; description?: string; jsonLd?
           </div>
         </header>
         <main id="main" class="wrap" tabindex={-1}>{children}</main>
+        {ctx.legalLinks ? <nav class="wrap legal-links small" aria-label={ctx.t.footer_policies}>{legalLinks(ctx.site, ctx.locale).map((n) => <a href={n.href} style="display:inline-flex;align-items:center;min-height:44px;margin-inline-end:16px">{n.label}</a>)}</nav> : null}
         <footer class="site" {...studio(ctx, "footer", "/footer")}>
           <div class="wrap">
             <FooterSite ctx={ctx} />
