@@ -47,6 +47,9 @@ const UNTRUSTED_NOTICE =
 
 const LIMITS = { read: 120, write: 30, sensitive: 10 }
 const APPROVAL_TTL_MS = 24 * 3600 * 1000
+const IDEMPOTENCY_WAIT_SECONDS = 30
+
+type InvokeOptions = { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number }; rateBucket?: { name: string; perMinute: number } }
 
 type Container = CapabilityContext["container"]
 
@@ -79,8 +82,29 @@ export async function invoke(
   container: Container,
   actor: Actor,
   req: InvokeRequest,
-  opts: { channel: CapabilityContext["channel"]; approvedExecution?: { approvalId: string }; mustPropose?: { revisionOf: string; round: number }; rateBucket?: { name: string; perMinute: number } } = { channel: "rest" }
+  opts: InvokeOptions = { channel: "rest" }
 ): Promise<InvokeResult> {
+  // Calls that share a credential and idempotency key run one at a time, whatever the capability (the stored record is
+  // scoped the same way). Across replicas with the Redis locking provider; without REDIS_URL, within one process only.
+  const cap = getCapability(req.capability)
+  const serialise = !!cap && cap.action !== "read" && !req.dry_run && !opts.approvedExecution && !!req.idempotency_key
+  let locking: any = null
+  if (serialise) try { locking = container.resolve(Modules.LOCKING) } catch {}
+  if (!locking || typeof locking.execute !== "function") return invokeSerialised(container, actor, req, opts)
+  let started = false
+  try {
+    return await locking.execute(`sedra:idempotency:${actor.type}:${actor.id}:${req.idempotency_key}`, () => {
+      started = true
+      return invokeSerialised(container, actor, req, opts)
+    }, { timeout: IDEMPOTENCY_WAIT_SECONDS })
+  } catch (e) {
+    if (started) throw e
+    // Not acquired: nothing runs.
+    return invokeSerialised(container, actor, req, opts, true)
+  }
+}
+
+async function invokeSerialised(container: Container, actor: Actor, req: InvokeRequest, opts: InvokeOptions, keyBusy = false): Promise<InvokeResult> {
   const started = Date.now()
   // ADR 0015: credentials and the MCP channel act with merchant permissions only, never platform powers.
   if (mustBeMerchantOnly(actor, opts.channel)) actor = merchantOnlyActor(actor)
@@ -264,6 +288,7 @@ export async function invoke(
         const audit_id = await audit(container, { ...base, tenant_id: tenantId, capability: cap.name, action_class: cap.action, status: "replayed", input_redacted: redactDeep(input), idempotency_key: req.idempotency_key, duration_ms: Date.now() - started })
         return { ...(prev.response as any), status: "replayed", meta: { ...(prev.response as any)?.meta, audit_id, request_id: requestId } }
       }
+      if (keyBusy) return await fail(new FouladError("conflict", "A request with this idempotency_key is still in progress. Try again in a moment", { reason: "request_in_progress", retryable: true }), "denied")
     }
     const g = await runGate()
     if (g.refusal) return g.refusal
@@ -278,12 +303,13 @@ export async function invoke(
       return await fail(new FouladError("conflict", "The revised proposal would run without a person's approval, so it was not run or proposed. Keep the part that needs approval, or make that change directly.", { reason: "revision_not_gated", capability: cap.name }), "denied")
     }
     if ((cap.action === "sensitive" || asProposal || partGated) && !opts.approvedExecution) {
-      const preview = cap.preview ? await cap.preview(ctx, input) : null
+      const stored = cap.bindProposal ? await cap.bindProposal(ctx, input) : input
+      const preview = cap.preview ? await cap.preview(ctx, stored) : null
       const approval = await gov.createApprovalRequests({
         tenant_id: tenantId!,
         vendor_id: vendorId,
         capability: cap.name,
-        input: input as any,
+        input: stored as any,
         // Policy warnings are shown to the approver next to the preview (people and approved runs are warned, not refused).
         // A revision records its link in the same create, so the chain can never lose it between two writes.
         preview: redactDeep((() => {
@@ -298,7 +324,7 @@ export async function invoke(
       })
       const audit_id = await audit(container, { ...base, tenant_id: tenantId, capability: cap.name, action_class: cap.action, status: "pending_approval", input_redacted: redactDeep(input), result_summary: { approval_id: approval.id }, idempotency_key: req.idempotency_key ?? null, duration_ms: Date.now() - started })
       try {
-        await container.resolve(Modules.EVENT_BUS).emit({ name: "foulad.approval.created", data: { id: approval.id, tenant_id: tenantId, vendor_id: vendorId, capability: cap.name, ...approvalPresentation({ capability: cap.name, tenant_id: tenantId!, input }) } })
+        await container.resolve(Modules.EVENT_BUS).emit({ name: "foulad.approval.created", data: { id: approval.id, tenant_id: tenantId, vendor_id: vendorId, capability: cap.name, ...approvalPresentation({ capability: cap.name, tenant_id: tenantId!, input: stored }) } })
       } catch {
         /* notification is best-effort */
       }

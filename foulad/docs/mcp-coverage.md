@@ -408,7 +408,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `website.design.get` | Read-only | Read-only | - |
 | `website.design.update` | Direct execution permitted | Intentionally prohibited | - |
 | `website.diff` | Read-only | Read-only | - |
-| `website.discard_draft` | Direct execution permitted | Intentionally prohibited | - |
+| `website.discard_draft` | Direct execution permitted | Intentionally prohibited | part needs approval: Discarding the draft throws away unpublished work and cannot be undone |
 | `website.editor.apply` | Direct execution permitted | Intentionally prohibited | - |
 | `website.generation_schema` | Read-only | Read-only | - |
 | `website.get` | Read-only | Read-only | - |
@@ -420,7 +420,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `website.republish` | Human approval required | Intentionally prohibited | - |
 | `website.rollback` | Human approval required | Intentionally prohibited | - |
 | `website.schedule_publish` | Human approval required | Intentionally prohibited | - |
-| `website.schedule.cancel` | Direct execution permitted | Intentionally prohibited | - |
+| `website.schedule.cancel` | Direct execution permitted | Intentionally prohibited | part needs approval: Cancelling removes a scheduled publish a person approved |
 | `website.schedule.get` | Read-only | Read-only | - |
 | `website.schema` | Read-only | Read-only | - |
 | `website.status` | Read-only | Read-only | - |
@@ -522,7 +522,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | catalog | `catalog.categories.list` | yes (invoke) | yes | yes | viewer | - | - | qa-fixtures, http:act-as-business |
 | catalog | `catalog.categories.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | - |
 | catalog | `catalog.prices.bulk_update` | yes (invoke) | yes | approval | manager | AI: approval | - | acceptance |
-| catalog | `catalog.products.create` | yes (invoke) | yes | yes | operator | AI: approval for creating a product as published; dry_run + idempotency | - | acceptance, app, purchase-journey, qa-fixtures, http:business-activity, http:campaign-opportunities, http:checkout-payment-data, http:commercial-usage-limits, http:customer-block-enforcement, http:delivery-option-enforcement, http:erp-inventory-movement, http:inventory-bulk-update, http:knowledge-search, http:living-workforce, http:marketplace-auto-listing, http:mcp-live-findings, http:merchant-return-receipt, http:product-search, http:product-text-validate, http:production-metrics, http:return-request-accept, http:sandbox-payments-real-business, http:storefront-checkout-e2e, http:storefront-shopper-auth-e2e, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers, http:vat-registration, http:website-content-safety |
+| catalog | `catalog.products.create` | yes (invoke) | yes | yes | operator | AI: approval for creating a product as published; dry_run + idempotency | - | acceptance, app, purchase-journey, qa-fixtures, http:business-activity, http:campaign-opportunities, http:checkout-payment-data, http:commercial-usage-limits, http:customer-block-enforcement, http:delivery-option-enforcement, http:erp-inventory-movement, http:inventory-bulk-update, http:knowledge-search, http:living-workforce, http:marketplace-auto-listing, http:mcp-live-findings, http:merchant-return-receipt, http:product-search, http:product-text-validate, http:production-metrics, http:return-request-accept, http:returns-finance-analytics, http:sales-summary-returns, http:sandbox-payments-real-business, http:storefront-checkout-e2e, http:storefront-shopper-auth-e2e, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers, http:vat-registration, http:website-content-safety |
 | catalog | `catalog.products.delete` | yes (invoke) | yes | approval | manager | AI: approval | - | app, mcp, mcp-chatgpt, http:production-metrics, http:tenant-isolation |
 | catalog | `catalog.products.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, core, merchant-ai, qa-fixtures, http:knowledge-search, http:living-workforce, http:variant-identifiers |
 | catalog | `catalog.products.search` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, core, merchant-ai, offline-payments, qa-fixtures, refund-proposals, storefront-render, http:apple-fm-contract, http:commercial-usage-limits, http:knowledge-search, http:production-metrics, http:subscription-lifecycle, http:tenant-isolation, http:variant-identifiers |
@@ -624,14 +624,14 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | media | `media.delete` | yes (`DELETE media/[id]`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai |
 | media | `media.get` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | media | `media.import_attachment` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | http:website-media |
-| media | `media.import_url` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
+| media | `media.import_url` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai, http:media-hardening |
 | media | `media.library.get` | yes (invoke) | yes | yes | viewer | - | - | - |
 | media | `media.library.search` | yes (invoke) | yes | yes | viewer | - | - | - |
-| media | `media.replace_in_draft` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, http:website-content-safety |
+| media | `media.replace_in_draft` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, http:website-content-safety, http:website-studio-security |
 | media | `media.search` | yes (`GET media`) | yes | yes | viewer | - | - | merchant-ai |
 | media | `media.unused` | yes (`POST media/cleanup/preview`) | yes | yes | viewer | - | - | merchant-ai |
 | media | `media.update` | yes (`PATCH media/[id]`, `POST media/[id]`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai |
-| media | `media.upload_url.create` | yes (`POST media`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai, http:website-media |
+| media | `media.upload_url.create` | yes (`POST media`) | yes | yes | operator | dry_run + idempotency | - | merchant-ai, http:media-hardening, http:website-media |
 | media | `media.usage` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | memory | `memory.activity.list` | yes (invoke) | yes | yes | viewer | - | - | http:workspace-office-readiness |
 | memory | `memory.assignments.list` | yes (invoke) | yes | yes | viewer | - | - | - |
@@ -681,14 +681,14 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | operations | `operations.failed` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:approval-uncertain-visibility |
 | orders | `orders.accept` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, workforce-acceptance-production, http:business-activity, http:living-workforce, http:order-preparation |
 | orders | `orders.cancel` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | core, merchant-ai, purchase-journey, http:business-activity, http:credit-lock-cross-path, http:customer-requests, http:payment-webhook-lock |
-| orders | `orders.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core, merchant-ai, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production, qa-fixtures, refund-proposals, http:account-deletion, http:customer-block-enforcement, http:erp-inventory-movement, http:return-request-accept |
+| orders | `orders.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | core, merchant-ai, offline-payments, onboarding, onboarding-checklist-production, onboarding-qa-production, qa-fixtures, refund-proposals, http:account-deletion, http:customer-block-enforcement, http:erp-inventory-movement, http:return-request-accept, http:returns-finance-analytics, http:sales-summary-returns |
 | orders | `orders.customer_requests.decide` | yes (invoke) | yes | proposal | manager | AI: approval, runs as the approving person | - | customer-accounts, http:customer-requests, http:return-request-accept |
 | orders | `orders.customer_requests.get` | yes (invoke) | yes | yes | viewer | - | - | http:customer-requests |
 | orders | `orders.customer_requests.list` | yes (invoke) | yes | yes | viewer | - | - | customer-accounts, http:customer-requests |
 | orders | `orders.customer_requests.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | customer-accounts, http:customer-requests |
 | orders | `orders.delivery_location.get` | yes (`GET orders/[id]/delivery-location`) | yes | yes | operator | - | - | address |
 | orders | `orders.delivery.mark_delivered` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | purchase-journey, http:storefront-checkout-e2e |
-| orders | `orders.fulfillment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, app, purchase-journey, http:erp-inventory-movement, http:return-request-accept, http:storefront-checkout-e2e |
+| orders | `orders.fulfillment.create` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | acceptance, app, purchase-journey, http:erp-inventory-movement, http:return-request-accept, http:returns-finance-analytics, http:sales-summary-returns, http:storefront-checkout-e2e |
 | orders | `orders.get` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, core, customer-accounts, gateways, merchant-ai, offline-payments, purchase-journey, qa-fixtures, refund-proposals, http:app-order-totals-paging, http:customer-block-enforcement, http:customer-requests, http:order-preparation, http:production-metrics, http:storefront-checkout-e2e, http:vendor-seat-isolation |
 | orders | `orders.list` | yes (invoke) | yes | yes | viewer | - | - | compat-check, core, merchant-ai, onboarding, onboarding-checklist-production, onboarding-qa-production, purchase-journey, http:app-order-totals-paging, http:business-activity, http:customer-requests, http:living-workforce, http:mcp-live-findings, http:order-preparation, http:production-metrics |
 | orders | `orders.note.update` | yes (invoke) | yes | yes | operator | dry_run + idempotency | - | merchant-ai, http:order-preparation |
@@ -707,13 +707,13 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | payments | `payments.accounts.list` | yes (`GET payments/accounts`, `GET payments/accounts/[id]/events`) | yes | yes | manager | - | - | gateways-sandbox, payments |
 | payments | `payments.confirm` | yes (invoke) | yes | proposal | viewer + payments.confirm (default manager) | AI: approval, runs as the approving person | - | offline-payments, http:self-permissions |
 | payments | `payments.offline_methods.get` | yes (`GET payments/offline-methods`) | yes | yes | viewer | - | - | merchant-ai |
-| payments | `payments.offline_methods.set` | yes (`POST payments/offline-methods`) | yes | proposal | manager | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, http:qa-approvals-isolation |
+| payments | `payments.offline_methods.set` | yes (`POST payments/offline-methods`) | yes | proposal | manager | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, http:qa-approvals-isolation, http:returns-finance-analytics, http:sales-summary-returns |
 | payments | `payments.paid_session.complete` | yes (invoke) | yes | proposal | viewer + payments.complete_paid_session (default manager) | AI: approval, runs as the approving person | - | - |
-| payments | `payments.record` | yes (invoke) | yes | proposal | viewer + payments.record (default manager) | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, purchase-journey, qa-fixtures, refund-proposals, http:act-as-business, http:business-activity, http:customer-block-enforcement, http:offline-payments-reversal, http:self-permissions |
+| payments | `payments.record` | yes (invoke) | yes | proposal | viewer + payments.record (default manager) | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, purchase-journey, qa-fixtures, refund-proposals, http:act-as-business, http:business-activity, http:customer-block-enforcement, http:offline-payments-reversal, http:returns-finance-analytics, http:sales-summary-returns, http:self-permissions |
 | payments | `payments.records.attach` | yes (invoke) | yes | no (exempt) | viewer + payments.record (default manager) | dry_run + idempotency | Payment receipts are private documents downloaded by authorized staff in the Sedra app. | offline-payments |
 | payments | `payments.records.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, offline-payments, refund-proposals, http:act-as-business, http:offline-payments-reversal |
 | payments | `payments.refund_external_confirm` | yes (invoke) | yes | proposal | viewer + payments.refund_external_confirm (default owner) | AI: approval, runs as the approving person | - | http:external-refund-after-held-cancel, http:external-refund-independent-confirm, http:external-refund-record |
-| payments | `payments.refund_record` | yes (invoke) | yes | proposal | viewer + payments.refund_record (default manager) | AI: approval, runs as the approving person | - | offline-payments, refund-proposals, http:approval-uncertain-visibility, http:customer-block-enforcement, http:offline-payments-reversal |
+| payments | `payments.refund_record` | yes (invoke) | yes | proposal | viewer + payments.refund_record (default manager) | AI: approval, runs as the approving person | - | offline-payments, refund-proposals, http:approval-uncertain-visibility, http:customer-block-enforcement, http:offline-payments-reversal, http:returns-finance-analytics, http:sales-summary-returns |
 | payments | `payments.refund_record_external` | yes (invoke) | yes | proposal | viewer + payments.refund_record_external (default manager) | AI: approval, runs as the approving person | - | http:external-refund-after-held-cancel, http:external-refund-independent-confirm, http:external-refund-record |
 | payments | `payments.reverse` | yes (invoke) | yes | proposal | viewer + payments.reverse (default owner) | AI: approval, runs as the approving person | - | offline-payments, http:offline-payments-reversal, http:self-permissions |
 | payments | `payments.summary` | yes (`GET payments/summary`) | yes | yes | manager | - | - | payments, http:report-currency-grouping |
@@ -731,7 +731,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | reports | `reports.inventory` | yes (invoke) | yes | yes | viewer | - | - | compat-check, http:living-workforce, http:workforce-default-skills |
 | reports | `reports.product_performance` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, http:report-complete-or-refused, http:report-currency-grouping, http:vendor-seat-isolation |
 | reports | `reports.sales_by_channel` | yes (invoke) | yes | yes | viewer | - | - | app, compat-check, http:report-currency-grouping, http:vendor-seat-isolation |
-| reports | `reports.sales_summary` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, http:report-complete-or-refused, http:report-currency-grouping, http:report-currency-legacy-app, http:report-engine-vendor-incomplete, http:report-exact-aggregation, http:vendor-seat-isolation |
+| reports | `reports.sales_summary` | yes (invoke) | yes | yes | viewer | - | - | acceptance, app, compat-check, http:report-complete-or-refused, http:report-currency-grouping, http:report-currency-legacy-app, http:report-engine-vendor-incomplete, http:report-exact-aggregation, http:returns-finance-analytics, http:sales-summary-returns, http:vendor-seat-isolation |
 | storefront | `storefront.content.get` | yes (invoke) | yes | yes | viewer | - | - | compat-check |
 | storefront | `storefront.content.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, qa-fixtures, http:apple-fm-contract |
 | subscription | `subscription.cancel` | yes (`POST subscription/cancel`) | yes | proposal | owner | AI: approval, runs as the approving person | - | http:subscription-lifecycle |
@@ -761,11 +761,11 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | team | `team.permissions.set` | yes (invoke) | yes | no (exempt) | owner | dry_run + idempotency | Team membership and permissions are changed by people only (privilege escalation). | merchant-ai, offline-payments |
 | tenant | `tenant.config.get` | yes (invoke) | yes | yes | viewer | - | - | compat-check, mcp-merchant-only-checks, http:apple-fm-contract, http:qa-scope, http:vendor-seat-isolation |
 | tenants | `tenants.list` | yes (invoke) | yes | yes | viewer | - | - | acceptance, compat-check, mcp-merchant-only-checks, http:commercial-entitlements, http:qa-scope, http:tenant-isolation |
-| website | `website.apply_template` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, merchant-ai, http:sedra-default-theme, http:website-content-safety, http:website-design |
+| website | `website.apply_template` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | app, merchant-ai, http:sedra-default-theme, http:website-content-safety, http:website-design, http:website-existing-content, http:website-studio-security |
 | website | `website.design.get` | yes (invoke) | yes | yes | viewer | - | - | http:website-design |
 | website | `website.design.update` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | http:website-design |
 | website | `website.diff` | yes (`GET website/diff`) | yes | yes | viewer | - | - | merchant-ai, storefront-render, website-editing |
-| website | `website.discard_draft` | yes (`POST website/draft/discard`) | yes | yes | manager | dry_run + idempotency | - | - |
+| website | `website.discard_draft` | yes (`POST website/draft/discard`) | yes | yes | manager | AI: approval for Discarding the draft throws away unpublished work and cannot be undone; dry_run + idempotency | - | http:website-existing-content, http:website-studio-security |
 | website | `website.editor.apply` | yes (invoke) | yes | yes | manager | dry_run + idempotency | - | http:website-editor |
 | website | `website.generation_schema` | yes (invoke) | yes | yes | viewer | - | - | http:sedra-default-theme |
 | website | `website.get` | yes (`GET website`) | yes | yes | viewer | - | - | compat-check, merchant-ai, storefront-render, website-editing |
@@ -773,19 +773,19 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | website | `website.media.slots` | yes (invoke) | yes | yes | viewer | - | - | http:website-media |
 | website | `website.preview_link` | yes (`POST website/preview-token`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, purchase-journey, storefront-render, website-editing, http:mcp-read-only-connections |
 | website | `website.preview_render` | yes (invoke) | yes | yes | manager | - | - | - |
-| website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:website-content-safety |
-| website | `website.republish` | yes (`POST website/republish`) | yes | approval | manager | AI: approval | - | http:website-unpublish |
+| website | `website.publish` | yes (`POST website/publish`) | yes | approval | manager | AI: approval | - | mcp-merchant-only-checks, merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:website-content-safety, http:website-editor, http:website-studio-security |
+| website | `website.republish` | yes (`POST website/republish`) | yes | approval | manager | AI: approval | - | http:website-existing-content, http:website-studio-security, http:website-unpublish |
 | website | `website.rollback` | yes (`POST website/rollback`) | yes | approval | manager | AI: approval | - | merchant-ai, storefront-render |
 | website | `website.schedule_publish` | yes (`POST website/schedule`) | yes | approval | manager | AI: approval | - | - |
-| website | `website.schedule.cancel` | yes (`POST website/schedule/cancel`) | yes | yes | manager | dry_run + idempotency | - | - |
-| website | `website.schedule.get` | yes (`GET website/schedule`) | yes | yes | viewer | - | - | - |
+| website | `website.schedule.cancel` | yes (`POST website/schedule/cancel`) | yes | yes | manager | AI: approval for Cancelling removes a scheduled publish a person approved; dry_run + idempotency | - | http:website-existing-content, http:website-studio-security |
+| website | `website.schedule.get` | yes (`GET website/schedule`) | yes | yes | viewer | - | - | http:website-studio-security |
 | website | `website.schema` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai, website-editing, http:apple-fm-contract, http:sedra-default-theme |
 | website | `website.status` | yes (`GET website/address`) | yes | yes | viewer | - | - | merchant-ai, http:website-unpublish |
 | website | `website.themes.favourite` | yes (`PUT website/themes/[id]/favourite`, `DELETE website/themes/[id]/favourite`) | yes | no (exempt) | viewer | dry_run + idempotency | Favourite themes are a person's own shortlist in the Sedra app; AI assistants browse themes with website.themes.list and website.themes.get. | - |
 | website | `website.themes.get` | yes (`GET website/themes/[id]`) | yes | yes | viewer | - | - | - |
 | website | `website.themes.list` | yes (`GET website/themes`) | yes | yes | viewer | - | - | - |
 | website | `website.unpublish` | yes (`POST website/unpublish`) | yes | approval | manager | AI: approval | - | app, http:website-unpublish |
-| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:sedra-default-theme, http:website-content-safety, http:website-design, http:website-editor, http:website-media |
+| website | `website.update_draft` | yes (`POST website/draft`) | yes | yes | manager | dry_run + idempotency | - | merchant-ai, storefront-render, website-editing, http:apple-fm-contract, http:sedra-default-theme, http:website-content-safety, http:website-design, http:website-editor, http:website-existing-content, http:website-media, http:website-studio-security |
 | website | `website.validate_draft` | yes (`POST website/validate`) | yes | yes | manager | - | - | app, website-editing, http:apple-fm-contract, http:website-design |
 | website | `website.versions.list` | yes (`GET website/versions`) | yes | yes | viewer | - | - | merchant-ai |
 | workforce | `workforce.actions.get` | yes (invoke) | yes | yes | viewer | - | - | http:living-workforce |

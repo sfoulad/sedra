@@ -1,8 +1,8 @@
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, MathBN } from "@medusajs/framework/utils"
 import { FouladError } from "./errors"
 import { TenantScope } from "./scope"
 import { Sum, averageMoney, currencyKey, fixedMoney, normalizeCurrency } from "./currency-totals"
-import { assembleSalesSummary } from "./currency-reports"
+import { assembleSalesSummary, returnedAddBack, returnedValue } from "./currency-reports"
 
 /**
  * Exact, database-side aggregation of a business's orders for the money reports (sales summary, daily briefing).
@@ -20,6 +20,12 @@ import { assembleSalesSummary } from "./currency-reports"
  */
 export const REPORT_STATEMENT_TIMEOUT_MS = 20000
 export const TOP_PRODUCTS_PER_CURRENCY = 10
+/**
+ * Orders with returned units whose add-back is computed per order (the returned value needs the engine's line totals: price,
+ * discounts, tax). Past this many in one period the report declares itself incomplete (`returned_orders_cap`), never a
+ * figure that leaves returned-and-refunded goods out.
+ */
+export const RETURNED_ORDERS_CAP = 2000
 
 const pg = (ctx: any) => ctx.container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
 /** A decimal number in a jsonb text value; anything else (text, empty) is NOT cast: it is counted as invalid and the report declares itself incomplete. */
@@ -91,6 +97,8 @@ export type TenantSalesAggregate = {
   missingTotals: number
   /** Amounts that are present but not decimal numbers (refunds, quantities, prices): the report is incomplete, they are never counted as 0. */
   invalidAmounts: number
+  /** More orders with returned units than RETURNED_ORDERS_CAP: the add-back is not exact for the period, so the report is incomplete. */
+  returnedOrdersCapped?: boolean
   stats: { queries: number }
 }
 
@@ -126,6 +134,11 @@ export async function aggregateTenantSales(ctx: any, o: { from: Date; to: Date; 
            join order_line_item li on li.id = oi.item_id and li.deleted_at is null
           where ${base} and o.status <> 'canceled' group by o.currency_code, li.title) t where rn <= ${TOP_PRODUCTS_PER_CURRENCY} order by currency_code, rn`, binds)).rows
 
+    // Returned goods count as sold up to the amount refunded on the order (returnedAddBack): the engine's current total leaves them
+    // out while their refund is subtracted as a refund, so without this they would be subtracted twice. Only orders that have
+    // returned units are read (bounded by RETURNED_ORDERS_CAP), and the value is computed with the engine's own line totals.
+    const returned = await returnedAddBacks(q, base, binds)
+
     type Acc = { code: string; orders: number; revenue: Sum; refunded: Sum; days: Map<string, { orders: number; revenue: Sum }>; products: Map<string, { units: number; revenue: Sum }> }
     const by = new Map<string, Acc>()
     const acc = (raw: unknown) => {
@@ -138,6 +151,14 @@ export async function aggregateTenantSales(ctx: any, o: { from: Date; to: Date; 
     for (const r of orders) { canceled += r.canceled; missing += r.missing; if (r.orders > 0) { const a = acc(r.currency_code); a.orders += r.orders; a.revenue.add(r.revenue) } }
     for (const r of refunds) { invalid += r.invalid; if (by.has(currencyKey(r.currency_code))) acc(r.currency_code).refunded.add(r.refunded) }
     for (const r of days) { const a = acc(r.currency_code); const d = a.days.get(r.day) ?? { orders: 0, revenue: new Sum() }; d.orders += r.orders; d.revenue.add(r.revenue); a.days.set(r.day, d) }
+    invalid += returned.invalid
+    for (const b of returned.backs) {
+      if (!by.has(currencyKey(b.currency_code))) continue
+      const a = acc(b.currency_code)
+      a.revenue.add(b.add)
+      const d = a.days.get(b.day)
+      if (d) d.revenue.add(b.add)
+    }
     const invalidSeen = new Set<string>()
     for (const r of products) { const ck = currencyKey(r.currency_code); if (!invalidSeen.has(ck)) { invalidSeen.add(ck); invalid += r.invalid } const a = acc(r.currency_code); const p = a.products.get(r.title) ?? { units: 0, revenue: new Sum() }; p.units += Number(r.units); p.revenue.add(r.revenue); a.products.set(r.title, p) }
     const entries = [...by.values()].filter((a) => a.orders > 0).sort((x, y) => x.code.localeCompare(y.code)).map((a) => {
@@ -154,15 +175,68 @@ export async function aggregateTenantSales(ctx: any, o: { from: Date; to: Date; 
         top_products: [...a.products.entries()].sort((x, y) => (y[1].revenue.value().gt(x[1].revenue.value()) ? 1 : y[1].revenue.value().lt(x[1].revenue.value()) ? -1 : 0)).slice(0, TOP_PRODUCTS_PER_CURRENCY).map(([title, v]) => ({ title, units: v.units, revenue: v.revenue.format(cur) })),
       }
     })
-    return { entries, canceled, missingTotals: missing, invalidAmounts: invalid, stats: { queries: 4 } }
+    return { entries, canceled, missingTotals: missing, invalidAmounts: invalid, returnedOrdersCapped: returned.capped, stats: { queries: 4 + returned.queries } }
   }))
+}
+
+type ReturnedBack = { currency_code: string; day: string; add: any }
+
+/**
+ * Per order with returned (received or dismissed) units: the amount to add back to its current total, from exact decimals
+ * (returnedValue / returnedAddBack, the same functions as the in-memory path). Statements: 1 for the orders (with their refunded
+ * amount in the order's own currency), plus 3 for items, tax lines and adjustments of those orders; none when there are none.
+ * A value that cannot be read exactly is counted in `invalid` (the report becomes incomplete), never skipped silently.
+ */
+export async function returnedAddBacks(q: any, base: string, binds: any[]): Promise<{ backs: ReturnedBack[]; invalid: number; capped: boolean; queries: number }> {
+  const none = { backs: [] as ReturnedBack[], invalid: 0, capped: false, queries: 1 }
+  const Q = (c: string) => `coalesce(${NUM(`r.${c}->>'value'`)}, 0)`
+  const { rows: orders } = await q.raw(
+    `select o.id, o.currency_code, to_char(o.created_at at time zone 'UTC', 'YYYY-MM-DD') as day,
+            (select coalesce(sum(coalesce(${NUM("pc.raw_refunded_amount->>'value'")}, 0)), 0)::text
+               from order_payment_collection opc join payment_collection pc on pc.id = opc.payment_collection_id and pc.deleted_at is null
+              where opc.order_id = o.id and opc.deleted_at is null and lower(btrim(pc.currency_code)) = lower(btrim(o.currency_code))) as refunded
+       from "order" o
+      where ${base} and o.status <> 'canceled'
+        and exists (select 1 from order_item r where r.order_id = o.id and r.version = o.version and r.deleted_at is null
+                      and ${Q("raw_return_received_quantity")} + ${Q("raw_return_dismissed_quantity")} > 0)
+      order by o.created_at, o.id limit ${RETURNED_ORDERS_CAP + 1}`, binds)
+  if (!orders.length) return none
+  if (orders.length > RETURNED_ORDERS_CAP) return { ...none, capped: true }
+  const ids = orders.map((o: any) => o.id)
+  const { rows: items } = await q.raw(
+    `select oi.order_id, oi.item_id, oi.version, oi.raw_quantity, coalesce(oi.raw_unit_price, li.raw_unit_price) as raw_unit_price, li.is_tax_inclusive,
+            oi.raw_return_received_quantity, oi.raw_return_dismissed_quantity
+       from order_item oi join "order" o on o.id = oi.order_id and oi.version = o.version join order_line_item li on li.id = oi.item_id and li.deleted_at is null
+      where oi.order_id = any(?) and oi.deleted_at is null`, [ids])
+  const itemIds = items.map((i: any) => i.item_id)
+  const { rows: taxes } = await q.raw(`select item_id, raw_rate from order_line_item_tax_line where item_id = any(?) and deleted_at is null`, [itemIds])
+  const { rows: adjustments } = await q.raw(`select item_id, version, raw_amount, is_tax_inclusive from order_line_item_adjustment where item_id = any(?) and deleted_at is null`, [itemIds])
+  const taxBy = new Map<string, any[]>(), adjBy = new Map<string, any[]>(), itemBy = new Map<string, any[]>()
+  const push = (m: Map<string, any[]>, k: string, v: any) => m.set(k, [...(m.get(k) ?? []), v])
+  for (const t of taxes) push(taxBy, t.item_id, t)
+  for (const a of adjustments) push(adjBy, `${a.item_id}:${a.version}`, a)
+  for (const i of items) push(itemBy, i.order_id, i)
+  let invalid = 0
+  const backs: ReturnedBack[] = []
+  for (const o of orders) {
+    try {
+      const value = returnedValue({ items: (itemBy.get(o.id) ?? []).map((i: any) => ({
+        is_tax_inclusive: i.is_tax_inclusive, quantity: MathBN.convert(i.raw_quantity), unit_price: MathBN.convert(i.raw_unit_price),
+        tax_lines: (taxBy.get(i.item_id) ?? []).map((t: any) => ({ rate: MathBN.convert(t.raw_rate) })),
+        adjustments: (adjBy.get(`${i.item_id}:${i.version}`) ?? []).map((a: any) => ({ amount: MathBN.convert(a.raw_amount), is_tax_inclusive: a.is_tax_inclusive })),
+        detail: { return_received_quantity: i.raw_return_received_quantity?.value ?? 0, return_dismissed_quantity: i.raw_return_dismissed_quantity?.value ?? 0 },
+      })) })
+      backs.push({ currency_code: o.currency_code, day: o.day, add: returnedAddBack(value, o.refunded) })
+    } catch { invalid++ }
+  }
+  return { backs, invalid, capped: false, queries: 4 }
 }
 
 /** The sales summary of a business (not a vendor seat) from exact SQL aggregates: complete unless engine totals were missing. */
 export async function salesSummaryFromDb(ctx: any, from: Date, to: Date) {
   const agg = await aggregateTenantSales(ctx, { from, to })
-  const incomplete = agg.missingTotals > 0 || agg.invalidAmounts > 0
-  const out = assembleSalesSummary(agg.entries, agg.canceled, from, to, { incomplete, reason: incomplete ? (agg.missingTotals > 0 ? "order_totals_unavailable" : "invalid_amounts") : undefined, coveredOrders: agg.entries.reduce((n, e) => n + e.orders, 0) - agg.missingTotals })
+  const incomplete = agg.missingTotals > 0 || agg.invalidAmounts > 0 || agg.returnedOrdersCapped === true
+  const out = assembleSalesSummary(agg.entries, agg.canceled, from, to, { incomplete, reason: incomplete ? (agg.missingTotals > 0 ? "order_totals_unavailable" : agg.invalidAmounts > 0 ? "invalid_amounts" : "returned_orders_cap") : undefined, coveredOrders: agg.entries.reduce((n, e) => n + e.orders, 0) - agg.missingTotals })
   return agg.invalidAmounts > 0 ? { ...out, invalid_amounts: agg.invalidAmounts } : out
 }
 

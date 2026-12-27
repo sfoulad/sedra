@@ -11,7 +11,7 @@ import { ONBOARDING_MODULE } from "../../src/modules/onboarding"
 import { AGENT_GOVERNANCE_MODULE } from "../../src/modules/agent-governance"
 import { decideApproval, invoke as invokeCapability } from "../../src/lib/foulad/pipeline"
 import { adminDecide } from "../../src/lib/foulad/onboarding/verification"
-import { getSite, publicSite, publish, updateDraft } from "../../src/lib/foulad/website"
+import { getSite, publicSite, publish, updateDraft, writeSiteJson } from "../../src/lib/foulad/website"
 import { referencedUrls } from "../../src/lib/foulad/media-library"
 
 jest.setTimeout(240 * 1000)
@@ -174,9 +174,16 @@ medusaIntegrationTestRunner({
         await updateDraft(c, shop.tenant.id, {
           contact: { phone: "+97311111111", address: { en: "Website address" } },
           footer: { text: { en: "© {{legal_name}} · CR {{cr_number}}" }, show_locations: true },
-          pages: [{ slug: "terms", title: { en: "Terms" }, sections: [{ type: "text", body: { en: "Seller: {{legal_name}}, CR {{cr_number}}. Email {{contact_email}}. {{unknown}}", ar: "البائع: {{legal_name}}" } }] }],
+          pages: [{ slug: "terms", title: { en: "Terms" }, sections: [{ type: "text", body: { en: "Seller: {{legal_name}}, CR {{cr_number}}. Email {{contact_email}}.", ar: "البائع: {{legal_name}}" } }] }],
         } as any)
         await publish(c, shop.tenant.id, "user_it", "it", false)
+        // The publishing safeguards refuse any template syntax other than the approved profile tokens, so a token the platform does
+        // not know ({{unknown}}) can only be on a site stored before that rule. Seed it the way the studio specs seed legacy
+        // configurations (bypassing the write path); the storefront must still leave it as literal text.
+        const stored = await getSite(c, shop.tenant.id)
+        const legacy = JSON.parse(JSON.stringify(stored.published))
+        legacy.pages[0].sections[0].body.en += " {{unknown}}"
+        await writeSiteJson(c, stored.id, { published: legacy })
         const before: any = await publicSite(c, shop.tenant.id)
         expect(before.config.contact.phone).toBe("+97311111111") // empty profile: the website's own contact
         expect(before.business).toMatchObject({ legal_name: null, legal_identity_verified: false })

@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { defineCapability } from "../registry"
 import { FouladError } from "../errors"
-import { assertDeclaredType, assetView, fetchExternalImage, ingestImage } from "../media-library"
+import { assetView, fetchExternalImage, ingestImage } from "../media-library"
 import { assignableImage, assignToSlot, cropAsset, slotsOf } from "../website-media"
 import { draftRevision, getSite, issuesOf, SiteConfig, updateDraft } from "../website"
 import { contentError, contentIssues } from "../website-content"
@@ -35,9 +35,8 @@ defineCapability({
   handler: async (ctx, i) => {
     await requireStudio(ctx)
     const f = await fetchExternalImage(i.file.download_url)
-    assertDeclaredType(f.body, i.file.mime_type)
     // The temporary download link is not kept.
-    return ingestImage(ctx.container, ctx.actor, ctx.tenantId!, f.body, { source: i.ai_generated ? "ai" : "upload", alt: i.alt ?? null, title: i.title ?? null })
+    return ingestImage(ctx.container, ctx.actor, ctx.tenantId!, f.body, { source: i.ai_generated ? "ai" : "upload", alt: i.alt ?? null, title: i.title ?? null, declaredType: i.file.mime_type ?? null })
   },
 })
 

@@ -1,17 +1,15 @@
 import crypto from "crypto"
-import dns from "dns/promises"
-import https from "https"
-import net from "net"
 import type SharpModule from "sharp"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { WEBSITE_MODULE } from "../../modules/website"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import { storeObject } from "./profile"
+import { assertImage, type ImageKind } from "./image-validation"
+import { fetchPublicHttps } from "./public-fetch"
 import { entitlementsOf } from "./business-modules"
 import { defaultMediaAllowanceMb } from "./entitlement-catalog"
 import { TenantScope } from "./scope"
-import { studioEnabled } from "./website-studio-access"
 import { draftRevision, updateDraft, type ChangedBy } from "./website"
 import { imageUrls } from "./apple-fm/resolve"
 import { contentError } from "./website-content"
@@ -70,66 +68,60 @@ function loadSharp(): typeof SharpModule {
   return sharpModule
 }
 
-export type SniffedImage = "png" | "jpeg" | "webp" | "avif" | "gif" | "tiff"
-
-/** The image type by its first bytes. Only these reach the image decoder; anything else (SVG, HTML) is refused. */
-export function sniffImage(b: Buffer): SniffedImage | null {
-  if (b.length > 12 && b.readUInt32BE(0) === 0x89504e47 && b.readUInt32BE(4) === 0x0d0a1a0a) return "png"
-  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpeg"
-  if (b.length > 6 && ["GIF87a", "GIF89a"].includes(b.toString("ascii", 0, 6))) return "gif"
-  if (b.length > 8 && [0x49492a00, 0x4d4d002a].includes(b.readUInt32BE(0))) return "tiff"
-  if (b.length > 12 && b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP") return "webp"
-  if (b.length > 16 && b.toString("ascii", 4, 8) === "ftyp") {
-    const box = Math.min(b.readUInt32BE(0), b.length, 64)
-    for (let i = 8; i + 4 <= box; i += 4) if (i !== 12 && ["avif", "avis"].includes(b.toString("ascii", i, i + 4))) return "avif"
-  }
-  return null
-}
-
-const unsupported = () => new FouladError("invalid_input", "Use a PNG, JPEG, WebP or AVIF image (convert HEIC to JPEG first)", { reason: "unsupported_type" })
-
-/** A declared image type (Content-Type, file metadata) must agree with the content. Generic types are ignored. */
-export function assertDeclaredType(buf: Buffer, declared: string | null | undefined) {
-  const d = String(declared ?? "").split(";")[0].trim().toLowerCase().replace("image/jpg", "image/jpeg").replace(/^image\/tif$/, "image/tiff")
-  if (!d.startsWith("image/")) return
-  const real = sniffImage(buf)
-  if (!real) throw unsupported()
-  if (d !== `image/${real}`) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
-}
-
-/** `studio`: a Website Studio business takes PNG, JPEG, WebP and AVIF only; every other business also keeps GIF and TIFF. */
-export async function optimise(buf: Buffer, { studio = false }: { studio?: boolean } = {}) {
-  const type = sniffImage(buf)
-  if (!type || (studio && (type === "gif" || type === "tiff"))) throw unsupported()
+export async function optimise(buf: Buffer, kind?: ImageKind) {
   const sharp = loadSharp()
-  let img = sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 })
-  let meta
-  try { meta = await img.metadata() } catch { throw new FouladError("invalid_input", "This file is not a supported image", { reason: "unsupported_type" }) }
-  // libvips reports AVIF as "heif".
-  if (!["png", "jpeg", "webp", "avif", "heif", "gif", "tiff"].includes(String(meta.format))) throw unsupported()
-  img = sharp(buf, { limitInputPixels: 50_000_000 }).rotate()
-  const resized = img.clone().resize({ width: MAX_SIDE, height: MAX_SIDE, fit: "inside", withoutEnlargement: true })
-  const alpha = !!meta.hasAlpha
-  const original = alpha
-    ? { body: await resized.clone().png({ compressionLevel: 9, palette: true }).toBuffer(), ext: "png", type: "image/png" }
-    : { body: await resized.clone().jpeg({ quality: 84, mozjpeg: true }).toBuffer(), ext: "jpg", type: "image/jpeg" }
-  const om = await sharp(original.body).metadata()
-  const variants: { width: number; body: Buffer }[] = []
-  for (const w of VARIANT_WIDTHS) variants.push({ width: w, body: await img.clone().resize({ width: w, withoutEnlargement: true }).webp({ quality: 78 }).toBuffer() })
-  return { original, width: om.width ?? null, height: om.height ?? null, variants }
+  try {
+    let meta
+    try { meta = await sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 }).metadata() } catch { throw new FouladError("invalid_input", "This file is not a supported image", { reason: "unsupported_type" }) }
+    const expected = kind === "avif" ? "heif" : kind
+    if (expected && meta.format !== expected) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
+    const img = sharp(buf, { limitInputPixels: 50_000_000 }).rotate()
+    const resized = img.clone().resize({ width: MAX_SIDE, height: MAX_SIDE, fit: "inside", withoutEnlargement: true })
+    const alpha = !!meta.hasAlpha
+    // No withMetadata(): EXIF (GPS, camera, owner), XMP and ICC profiles are not copied to any stored file.
+    const original = alpha
+      ? { body: await resized.clone().png({ compressionLevel: 9, palette: true }).toBuffer(), ext: "png", type: "image/png" }
+      : { body: await resized.clone().jpeg({ quality: 84, mozjpeg: true }).toBuffer(), ext: "jpg", type: "image/jpeg" }
+    const om = await sharp(original.body).metadata()
+    const variants: { width: number; body: Buffer }[] = []
+    for (const w of VARIANT_WIDTHS) variants.push({ width: w, body: await img.clone().resize({ width: w, withoutEnlargement: true }).webp({ quality: 78 }).toBuffer() })
+    return { original, width: om.width ?? null, height: om.height ?? null, variants }
+  } catch (e) {
+    if (e instanceof FouladError) throw e
+    throw new FouladError("invalid_input", "The image is damaged or incomplete", { reason: "corrupt_image" })
+  }
+}
+
+/**
+ * A validated image re-encoded for a small fixed use (profile photo): bounded size, orientation applied, no metadata
+ * (EXIF, GPS, XMP, ICC are not copied). PNG when the image has transparency, JPEG otherwise.
+ */
+export async function reencodeImage(buf: Buffer, kind: ImageKind, maxSide: number) {
+  const sharp = loadSharp()
+  try {
+    const meta = await sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 }).metadata()
+    if (meta.format !== (kind === "avif" ? "heif" : kind)) throw new FouladError("invalid_input", "The image content does not match its type", { reason: "type_mismatch" })
+    const img = sharp(buf, { limitInputPixels: 50_000_000 }).rotate().resize({ width: maxSide, height: maxSide, fit: "inside", withoutEnlargement: true })
+    return meta.hasAlpha
+      ? { body: await img.png({ compressionLevel: 9, palette: true }).toBuffer(), ext: "png" as const, type: "image/png" }
+      : { body: await img.jpeg({ quality: 86, mozjpeg: true }).toBuffer(), ext: "jpg" as const, type: "image/jpeg" }
+  } catch (e) {
+    if (e instanceof FouladError) throw e
+    throw new FouladError("invalid_input", "The image is damaged or incomplete", { reason: "corrupt_image" })
+  }
 }
 
 /** Stores an image in the business's library (deduplicated, optimised, within the allowance). */
-export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffer, o: { source?: "upload" | "import" | "ai"; source_url?: string | null; alt?: { en?: string; ar?: string } | null; title?: string | null; tags?: string[] } = {}) {
-  if (!buf.length) throw new FouladError("invalid_input", "Empty file")
-  if (buf.length > MAX_INPUT_BYTES) throw new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large", max_bytes: MAX_INPUT_BYTES })
+export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffer, o: { source?: "upload" | "import" | "ai"; source_url?: string | null; alt?: { en?: string; ar?: string } | null; title?: string | null; tags?: string[]; declaredType?: string | null } = {}) {
+  // One validation for every entry point: magic bytes, declared type, size, dimensions, SVG and active content.
+  const checked = assertImage(buf, o.declaredType)
   const sha = crypto.createHash("sha256").update(buf).digest("hex")
   const [existing] = await svc(c).listMediaAssets({ tenant_id: tenantId, sha256: sha }, { take: 1 })
   if (existing) {
     if (o.alt && !existing.alt) await svc(c).updateMediaAssets({ id: existing.id, alt: o.alt })
     return { asset: assetView({ ...existing, alt: existing.alt ?? o.alt ?? null }), deduplicated: true }
   }
-  const p = await optimise(buf, { studio: await studioEnabled(c, tenantId) })
+  const p = await optimise(buf, checked.kind)
   const total = p.original.body.length + p.variants.reduce((s, v) => s + v.body.length, 0)
   const allowance = await allowanceBytes(c, tenantId)
   if (allowance !== null) {
@@ -148,73 +140,27 @@ export async function ingestImage(c: C, actor: any, tenantId: string, buf: Buffe
   return { asset: assetView(row), deduplicated: false, optimised: { input_bytes: buf.length, stored_bytes: total } }
 }
 
-/* ---------------------------------------------------------------- import from an https URL (SSRF-safe) */
+/* ---------------------------------------------------------------- import from an https URL */
 
-const blocked = new net.BlockList()
-for (const [a, p] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 3]] as const) blocked.addSubnet(a, p, "ipv4")
-for (const [a, p] of [["::", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["100::", 64], ["2001::", 23], ["2001:db8::", 32], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8]] as const) blocked.addSubnet(a, p, "ipv6")
-
-/** True for any address that is not a public one (also IPv4-mapped IPv6, which the IPv4 rules cover). */
-export function privateIp(ip: string) {
-  if (net.isIPv4(ip)) return blocked.check(ip, "ipv4")
-  return !net.isIPv6(ip) || blocked.check(ip, "ipv6")
-}
-
-type Address = { address: string; family: number }
-type Fetched = { status: number; location: string | null; length: number; body: AsyncIterable<Uint8Array>; discard: () => void }
-
-/** Network access of the importer, replaceable in tests. The connection goes only to the address that was checked. */
-export const importNet = {
-  resolve: (host: string): Promise<Address[]> => dns.lookup(host, { all: true }),
-  get: (url: URL, pinned: Address, signal: AbortSignal): Promise<Fetched> =>
-    new Promise((resolve, reject) => {
-      const req = https.request(url, {
-        method: "GET", signal, agent: false, headers: { "user-agent": "SedraMediaImport/1.0", accept: "image/*" },
-        lookup: ((_h: string, o: any, cb: any) => (o?.all ? cb(null, [pinned]) : cb(null, pinned.address, pinned.family))) as any,
-      }, (res) => resolve({ status: res.statusCode ?? 0, location: res.headers.location ?? null, length: Number(res.headers["content-length"] ?? 0), body: res, discard: () => res.destroy() }))
-      req.on("error", reject)
-      req.end()
-    }),
-}
-
-export async function fetchExternalImage(rawUrl: string) {
-  let url = new URL(rawUrl)
-  const downloadFailed = (status?: number) => new FouladError("conflict", status ? `The image could not be downloaded (HTTP ${status})` : "The image could not be downloaded", { reason: "download_failed" })
-  const tooLarge = () => new FouladError("invalid_input", "The image is larger than 15 MB", { reason: "too_large" })
-  for (let hop = 0; hop < 4; hop++) {
-    if (url.protocol !== "https:") throw new FouladError("invalid_input", "Only https links can be imported", { reason: "https_only" })
-    const notAllowed = () => new FouladError("invalid_input", "This link cannot be imported", { reason: "url_not_allowed" })
-    if (url.username || url.password || (url.port && url.port !== "443")) throw notAllowed()
-    const host = url.hostname.replace(/^\[|\]$/g, "")
-    const addrs = net.isIP(host) ? [{ address: host, family: net.isIP(host) }] : await importNet.resolve(host).catch(() => [] as Address[])
-    if (!addrs.length || addrs.some((a) => privateIp(a.address))) throw notAllowed()
-    const r = await importNet.get(url, addrs[0], AbortSignal.timeout(15_000)).catch(() => null)
-    if (!r) throw downloadFailed()
-    if (r.status >= 300 && r.status < 400 && r.location) { r.discard(); url = new URL(r.location, url); continue }
-    if (r.status < 200 || r.status >= 300) { r.discard(); throw downloadFailed(r.status) }
-    if (r.length > MAX_INPUT_BYTES) { r.discard(); throw tooLarge() }
-    const chunks: Buffer[] = []
-    let n = 0
-    for await (const ch of r.body) {
-      n += ch.length
-      if (n > MAX_INPUT_BYTES) { r.discard(); throw tooLarge() }
-      chunks.push(Buffer.from(ch))
-    }
-    return { body: Buffer.concat(chunks), final_url: url.toString() }
-  }
-  throw new FouladError("invalid_input", "Too many redirects", { reason: "too_many_redirects" })
+/** Imports go through the pinned, re-checked fetch in public-fetch.ts (the checked address is the one connected to, every hop checked). */
+export async function fetchExternalImage(rawUrl: string, deps: Partial<Pick<import("./public-fetch").GuardOptions, "lookup" | "request">> = {}) {
+  return fetchPublicHttps(rawUrl, { maxBytes: MAX_INPUT_BYTES, ...deps })
 }
 
 /* ---------------------------------------------------------------- short-lived upload URLs */
 
 const signKey = () => crypto.createHmac("sha256", process.env.APP_JWT_SECRET || process.env.JWT_SECRET || "dev-only-jwt_secret").update("sedra-media-upload").digest()
-const used = new Map<string, number>()
 export function createUploadToken(tenantId: string, actor: any, ttlMs = 15 * 60_000) {
   const payload = Buffer.from(JSON.stringify({ t: tenantId, a: `${actor.type}:${actor.id}`, e: Date.now() + ttlMs, n: crypto.randomBytes(9).toString("base64url") })).toString("base64url")
   const sig = crypto.createHmac("sha256", signKey()).update(payload).digest("base64url")
   return { token: `${payload}.${sig}`, expires_at: new Date(Date.now() + ttlMs).toISOString() }
 }
-export function redeemUploadToken(token: string) {
+/**
+ * Verifies the link, then spends it ONCE in the shared store (Redis cache plus lock in production), so a second instance or a
+ * restart cannot replay it (WS-08); production without the shared store refuses. The person or assistant it was issued to must
+ * still be a team member (operator or above) of the business when it is used.
+ */
+export async function redeemUploadToken(c: C, token: string) {
   const [payload, sig] = String(token).split(".")
   if (!payload || !sig) throw new FouladError("unauthenticated", "Invalid upload link")
   const want = crypto.createHmac("sha256", signKey()).update(payload).digest()
@@ -222,10 +168,24 @@ export function redeemUploadToken(token: string) {
   if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) throw new FouladError("unauthenticated", "Invalid upload link")
   const p = JSON.parse(Buffer.from(payload, "base64url").toString())
   if (Date.now() > p.e) throw new FouladError("unauthenticated", "The upload link expired", { reason: "expired" })
-  if (used.has(p.n)) throw new FouladError("conflict", "The upload link was already used", { reason: "already_used" })
-  used.set(p.n, p.e)
-  for (const [k, e] of used) if (e < Date.now()) used.delete(k)
-  const [type, id] = String(p.a).split(":")
+  const [type, ...rest] = String(p.a).split(":")
+  const id = rest.join(":")
+  // Membership first: a revoked person's link is refused without spending it.
+  const members = await c.resolve(TENANT_MODULE).listTenantMembers({ tenant_id: p.t, actor_type: type, actor_id: id }, { take: 1 })
+  if (!members.length || !["owner", "manager", "operator"].includes(members[0].role)) throw new FouladError("forbidden", "The upload link is no longer valid for this business", { reason: "membership_revoked" })
+  const { isProductionRuntime } = require("./runtime-env") as typeof import("./runtime-env")
+  if (isProductionRuntime() && !String(process.env.REDIS_URL ?? "").trim()) throw new FouladError("unavailable", "Uploads are temporarily unavailable. Try again shortly.", { reason: "store_unavailable" })
+  const { withLock, kvGet, kvSet, KvUnavailable } = require("./onboarding/kv") as typeof import("./onboarding/kv")
+  const key = `media-upload-nonce:${p.n}`
+  try {
+    await withLock(c, key, async () => {
+      if (await kvGet(c, key, true)) throw new FouladError("conflict", "The upload link was already used", { reason: "already_used" })
+      await kvSet(c, key, 1, Math.max(60, Math.ceil((p.e - Date.now()) / 1000) + 60), true)
+    })
+  } catch (e) {
+    if (e instanceof KvUnavailable) throw new FouladError("unavailable", "Uploads are temporarily unavailable. Try again shortly.", { reason: "store_unavailable" })
+    throw e
+  }
   return { tenantId: p.t as string, actor: { type, id } }
 }
 
@@ -273,10 +233,13 @@ export async function deleteUnusedAsset(c: C, tenantId: string, id: string) {
  * site unchanged until publish). Only image values change; the result goes through updateDraft like any other edit.
  * An edit saved in between is never overwritten: the replacement starts again on the newer draft.
  */
-export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string, changedBy: ChangedBy) {
+export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, toUrl: string, changedBy: ChangedBy, ifRevision?: string | null) {
   for (let attempt = 1; ; attempt++) {
     const [site] = await svc(c).listWebsites({ tenant_id: tenantId }, { take: 1 })
     if (!site) throw new FouladError("not_found", "No website yet")
+    const rev = draftRevision(site.draft)
+    // Compare-and-swap (WS-04): a caller that read the draft earlier passes its revision; a concurrent edit is never overwritten.
+    if (ifRevision && ifRevision !== rev) throw new FouladError("conflict", "The website draft changed since you read it. Read it again and reapply your change.", { reason: "revision_conflict", current_revision: rev })
     const draft = JSON.parse(JSON.stringify(site.draft))
     const found = imageUrls(draft).filter((f) => f.url === fromUrl)
     if (!found.length) return { replaced: 0 }
@@ -286,10 +249,11 @@ export async function replaceInDraft(c: C, tenantId: string, fromUrl: string, to
     if (owned.length) throw contentError(owned.map((f) => ({ pointer: "/" + f.path.join("/"), code: "profile_owned_key", message: `${f.path.join(".")} belongs to the business profile. Change it with business.profile.update` })))
     for (const f of found) f.path.slice(0, -1).reduce((v: any, k) => v[k], draft)[f.path[f.path.length - 1]] = toUrl
     try {
-      await updateDraft(c, tenantId, draft, undefined, draftRevision(site.draft), changedBy)
+      await updateDraft(c, tenantId, draft, undefined, rev, changedBy)
       return { replaced: found.length }
     } catch (e: any) {
-      if (e?.details?.reason !== "revision_conflict" || attempt >= 8) throw e
+      // Without if_revision a concurrent edit means start again on the newer draft; with it the caller must reread.
+      if (ifRevision || e?.details?.reason !== "revision_conflict" || attempt >= 8) throw e
     }
   }
 }

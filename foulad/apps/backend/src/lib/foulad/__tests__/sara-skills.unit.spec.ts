@@ -117,6 +117,11 @@ describe("ERP-backed skills stay silent without a ledger and never invent figure
     expect(ev.breaches).toEqual([])
     expect(ev.decision).toMatchObject({ ledger_available: false })
   })
+  it("receivables follow-up: an instalment names its own currency", async () => {
+    const { ctx, skill } = fake("sales.receivables_followup", { "finance.installments.outstanding": { instalments: [{ invoice: "SINV-2", currency: "USD", due_date: "2026-12-11", remaining: "25.00" }] }, "finance.erp_report": { available: false } })
+    const ev = await skill.evaluate!(ctx)
+    expect(adviceOf(ev.breaches[0]).what.en).toContain("25.00 USD")
+  })
   it("receivables follow-up: an instalment due soon and a large overdue balance are flagged from ERP rows", async () => {
     const { ctx, skill } = fake("sales.receivables_followup", {
       "finance.installments.outstanding": { instalments: [{ invoice: "SINV-1", due_date: "2026-12-11", remaining: "25.000" }] },

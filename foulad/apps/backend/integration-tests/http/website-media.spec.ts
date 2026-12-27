@@ -3,7 +3,7 @@ import { createUsersWorkflow } from "@medusajs/medusa/core-flows"
 import { provisionTenant } from "../../src/lib/foulad/provision"
 import { issueSession } from "../../src/lib/foulad/app-auth"
 import { getSite, publish, updateDraft, draftRevision } from "../../src/lib/foulad/website"
-import { importNet } from "../../src/lib/foulad/media-library"
+import * as publicFetch from "../../src/lib/foulad/public-fetch"
 import { storedMedia } from "../../src/lib/foulad/website-media"
 import { generateSecret } from "../../src/lib/foulad/keys"
 import { TENANT_MODULE } from "../../src/modules/tenant"
@@ -25,7 +25,7 @@ medusaIntegrationTestRunner({
   testSuite: ({ api, getContainer }) => {
     describe("Website Studio artwork", () => {
       const ctx: Record<string, any> = {}
-      const realNet = { ...importNet }
+      let fetchSpy: jest.SpyInstance | undefined
       const realRead = storedMedia.read
       const realFetch = global.fetch
       // Stored files get their production form (https on the media host) instead of the local disk's http address.
@@ -40,8 +40,8 @@ medusaIntegrationTestRunner({
       }
       const attach = async (color: string, o: { tenant?: string; as?: string } = {}) => {
         const body = await png(color)
-        importNet.resolve = async () => [{ address: "93.184.216.34", family: 4 }]
-        importNet.get = async () => ({ status: 200, location: null, length: body.length, body: (async function* () { yield body })(), discard: () => undefined })
+        fetchSpy?.mockRestore()
+        fetchSpy = jest.spyOn(publicFetch, "fetchPublicHttps").mockResolvedValue({ body, final_url: "https://files.example/chat.png", content_type: "image/png" })
         const r = await call("media.import_attachment", { file: { download_url: "https://files.example/chat.png", file_id: "file_1", mime_type: "image/png", file_name: "art.png" }, ai_generated: true }, o)
         if (r.data?.data?.asset) stored[r.data.data.asset.url] = body
         return r
@@ -80,7 +80,7 @@ medusaIntegrationTestRunner({
         global.fetch = (async (input: any, init?: any) => (String(input).startsWith(ingest.MEDIA_INGEST_URL) ? new Response("ok") : realFetch(input, init))) as typeof fetch
       })
       afterEach(() => {
-        Object.assign(importNet, realNet); storedMedia.read = realRead; global.fetch = realFetch
+        fetchSpy?.mockRestore(); fetchSpy = undefined; storedMedia.read = realRead; global.fetch = realFetch
         for (const k of [...Object.keys(ingest), "WEBSITE_STUDIO_QA_BUSINESSES"]) delete process.env[k]
       })
 
@@ -127,8 +127,8 @@ medusaIntegrationTestRunner({
         for (const r of [await call("website.media.slots", {}), await attach("#010101"), await call("media.crop", { id: "med_none", x: 0, y: 0, width: 1, height: 1 }), await call("website.media.assign", { slot: "/seo/image_url", asset_id: "med_none", if_revision: "r", merchant_selected: true })]) {
           expect(r.data.error?.details?.reason).toBe("website_studio_disabled")
         }
-        // GIF uploads keep working where the Studio is off.
-        expect((await putGif("#123456")).status).toBeLessThan(300)
+        // GIF uploads are refused by the shared image validation, whether or not the Studio is on.
+        expect((await putGif("#123456")).status).toBe(400)
         process.env.WEBSITE_STUDIO_QA_BUSINESSES = "qa-artco"
         expect((await putGif("#654321")).status).toBe(400)
       })

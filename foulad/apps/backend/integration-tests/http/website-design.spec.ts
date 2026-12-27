@@ -91,6 +91,33 @@ medusaIntegrationTestRunner({
         expect((await invoke("website.update_draft", { patch: { branding: { ...before.branding, appearance: "light" } } })).status).toBe(200)
         expect((await invoke("website.apply_template", {})).status).toBe(200)
       })
+      it("keeps the closed font list and the token rules on every path of a Website Studio business (#510 with #516)", async () => {
+        const c = getContainer()
+        const a: any = await provisionTenant(c, { handle: "qa-design", name: "Design Co", industry: "cafe" })
+        const { result } = await createUsersWorkflow(c).run({ input: { users: [{ email: "owner@qa-design.test" }] } as any })
+        await (c.resolve(TENANT_MODULE) as any).createTenantMembers([{ tenant_id: a.tenant.id, actor_type: "user", actor_id: result[0].id, role: "owner" }])
+        Object.assign(ctx, { id: a.tenant.id, tok: (await issueSession(c, result[0].id, "email")).access_token })
+        await createStarterDraft(c, ctx.id, "cafe")
+        process.env.WEBSITE_STUDIO_QA_BUSINESSES = "qa-design"
+        const before = (await site()).draft
+        const codes = (r: any) => (r.data?.error?.details?.issues ?? []).map((x: any) => x.code)
+        // A font outside the closed list is an error for a person too (the design check alone only warns people).
+        const font = await invoke("website.update_draft", { patch: { branding: { ...before.branding, font_latin: 'Evil Font"};x{y' } } })
+        expect([font.status, codes(font)]).toEqual([400, expect.arrayContaining(["font_not_approved"])])
+        // Template syntax other than the closed profile tokens stays refused.
+        for (const en of ["{{unknown}}", "{{ constructor }}"]) {
+          const t = await invoke("website.update_draft", { patch: { announcement: { en } } })
+          expect([t.status, codes(t)]).toEqual([400, expect.arrayContaining(["unsafe_template"])])
+        }
+        expect((await invoke("website.update_draft", { patch: { announcement: { en: "Welcome to {{trading_name}}" } } })).status).toBe(200)
+        // The design update saves through updateDraft: the platform legal links stay and nothing is published.
+        const rev = await revision()
+        expect((await invoke("website.design.update", { if_revision: rev, button_style: "square" })).status).toBe(200)
+        const end: any = await site()
+        expect(end.draft.navigation.footer.map((x: any) => x.href)).toEqual(expect.arrayContaining(["https://sedra.one/terms", "https://sedra.one/privacy"]))
+        expect(end.draft.branding.font_latin).toBe(before.branding.font_latin)
+        expect(end.published ?? null).toBeNull()
+      })
     })
   },
 })

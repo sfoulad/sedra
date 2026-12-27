@@ -1,6 +1,7 @@
 import { WEBSITE_MODULE } from "../../modules/website"
 import { FouladError } from "./errors"
-import { ingestImage, MAX_INPUT_BYTES, sniffImage } from "./media-library"
+import { ingestImage, MAX_INPUT_BYTES } from "./media-library"
+import { sniffImageKind } from "./image-validation"
 
 /**
  * Website Studio artwork: the image slots of a website configuration, assigning a library image to one slot of the
@@ -98,7 +99,7 @@ export type Rect = { x: number; y: number; width: number; height: number }
 
 /** Cuts a rectangle given as fractions (0 to 1) of the image. */
 export async function cropBytes(buf: Buffer, r: Rect) {
-  if (!sniffImage(buf)) throw new FouladError("invalid_input", "This file is not a supported image", { reason: "unsupported_type" })
+  if (!sniffImageKind(buf)) throw new FouladError("invalid_input", "This file is not a supported image", { reason: "unsupported_type" })
   const sharp = require("sharp") as typeof import("sharp")
   const meta = await sharp(buf).metadata()
   const W = meta.width ?? 0, H = meta.height ?? 0
