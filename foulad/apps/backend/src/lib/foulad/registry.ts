@@ -36,6 +36,19 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   /** Whether the capability operates on exactly one tenant. */
   tenantScoped: boolean
   input: I
+  /**
+   * Names under which a caller may send an input key, as { alias: key }. The pipeline renames an alias to the key before
+   * validation (any channel), so handlers, stored approvals and replays only ever see the key. The alias is also what the MCP
+   * gateway offers instead of the key, for a key whose name the gateway takes for its own request-level argument (reason, ...).
+   * The key stays accepted everywhere it is accepted today. Sending both with different values is refused (input_alias_conflict).
+   * Published in the descriptor as input_aliases (additive).
+   */
+  inputAliases?: Record<string, string>
+  /**
+   * Input keys whose meaning over MCP is carried by the gateway's own request-level argument of the same name (dry_run). The
+   * gateway offers its argument and not the key; the call has the same effect (the capability's preview). Published as gateway_inputs.
+   */
+  gatewayInputs?: string[]
   /** May run for marketplace vendor seats (handler filters to ctx.vendorId). Default: denied for vendors. */
   vendorAware?: boolean
   /** Business permission required in addition to minRole (owners can grant or withdraw it per member). */
@@ -125,6 +138,26 @@ export function listCapabilities() {
   return [...registry.values()]
 }
 
+/**
+ * Renames the aliases a capability declares (inputAliases) to their input keys in a raw input object. Anything that is not a
+ * plain object is returned as is. `conflict` names the alias when the alias and its key both arrive with different values; the
+ * input is then returned unchanged so strict validation refuses it.
+ */
+export function resolveInputAliases(cap: Pick<Capability<any>, "inputAliases">, raw: unknown): { input: unknown; conflict: string | null } {
+  const aliases = cap.inputAliases
+  if (!aliases || !raw || typeof raw !== "object" || Array.isArray(raw)) return { input: raw, conflict: null }
+  const src = raw as Record<string, unknown>
+  let out: Record<string, unknown> | null = null
+  for (const [alias, key] of Object.entries(aliases)) {
+    if (!Object.prototype.hasOwnProperty.call(src, alias)) continue
+    if (Object.prototype.hasOwnProperty.call(src, key) && JSON.stringify(src[key]) !== JSON.stringify(src[alias])) return { input: raw, conflict: alias }
+    out ??= { ...src }
+    if (!Object.prototype.hasOwnProperty.call(out, key)) out[key] = src[alias]
+    delete out[alias]
+  }
+  return { input: out ?? raw, conflict: null }
+}
+
 /** False while the capability's release flag is off: it is then refused (pipeline) and not listed to callers. */
 export function isCapabilityEnabled(cap: Capability<any>, env: NodeJS.ProcessEnv = process.env) {
   return !cap.feature || featureEnabled(cap.feature, env)
@@ -166,6 +199,8 @@ export function describeCapability(cap: Capability<any>) {
     // still accepts dry_run (the pipeline then returns a generic would_invoke echo), so supports_dry_run is unchanged.
     dry_run_preview: cap.action !== "read" && typeof cap.preview === "function",
     returns_untrusted_content: !!cap.returnsUntrustedContent,
+    ...(cap.inputAliases ? { input_aliases: cap.inputAliases } : {}),
+    ...(cap.gatewayInputs ? { gateway_inputs: cap.gatewayInputs } : {}),
     input_schema: schema,
   }
 }

@@ -274,6 +274,7 @@ defineCapability({
   name: "bookings.exceptions.add", title: "Add time off, holiday, maintenance or extra hours",
   description: "Adds an absolute exception (ISO times with offset): time_off/holiday/maintenance remove availability, extra_availability adds it. Existing bookings inside the period are reported, not cancelled. Supports dry_run.",
   action: "write", scope: "bookings:write", minRole: "manager", tenantScoped: true,
+  inputAliases: { exception_reason: "reason" },
   input: z.object({ owner_type: z.enum(["location", "staff", "resource"]), owner_id: z.string(), kind: z.enum(["time_off", "holiday", "maintenance", "extra_availability"]), starts_at: iso, ends_at: iso, reason: z.string().max(200).optional() }).strict()
     .refine((e) => new Date(e.starts_at) < new Date(e.ends_at), "starts_at must be before ends_at"),
   handler: async (ctx, i) => {
@@ -448,6 +449,7 @@ defineCapability({
   name: "bookings.cancel_request", title: "Request a booking cancellation",
   description: "Asks a person to approve cancelling a booking (with a full refund of online payments). Nothing changes until a manager approves it in the Sedra app.",
   action: "sensitive", scope: "bookings:write", minRole: "manager", tenantScoped: true,
+  inputAliases: { cancellation_reason: "reason" },
   input: z.object({ id: id("bkg"), reason: z.string().min(3).max(500) }).strict(),
   preview: async (ctx, i) => {
     const [b] = await owned(ctx, "Booking", [i.id])

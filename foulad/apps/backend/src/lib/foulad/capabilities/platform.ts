@@ -151,6 +151,7 @@ defineCapability({
   scope: "operations:read",
   minRole: "viewer",
   tenantScoped: true,
+  inputAliases: { revision_reason: "reason" },
   input: z.object({ approval_id: z.string().min(3).max(64), input: z.record(z.string(), z.unknown()), reason: z.string().max(500).optional() }).strict(),
   preview: async (ctx, i) => {
     const apr = await revisableOriginal(ctx.container, ctx.actor, ctx.tenantId!, ctx.vendorId, i.approval_id)

@@ -70,6 +70,7 @@ defineCapability({
   title: "Update a support conversation",
   description: `Changes status (allowed_next), priority, category, tags (${Object.keys(TAGS).length} fixed tags; support.manage) or the assignee: { type: person | specialist, id }, "me" (take it; support.reply) or null (unassign; support.manage). if_updated_at refuses a stale change (409 conflict, reason stale_state). Beta.`,
   action: "write", scope: "orders:write", minRole: "viewer", permission: "support.reply", tenantScoped: true,
+  inputAliases: { update_reason: "reason" },
   input: z.object({
     conversation_id: Id,
     status: z.enum(["open", "pending", "resolved", "closed"]).optional(),
@@ -88,6 +89,7 @@ defineCapability({
   title: "Escalate a customer conversation to Sedra support",
   description: "Brings Sedra support into a customer conversation (support.manage), with a reason (3-300 characters). The customer sees that Sedra support joined, not the reason. Beta.",
   action: "write", scope: "orders:write", minRole: "viewer", permission: "support.manage", tenantScoped: true,
+  inputAliases: { escalation_reason: "reason" },
   input: z.object({ conversation_id: Id, reason: z.string().max(300) }).strict(),
   handler: async (ctx, i) => escalateConversation(ctx.container, await v(ctx), i.conversation_id, i),
 })

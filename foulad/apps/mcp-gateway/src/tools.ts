@@ -18,6 +18,8 @@ const GATEWAY_FIELDS = {
   reason: { type: "string", maxLength: 500, description: "Why this sensitive change is requested (shown to the human approver)." },
 } as const
 
+const BUSINESS_REASON_NOTE = "The reason kept with the record itself. Separate from the request reason shown to an approver."
+
 /**
  * Destructive = may delete, cancel, reverse, overwrite or take something offline (MCP destructiveHint). Core may set
  * `destructive` / `open_world` on a capability explicitly; otherwise the capability name decides. Additive creates and
@@ -50,8 +52,19 @@ export const toolSetSignature = (caps: Array<Pick<CapabilityDescriptor, "name" |
 /** Builds an MCP tool definition from a protocol-neutral Foulad capability descriptor. */
 export function toMcpTool(c: CapabilityDescriptor) {
   const base = c.input_schema && c.input_schema.type === "object" ? c.input_schema : { type: "object", properties: {} }
-  const properties: Record<string, unknown> = { ...(base.properties ?? {}) }
-  const required: string[] = [...(base.required ?? [])]
+  const properties: Record<string, unknown> = {}
+  const required: string[] = []
+  // A capability input key that has the name of one of the gateway's own arguments is offered under the alias Core declares for
+  // it (input_aliases), so it is never taken for the request-level argument; Core renames it back before validation. A key the
+  // gateway carries itself (gateway_inputs) is not offered twice. The request-level reason is never copied into either.
+  const offeredAs = new Map<string, string>(Object.entries(c.input_aliases ?? {}).map(([alias, key]) => [key, alias]))
+  const carried = new Set(c.gateway_inputs ?? [])
+  for (const [key, schema] of Object.entries((base.properties ?? {}) as Record<string, any>)) {
+    if (carried.has(key)) continue
+    const alias = offeredAs.get(key)
+    properties[alias ?? key] = alias && key === "reason" ? { ...schema, description: schema?.description ?? BUSINESS_REASON_NOTE } : schema
+  }
+  for (const key of (base.required ?? []) as string[]) if (!carried.has(key)) required.push(offeredAs.get(key) ?? key)
   if (c.tenant_scoped) properties.tenant = GATEWAY_FIELDS.tenant
   if (c.requires_idempotency_key) {
     properties.idempotency_key = GATEWAY_FIELDS.idempotency_key
@@ -60,7 +73,8 @@ export function toMcpTool(c: CapabilityDescriptor) {
   // dry_run stays in the schema of every write that had it (removing an argument is a breaking change, compat baseline);
   // only the description says whether a preview exists.
   if (c.requires_idempotency_key) properties.dry_run = advertisesDryRun(c) ? GATEWAY_FIELDS.dry_run : GATEWAY_FIELDS.dry_run_nopreview
-  if (c.requires_approval) properties.reason = GATEWAY_FIELDS.reason
+  // The request reason is for the person who approves. When the capability also has its own reason on the record, say which is which.
+  if (c.requires_approval) properties.reason = offeredAs.has("reason") ? { ...GATEWAY_FIELDS.reason, description: `${GATEWAY_FIELDS.reason.description} Not stored on the record: use ${offeredAs.get("reason")} for the reason kept with it.` } : GATEWAY_FIELDS.reason
   const notes = [
     c.requires_approval ? ((c as any).approval_executes_as === "approver"
       ? "Proposal only: nothing is recorded. A person reviews and approves it in the Sedra app, and it is then recorded under their name."

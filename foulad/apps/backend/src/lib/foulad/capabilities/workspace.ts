@@ -1,6 +1,6 @@
 import { refsWithUserDecision } from "../workforce/attention-reasons"
 import { z } from "zod"
-import { defineCapability, getCapability } from "../registry"
+import { defineCapability, getCapability, resolveInputAliases } from "../registry"
 import { FouladError } from "../errors"
 import { RULE_TYPES, checkPolicies, type RuleType } from "../business-policy"
 import { lastCompletePeriod, prepareReview } from "../business-review"
@@ -144,7 +144,7 @@ defineCapability({
   handler: async (ctx, i) => {
     const cap = getCapability(i.capability)
     if (!cap) throw new FouladError("not_found", "Unknown capability")
-    const parsed = cap.input.safeParse(i.input)
+    const parsed = cap.input.safeParse(resolveInputAliases(cap, i.input).input)
     if (!parsed.success) throw new FouladError("invalid_input", "The capability input is not valid", { reason: "invalid_capability_input" })
     const r = await checkPolicies(ctx, cap.name, parsed.data)
     const guidelines = await svc(ctx).listBusinessPolicies({ tenant_id: ctx.tenantId, status: "active", rule_type: "guideline" }, { take: 50 })
@@ -414,7 +414,7 @@ defineCapability({
     if (i.proposed_action) {
       const cap = getCapability(i.proposed_action.capability)
       if (!cap || !cap.tenantScoped || cap.platformOnly) throw new FouladError("invalid_input", "proposed_action must name a business capability", { reason: "unknown_capability" })
-      const parsed = cap.input.safeParse(i.proposed_action.input)
+      const parsed = cap.input.safeParse(resolveInputAliases(cap, i.proposed_action.input).input)
       if (!parsed.success) throw new FouladError("invalid_input", "proposed_action.input is not valid for that capability", { reason: "invalid_capability_input" })
       const r = await checkPolicies(ctx, cap.name, parsed.data)
       if (r?.violations.length) policy = r.violations

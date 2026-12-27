@@ -134,6 +134,7 @@ defineCapability({
   title: "Archive a memory entry",
   description: "Marks a memory entry as no longer true or relevant. It stays in the history (with who archived it and why) and is no longer returned as active. Pass the if_version you read.",
   ...WRITE,
+  inputAliases: { archive_reason: "reason" },
   input: z.object({ id: Id, if_version: Version, reason: z.string().trim().min(3).max(300) }).strict(),
   preview: async (ctx, i) => ({ will_archive: entryView(await one(ctx, "listMemoryEntries", i.id)) }),
   handler: async (ctx, i) => {

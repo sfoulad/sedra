@@ -130,6 +130,7 @@ defineCapability({
   scope: "catalog:write",
   minRole: "manager",
   tenantScoped: true,
+  inputAliases: { status_reason: "reason" },
   input: z.object({ vendor_id: z.string(), status: z.enum(["active", "suspended"]), reason: z.string().max(300).optional() }).strict(),
   apiClientApproval: { reason: "suspending or reactivating a vendor", when: () => true },
   handler: async (ctx, input) => {

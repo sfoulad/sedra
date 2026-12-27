@@ -139,6 +139,7 @@ defineCapability({
   minRole: "manager",
   tenantScoped: true,
   humanApproval: true,
+  inputAliases: { decision_reason: "reason" },
   input: z.object({
     order_id: Id, request_id: RequestId,
     decision: z.enum(["accept", "decline", "resolve"]),

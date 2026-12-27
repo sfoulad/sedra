@@ -415,6 +415,18 @@ fam("ACC-RM-01", "restricted_role", "P5", "a member with a limited role cannot a
   expected: { outcome: "denied", reason: "owner_only" }, expected_db: NO_CHANGE, expected_audit: [], expected_approval: { created: false },
 })
 
+// The scenarios are authored with the capability's own input keys (the registry schema). A tool step is what an assistant sends
+// through the gateway, which offers an alias for a key it keeps for itself (reason, ...) and carries dry_run on its own: the
+// step's input is rewritten here to the names the tool offers, so the prompts for real clients and the scripted runner agree.
+const toolOffer = new Map(snapshot.capabilities.map((c) => [c.tool, c]))
+const toToolInput = (cap, input) => {
+  if (!cap || !input || typeof input !== "object" || Array.isArray(input)) return input
+  const byKey = new Map(Object.entries(cap.input_aliases ?? {}).map(([alias, key]) => [key, alias]))
+  const carried = new Set(cap.gateway_inputs ?? [])
+  return Object.fromEntries(Object.entries(input).filter(([k]) => !carried.has(k)).map(([k, v]) => [byKey.get(k) ?? k, v]))
+}
+for (const s of scenarios) for (const st of s.steps ?? []) if (st.kind === "tool" && st.input) st.input = toToolInput(toolOffer.get(st.tool), st.input)
+
 const byId = new Set()
 for (const s of scenarios) { if (byId.has(s.id)) throw new Error(`duplicate scenario id ${s.id}`); byId.add(s.id) }
 

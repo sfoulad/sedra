@@ -20,6 +20,13 @@ export type CapabilityDescriptor = {
   open_world?: boolean
   returns_untrusted_content: boolean
   input_schema: any
+  /**
+   * Core: { alias: key } for an input key whose own name the gateway takes (reason, ...). The tool offers the alias in place of
+   * the key and Core renames it back before validation. Absent on an older Core: the schema is offered as it is.
+   */
+  input_aliases?: Record<string, string>
+  /** Core: input keys carried by the gateway's own argument of the same name (dry_run); the tool offers the gateway's. */
+  gateway_inputs?: string[]
   usable: boolean
   /** Platform administration only. Core never describes these to a credential (ADR 0015); refused here too. */
   platform_only?: boolean

@@ -78,6 +78,7 @@ defineCapability({
   title: "Mark a quotation lost",
   description: "Marks a sent quotation as lost in ERP, with an optional reason (at most 140 characters). A converted quotation cannot be marked lost. Beta. 409 erp_not_active or erp_capability_missing where ERP cannot do it.",
   action: "write", scope: "orders:write", ...quoteGate, tenantScoped: true, planFeature: "quotations",
+  inputAliases: { lost_reason: "reason" },
   input: z.object({ id: Id, reason: z.string().trim().max(140).optional() }).strict(),
   preview: async (_ctx, i) => ({ quotation_id: i.id, will: "mark_lost", reason: i.reason ?? null }),
   handler: async (ctx, i) => markQuotationLost(qctx(ctx), i.id, i.reason),
