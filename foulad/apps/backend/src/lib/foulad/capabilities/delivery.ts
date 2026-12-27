@@ -83,6 +83,8 @@ async function optionOfTenant(ctx: any, id: string) {
   const zones = await zonesOf(ctx)
   if (!zones.some((z) => z.option_ids.includes(id))) throw new FouladError("not_found", "Delivery option not found in this business")
   const { data } = await ctx.container.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "shipping_option", fields: OPTION_FIELDS, filters: { id } })
+  // The business's return option is not a delivery option: rewriting its rules here would turn it into one.
+  if ((data[0] as any)?.rules?.some((r: any) => r.attribute === "is_return" && String(r.value) === "true")) throw new FouladError("not_found", "Delivery option not found in this business")
   return data[0] as any
 }
 

@@ -4,15 +4,24 @@ import { Badge, Button, Checkbox, Container, Heading, Input, Label, Select, Stat
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { fetchJson } from "../../lib/sdk"
+import { formatMoney } from "../../lib/format-money"
 
-const bhd = (n: number | null | undefined, cur = "bhd") =>
-  n === null || n === undefined ? "–" : new Intl.NumberFormat("en-BH", { style: "currency", currency: cur.toUpperCase(), minimumFractionDigits: cur === "bhd" ? 3 : 2 }).format(n)
+// Intl applies each currency's own minor units (BHD 3, JPY 0); unknown or invalid codes are labelled, never thrown (admin/lib/format-money.ts).
+const money = formatMoney
+// One total per currency, each labelled with its own code; currencies are never combined.
+// An incomplete report has null money fields: say so instead of showing a dash or a partial sum.
+const incomplete = (sales: any) => sales?.completeness === "incomplete" || sales?.truncated === true
+const revenue = (sales: any, fallback?: string) =>
+  incomplete(sales) ? "Incomplete, not shown" : sales?.currencies?.length
+    ? sales.currencies.map((c: any) => money(c.revenue, c.currency_code)).join(" · ")
+    : money(sales?.revenue, sales?.currency_code ?? fallback)
 
 const statusColor = (s: string) => (["success", "executed", "succeeded", "active"].includes(s) ? "green" : ["denied", "failed", "rejected", "revoked"].includes(s) ? "red" : s === "pending" || s === "pending_approval" ? "orange" : "grey") as any
 
 function Overview({ data }: { data: any }) {
   return (
     <div className="flex flex-col gap-4">
+      {data.tenants_truncated && <Text size="small">Showing the first {data.tenants_cap} businesses only; the list is incomplete.</Text>}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {data.tenants.map((t: any) => (
           <Container key={t.id} className="flex flex-col gap-2 p-4">
@@ -25,8 +34,8 @@ function Overview({ data }: { data: any }) {
             </div>
             <Text size="small" className="text-ui-fg-subtle">{t.handle} · {t.role}</Text>
             <div className="grid grid-cols-2 gap-2 pt-2">
-              <Text size="small">Revenue 30d</Text><Text size="small" weight="plus">{bhd(t.sales_30d?.revenue, t.currency)}</Text>
-              <Text size="small">Orders 30d</Text><Text size="small" weight="plus">{t.sales_30d?.orders ?? "–"}</Text>
+              <Text size="small">Revenue 30d</Text><Text size="small" weight="plus">{revenue(t.sales_30d, t.currency)}</Text>
+              <Text size="small">Orders 30d</Text><Text size="small" weight="plus">{incomplete(t.sales_30d) ? "partial" : (t.sales_30d?.orders ?? "–")}</Text>
               <Text size="small">Products</Text><Text size="small" weight="plus">{t.products}</Text>
               <Text size="small">Customers</Text><Text size="small" weight="plus">{t.customers}</Text>
               <Text size="small">Low / out of stock</Text><Text size="small" weight="plus">{t.inventory ? `${t.inventory.low_stock} / ${t.inventory.out_of_stock}` : "–"}</Text>

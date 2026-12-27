@@ -32,10 +32,11 @@ export default defineSkill({
   notify: "managers_and_owners",
   async evaluate(ctx) {
     const { forecast: f, loaded } = await loadForecast(ctx)
-    if (!f) return { breaches: [], decision: { ledger_available: false, missing: loaded.missing } }
+    const excluded = loaded.excluded_currencies?.length ? { excluded_currencies: loaded.excluded_currencies } : {}
+    if (!f) return { breaches: [], decision: { ledger_available: false, missing: loaded.missing, ...excluded } }
     const cur = loaded.currency
     const expected = f.scenarios.find((s) => s.name === "expected")!, delayed = f.scenarios.find((s) => s.name === "delayed_30")!
-    const decision = { ledger_available: true, opening_cash: f.actual.opening_cash, expected_lowest: expected.lowest_cash, delayed_lowest: delayed.lowest_cash, first_negative_on: expected.first_negative_on, missing: loaded.missing }
+    const decision = { ledger_available: true, opening_cash: f.actual.opening_cash, expected_lowest: expected.lowest_cash, delayed_lowest: delayed.lowest_cash, first_negative_on: expected.first_negative_on, missing: loaded.missing, ...excluded }
     if (!expected.first_negative_on && !delayed.first_negative_on) return { breaches: [], decision }
     const sc = expected.first_negative_on ? expected : delayed
     const h = (s: typeof expected, d: number) => s.horizons.find((x) => x.days === d)!
@@ -50,7 +51,7 @@ export default defineSkill({
       prepared: [ztask(ctx, { id: "plan_cash", label: { en: "Add a task to plan cash for the coming weeks", ar: "أضف مهمة لتخطيط النقد للأسابيع القادمة" }, title: "Plan cash for the next 90 days", detail: `Projected to go below zero on ${sc.first_negative_on}. Collect overdue balances and review bills.`, priority: "high", dueInDays: 2 })],
     })
     const sev = sc.first_negative_on && Date.parse(sc.first_negative_on) - Date.parse(ctx.now.toISOString().slice(0, 10)) <= 30 * 864e5 && sc.name === "expected" ? "critical" : "warning"
-    return { breaches: [zbreach(`cash_forecast:${monthOf(ctx.now)}`, "cash", monthOf(ctx.now), sev, "Cash forecast", advice, { forecast: f, missing: loaded.missing })], decision }
+    return { breaches: [zbreach(`cash_forecast:${monthOf(ctx.now)}`, "cash", monthOf(ctx.now), sev, "Cash forecast", advice, { forecast: f, missing: loaded.missing, ...excluded })], decision }
   },
   notice: znotice({ en: "Your cash may run out", ar: "قد ينفد نقدك" }, (n) => ({ en: `${n} cash forecast warnings`, ar: `${n} تنبيهات توقع النقد` })),
 })

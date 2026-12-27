@@ -85,6 +85,12 @@ export type Capability<I extends z.ZodTypeAny = z.ZodTypeAny> = {
   returnsUntrustedContent?: boolean
   /** Side-effect-free description of what the call would do (dry-run / approval preview). */
   preview?: (ctx: CapabilityContext, input: z.infer<I>) => Promise<unknown>
+  /**
+   * Binds an approval to what the approver saw: called once when a proposal is stored, it returns the input that is saved
+   * with the approval and replayed at execution (for example website.publish records the draft revision and hash).
+   * It may refuse the proposal (a stale if_revision). Absent = the input is stored as sent.
+   */
+  bindProposal?: (ctx: CapabilityContext, input: z.infer<I>) => Promise<z.infer<I>>
   handler: (ctx: CapabilityContext, input: z.infer<I>) => Promise<unknown>
   /**
    * Runs when a person rejects an approval request for this capability, before the request is marked rejected (for
@@ -137,12 +143,18 @@ export function describeCapability(cap: Capability<any>) {
     platform_only: !!cap.platformOnly,
     requires_approval: cap.action === "sensitive" || !!cap.humanApproval,
     ...(cap.humanApproval ? { approval_executes_as: "approver" } : {}),
+    // Additive: part-gated capabilities. The call by an assistant or integration may become an approval request (always,
+    // or only for some inputs); requires_approval stays false for these, so clients that ignore this field are unchanged.
+    ...(cap.apiClientApproval ? { assistant_approval: { reason: cap.apiClientApproval.reason } } : {}),
     ...(cap.permission ? { permission: cap.permission } : {}),
     ...(cap.machineAccess ? { machine_access: true } : {}),
     ...(cap.machineAccess && cap.machineMinRole ? { machine_min_role: cap.machineMinRole } : {}),
     domain: cap.name.split(".")[0],
     requires_idempotency_key: cap.action !== "read",
     supports_dry_run: cap.action !== "read",
+    // Additive: true only when the capability implements a real, side-effect-free preview (cap.preview). Every write
+    // still accepts dry_run (the pipeline then returns a generic would_invoke echo), so supports_dry_run is unchanged.
+    dry_run_preview: cap.action !== "read" && typeof cap.preview === "function",
     returns_untrusted_content: !!cap.returnsUntrustedContent,
     input_schema: schema,
   }

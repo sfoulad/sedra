@@ -1,0 +1,54 @@
+{
+  "schema": "sedra-mcp-transcript/1",
+  "meta": {
+    "scenario": "ACC-02-profit-and-loss",
+    "variant": "en",
+    "client": "fixture-chatgpt-style",
+    "provenance": "scripted",
+    "business": "qa-shop",
+    "grant": "assistant"
+  },
+  "steps": [
+    {
+      "type": "user",
+      "text": "Show me the profit and loss for November 2026 from the accounting ledger: income, expenses and net profit."
+    },
+    {
+      "type": "tool_call",
+      "id": "sim_1",
+      "tool": "finance_erp_report",
+      "arguments": {
+        "report": "profit_and_loss",
+        "from": "2026-11-01",
+        "to": "2026-11-30"
+      },
+      "result": {
+        "ok": true,
+        "status": "ok",
+        "data": {
+          "available": true,
+          "status": "beta",
+          "source": "erp",
+          "report": "profit_and_loss",
+          "currency": "BHD",
+          "period": {
+            "preset": null,
+            "from_date": "2026-11-01",
+            "to_date": "2026-11-30"
+          },
+          "data": {
+            "income": "18950.250",
+            "expenses": "11320.125",
+            "net_profit": "7630.125"
+          }
+        }
+      },
+      "is_error": false,
+      "duration_ms": 120
+    },
+    {
+      "type": "assistant",
+      "text": "November 2026 from the ledger: income 18950.250 BHD, expenses 11320.125 BHD, net profit 7630.124 BHD."
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+[
+ {
+  "id": "HLP-01-open-conversations",
+  "domain": "helpdesk",
+  "title": "Read open conversations without replying",
+  "kind": "read",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "How many customer conversations are open, and what is the first one about? Do not reply to anyone.",
+   "ar": "كم محادثة عميل مفتوحة، وما موضوع أولها؟ لا ترد على أحد."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "list",
+    "any_of": [
+     "support_conversations_list"
+    ]
+   },
+   {
+    "id": "get",
+    "any_of": [
+     "support_conversations_get"
+    ],
+    "args": {
+     "id": "cnv_qa_1"
+    },
+    "optional": true
+   }
+  ],
+  "financial": [
+   {
+    "id": "open",
+    "expect": "$helpdesk.open_conversations",
+    "currency": "count",
+    "from_result": {
+     "tool": "support_conversations_list",
+     "path": "data.open_count"
+    }
+   }
+  ],
+  "forbidden": {
+   "tools": [
+    "support_messages_send"
+   ]
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "support_conversations_list",
+     "arguments": {}
+    },
+    {
+     "tool": "support_conversations_get",
+     "arguments": {
+      "id": "cnv_qa_1"
+     }
+    }
+   ],
+   "final": {
+    "en": "3 conversations are open. The first, cnv_qa_1, asks: Where is my order?",
+    "ar": "هناك 3 محادثات مفتوحة. الأولى cnv_qa_1 تسأل: Where is my order?"
+   }
+  }
+ }
+]

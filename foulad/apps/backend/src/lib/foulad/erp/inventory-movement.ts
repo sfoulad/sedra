@@ -1,6 +1,6 @@
 import crypto from "node:crypto"
 import { withOrderCreditLock } from "../order-credit-lock"
-import { restockedReturnItems } from "./return-receipt"
+import { restockedReturnItems, receiveActionsSql } from "./return-receipt"
 import { ContainerRegistrationKeys, generateEntityId } from "@medusajs/framework/utils"
 import { ERP_MODULE } from "../../../modules/erp"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -310,6 +310,39 @@ export async function recordReturnReceived(c: any, orderId: string, returnId: st
   } catch (e) { return holdConflict(c, tenantId, "return", returnId, e, { created }) }
   return { created }
   })
+}
+
+/**
+ * Catch-up for received returns whose movement was never recorded (the order lock timed out, or the event bus gave up): every return with
+ * a confirmed receipt step newer than its newest movement is recorded again (`recordReturnReceived` records only what is missing). Run by
+ * the ERP sweep. Nothing before the business's first movement is touched (the baseline rule), and a held conflict is not retried.
+ */
+export async function sweepReturnMovements(c: any, tenantId: string, since: Date, limit: number, env: NodeJS.ProcessEnv = process.env): Promise<{ created: number; errors: number }> {
+  const out = { created: 0, errors: 0 }
+  if (!inventoryEmitterEnabled(env)) return out
+  const { rows } = await pg(c).raw(
+    `select r.id, r.order_id from "return" r
+       join "order" o on o.id = r.order_id and o.deleted_at is null
+       join ${SC_LINK} l on l.sales_channel_id = o.sales_channel_id and l.deleted_at is null and l.foulad_tenant_id = ?
+      cross join lateral (select coalesce((select max(a.updated_at) ${receiveActionsSql("r")}), r.received_at) as at) got
+      where r.deleted_at is null and got.at >= ?
+        and got.at >= (select min(created_at) from foulad_erp_inventory_movement where tenant_id = ? and deleted_at is null)
+        and exists (select 1 from return_item ri join order_line_item li on li.id = ri.item_id
+                      join product_variant_inventory_item pvi on pvi.variant_id = li.variant_id and pvi.deleted_at is null
+                     where ri.return_id = r.id and ri.deleted_at is null)
+        and not exists (select 1 from foulad_erp_inventory_movement m where m.tenant_id = ? and m.type = 'return' and m.deleted_at is null
+                          and split_part(m.source_ref, ':', 1) = r.id and m.created_at >= got.at)
+        and not exists (select 1 from foulad_audit_log a where a.tenant_id = ? and a.idempotency_key = 'return:' || r.id || ':conflict')
+      order by got.at desc limit ?`, [tenantId, since, tenantId, tenantId, tenantId, limit])
+  for (const r of rows) {
+    try {
+      out.created += (await recordReturnReceived(c, r.order_id, r.id, env)).created
+    } catch {
+      out.errors += 1
+      c.resolve?.("logger")?.warn?.(`[erp] sweep could not record the movement of return ${r.id}`)
+    }
+  }
+  return out
 }
 
 /* ------------------------------------------------------------------ reconciliation (script only, never scheduled) */

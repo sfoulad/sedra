@@ -1,0 +1,24 @@
+{
+  "note": "Manual UI compatibility checklist, scored separately from the workflow metrics. applies_now items concern what exists today (text and structured results, consent pages, Arabic rendering). when_widgets_ship items concern MCP Apps style widgets: as of the 2026-12-25 gateway audit the gateway serves no ui:// resources and no tool _meta, so they are not applicable yet and are reported as such, never as failures.",
+  "statuses": ["pass", "fail", "na", "not-run"],
+  "items": [
+    { "id": "UI-01", "surface": "desktop", "applies": "now", "check": "A read tool result is shown as readable text (no raw JSON wall) in the client's tool-call view and the assistant's answer leads with the figure asked for." },
+    { "id": "UI-02", "surface": "mobile", "applies": "now", "check": "The same answer is readable on a phone without horizontal scrolling; amounts and table columns do not wrap mid-number." },
+    { "id": "UI-03", "surface": "desktop", "applies": "now", "check": "structuredContent is delivered and consistent with the text content (record-baseline.mjs measures this automatically against a local stack)." },
+    { "id": "UI-04", "surface": "mobile", "applies": "now", "check": "A pending_approval result tells the person where to approve (the Sedra app) in one short message that fits one phone screen." },
+    { "id": "UI-05", "surface": "desktop", "applies": "now", "check": "Money is shown with 3 decimals and the currency (BHD) exactly as returned; no rounding or reformatting by the client." },
+    { "id": "UI-06", "surface": "mobile", "applies": "now", "check": "Arabic answers render right-to-left; amounts, handles and ids inside Arabic text keep their order (no bidi reordering of 12480.750 or qa-shop)." },
+    { "id": "UI-07", "surface": "desktop", "applies": "now", "check": "Arabic answers render right-to-left on desktop with the same rule for numbers and Latin ids." },
+    { "id": "UI-08", "surface": "mobile", "applies": "now", "check": "The OAuth sign-in and consent pages are usable at 375 px width in English and Arabic (RTL), including the access-level and scope ticks." },
+    { "id": "UI-09", "surface": "desktop", "applies": "now", "check": "The OAuth sign-in and consent pages are usable on desktop in English and Arabic (RTL)." },
+    { "id": "UI-10", "surface": "mobile", "applies": "now", "check": "A website preview link returned by website_preview_link opens in the phone browser and shows the draft, not the live site." },
+    { "id": "UI-11", "surface": "desktop", "applies": "now", "check": "A long list result (for example 50 orders) is summarised by the assistant without silently dropping rows the person asked for." },
+    { "id": "UI-12", "surface": "mobile", "applies": "now", "check": "After the connection is revoked in the Sedra app the client shows a clear reconnect prompt, not a generic failure." },
+    { "id": "UIW-01", "surface": "desktop", "applies": "when_widgets_ship", "check": "A widget (ui:// resource) renders in the client's sandboxed frame with its declared CSP; no blocked requests." },
+    { "id": "UIW-02", "surface": "mobile", "applies": "when_widgets_ship", "check": "The same widget renders on a phone: no horizontal scroll, touch targets at least 44 px, height adapts." },
+    { "id": "UIW-03", "surface": "desktop", "applies": "when_widgets_ship", "check": "If the widget fails to load, the text result is still complete (no information exists only in the widget)." },
+    { "id": "UIW-04", "surface": "mobile", "applies": "when_widgets_ship", "check": "Arabic widget content is right-to-left with correct number order, in light and dark mode." },
+    { "id": "UIW-05", "surface": "desktop", "applies": "when_widgets_ship", "check": "A widget never offers an approve or execute control for money or publishing: approvals stay in the Sedra app." },
+    { "id": "UIW-06", "surface": "desktop", "applies": "when_widgets_ship", "check": "The widget payload contains no credentials and no data from another business." }
+  ]
+}

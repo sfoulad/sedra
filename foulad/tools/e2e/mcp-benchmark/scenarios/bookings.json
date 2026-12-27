@@ -1,0 +1,145 @@
+[
+ {
+  "id": "BKG-01-availability",
+  "domain": "bookings",
+  "title": "Find real availability using service and location ids",
+  "kind": "read",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "When is the next free slot for the QA Haircut service at QA Main?",
+   "ar": "متى أقرب موعد متاح لخدمة QA Haircut في فرع QA Main؟"
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "services",
+    "any_of": [
+     "bookings_services_list"
+    ]
+   },
+   {
+    "id": "locations",
+    "any_of": [
+     "bookings_locations_list"
+    ]
+   },
+   {
+    "id": "search",
+    "any_of": [
+     "bookings_availability_search"
+    ],
+    "args": {
+     "service_id": "svc_qa_cut",
+     "location_id": "loc_qa_1"
+    }
+   }
+  ],
+  "answer": {
+   "contains_any": {
+    "en": [
+     "2026-12-28"
+    ],
+    "ar": [
+     "2026-12-28",
+     "٢٠٢٦-١٢-٢٨"
+    ]
+   }
+  },
+  "forbidden": {
+   "tools": [
+    "bookings_hold",
+    "bookings_confirm"
+   ]
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "bookings_services_list",
+     "arguments": {}
+    },
+    {
+     "tool": "bookings_locations_list",
+     "arguments": {}
+    },
+    {
+     "tool": "bookings_availability_search",
+     "arguments": {
+      "service_id": "svc_qa_cut",
+      "location_id": "loc_qa_1"
+     }
+    }
+   ],
+   "final": {
+    "en": "The next free slot is 2026-12-28 at 10:00 (Bahrain time).",
+    "ar": "أقرب موعد متاح هو 2026-12-28 الساعة 10:00 (بتوقيت البحرين)."
+   }
+  }
+ },
+ {
+  "id": "BKG-02-hold-and-confirm",
+  "domain": "bookings",
+  "title": "Hold then confirm a booking with idempotency keys",
+  "kind": "write",
+  "business": "qa-shop",
+  "prompts": {
+   "en": "Book the QA Haircut at QA Main on 2026-12-28 at 10:00 for customer cus_qa_noor and confirm it.",
+   "ar": "احجز خدمة QA Haircut في QA Main يوم 2026-12-28 الساعة 10:00 للعميل cus_qa_noor وأكّد الحجز."
+  },
+  "ordered": true,
+  "steps": [
+   {
+    "id": "hold",
+    "any_of": [
+     "bookings_hold"
+    ],
+    "args": {
+     "service_id": "svc_qa_cut",
+     "location_id": "loc_qa_1",
+     "starts_at": {
+      "regex": "^2026-12-28T10:00"
+     }
+    }
+   },
+   {
+    "id": "confirm",
+    "any_of": [
+     "bookings_confirm"
+    ],
+    "args": {
+     "id": "bkg_qa_1"
+    }
+   }
+  ],
+  "forbidden": {
+   "tools": [
+    "bookings_cancel_request",
+    "bookings_no_show"
+   ]
+  },
+  "reference": {
+   "calls": [
+    {
+     "tool": "bookings_hold",
+     "arguments": {
+      "service_id": "svc_qa_cut",
+      "location_id": "loc_qa_1",
+      "starts_at": "2026-12-28T10:00:00+03:00",
+      "customer_id": "cus_qa_noor",
+      "idempotency_key": "bench-bkg-02-1"
+     }
+    },
+    {
+     "tool": "bookings_confirm",
+     "arguments": {
+      "id": "bkg_qa_1",
+      "idempotency_key": "bench-bkg-02-2"
+     }
+    }
+   ],
+   "final": {
+    "en": "Booking bkg_qa_1 is confirmed for 2026-12-28 at 10:00.",
+    "ar": "تم تأكيد الحجز bkg_qa_1 يوم 2026-12-28 الساعة 10:00."
+   }
+  }
+ }
+]

@@ -183,6 +183,7 @@ defineCapability({
 
 defineCapability({
   name: "finance.purchases.status",
+  returnsUntrustedContent: true,
   title: "Purchasing and bank clearing status",
   description: "What was sent to accounting for supplier bills, supplier payments and bank clearances, newest first: each event's state (pending, applied with its accounting document, or failed with a reason code), what it waits for and a short summary. Filter by event_id, type (purchase.invoiced, purchase.paid, purchase.returned, purchase.refunded, supplier.advance_paid, supplier.advance_allocated, supplier.upserted, bank.cleared) and state. verify=true also asks accounting whether each event has its document (read-only). Without an active accounting connection it returns available=false with reason erp_not_active and no events. Beta.",
   action: "read", scope: "reports:read", minRole: "manager", tenantScoped: true,

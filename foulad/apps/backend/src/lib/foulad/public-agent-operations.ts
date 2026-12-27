@@ -134,6 +134,8 @@ export const PUBLIC_AGENT_CAPABILITIES: readonly string[] = [
   "tenant.config.get",
   "tenants.list",
   "website.apply_template",
+  "website.design.get",
+  "website.design.update",
   "website.diff",
   "website.discard_draft",
   "website.get",

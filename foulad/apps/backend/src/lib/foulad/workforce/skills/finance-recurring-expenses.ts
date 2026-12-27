@@ -1,7 +1,7 @@
 import { defineSkill } from "../engine"
 import { fact } from "../advice"
 import { acct, money, num, zadvice, zbreach, znotice, ztask } from "../finance-kit"
-import { loadExpenseRows } from "../finance-loaders"
+import { loadExpenseRowsDetailed } from "../finance-loaders"
 import { detectRecurring } from "../finance-recurring"
 import type { Breach } from "../types"
 
@@ -32,7 +32,9 @@ export default defineSkill({
   notify: "managers_and_owners",
   async evaluate(ctx) {
     const today = ctx.now.toISOString().slice(0, 10)
-    const rows = await loadExpenseRows(ctx, 190)
+    const load = await loadExpenseRowsDetailed(ctx, 190)
+    const rows = load?.rows
+    const excluded = load?.excluded_currencies.length ? { excluded_currencies: load.excluded_currencies } : {}
     if (!rows) return { breaches: [], decision: { expenses_available: false } }
     const cur = String(ctx.tenant.currency ?? "").toUpperCase()
     const found = detectRecurring(rows, today)
@@ -51,7 +53,7 @@ export default defineSkill({
       })
       breaches.push(zbreach(`recurring:${r.key}:${r.last_date}`, "recurring_expense", r.key, "info", r.label, advice))
     }
-    return { breaches: breaches.slice(0, 8), decision: { expenses_available: true, recurring_found: found.length, flagged: breaches.length, monthly_total: Math.round(found.filter((r) => r.cadence === "monthly").reduce((s, r) => s + num(r.amount), 0) * 1000) / 1000 } }
+    return { breaches: breaches.slice(0, 8), decision: { ...excluded, expenses_available: true, recurring_found: found.length, flagged: breaches.length, monthly_total: Math.round(found.filter((r) => r.cadence === "monthly").reduce((s, r) => s + num(r.amount), 0) * 1000) / 1000 } }
   },
   notice: znotice({ en: "A regular expense needs a look", ar: "مصروف منتظم يحتاج نظرة" }, (n) => ({ en: `${n} regular expenses need a look`, ar: `${n} مصروفات منتظمة تحتاج نظرة` }), "info"),
 })
