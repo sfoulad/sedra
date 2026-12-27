@@ -1,3 +1,4 @@
+import { FouladError } from "./errors"
 /**
  * What a Sedra app client says it can do (Build 18 contract with Sedra Apple, 2026-12-03). The app sends
  * `X-Sedra-Client: ios` and `X-Sedra-App-Build: <integer>`; earlier builds send neither.
@@ -49,6 +50,9 @@ const reportHeaderValue = (headers: Headers | undefined): "grouped" | "grouped,c
 export function clientReadsCompleteness(headers: Headers | undefined): boolean {
   return reportHeaderValue(headers) === "grouped,completeness"
 }
+
+/** The refusal for an incomplete report asked by a build that cannot read `completeness` (422; never an empty list or a null total it would show as final). */
+export const incompleteReportRefusal = () => new FouladError("forbidden", "This report is incomplete and cannot be shown", { reason: "report_incomplete" })
 
 /**
  * REMOVE-WHEN: the minimum supported Sedra Apple build is >= the first build that sends `X-Sedra-Currency-Reports: grouped`.
