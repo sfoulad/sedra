@@ -172,11 +172,14 @@
     "read_only": false,
     "destructive": true,
     "required": [
+     "cancellation_reason",
      "id",
-     "idempotency_key",
-     "reason"
+     "idempotency_key"
     ],
     "properties": {
+     "cancellation_reason": {
+      "type": "string"
+     },
      "dry_run": {
       "type": "boolean"
      },
@@ -287,6 +290,9 @@
      "ends_at": {
       "type": "string"
      },
+     "exception_reason": {
+      "type": "string"
+     },
      "idempotency_key": {
       "type": "string"
      },
@@ -309,9 +315,6 @@
        "resource",
        "staff"
       ]
-     },
-     "reason": {
-      "type": "string"
      },
      "starts_at": {
       "type": "string"
@@ -2061,15 +2064,15 @@
      "idempotency_key": {
       "type": "string"
      },
-     "reason": {
-      "type": "string"
-     },
      "status": {
       "type": "string",
       "enum": [
        "active",
        "suspended"
       ]
+     },
+     "status_reason": {
+      "type": "string"
      },
      "tenant": {
       "type": "string"
@@ -2350,11 +2353,14 @@
     "read_only": false,
     "destructive": true,
     "required": [
+     "cancellation_reason",
      "idempotency_key",
-     "order_id",
-     "reason"
+     "order_id"
     ],
     "properties": {
+     "cancellation_reason": {
+      "type": "string"
+     },
      "dry_run": {
       "type": "boolean"
      },
@@ -2988,8 +2994,8 @@
     "destructive": true,
     "required": [
      "idempotency_key",
-     "reason",
-     "record_id"
+     "record_id",
+     "reversal_reason"
     ],
     "properties": {
      "dry_run": {
@@ -3002,6 +3008,9 @@
       "type": "string"
      },
      "record_id": {
+      "type": "string"
+     },
+     "reversal_reason": {
       "type": "string"
      },
      "tenant": {
