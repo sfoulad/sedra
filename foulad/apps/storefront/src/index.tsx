@@ -527,7 +527,9 @@ app.get("/products/:handle", async (c) => {
   // Wishlist state for the heart (a real toggle with aria-pressed, SFX-25), read in the same round (private, never cached).
   const [delivery, canOrder, wish, related] = await Promise.all([deliveryP, canTakeOrders(store, ctx, ordersP as Promise<[any[], any[]]>), ctx.loggedIn ? store.customer("GET", "/account/wishlist").catch(() => null) : null, relatedProducts(store, ctx, p)])
   await withQuickAdd(store, ctx, canOrder as boolean)
-  const cheapest = (delivery as any[]).filter((o) => o.kind === "delivery" && Number.isFinite(Number(o.amount))).sort((x, y) => Number(x.amount) - Number(y.amount))[0]
+  // Compared only within the business currency: amounts in different currencies are never ordered against each other.
+  const shipCur = String(ctx.tenant.currency_code ?? currency).toLowerCase()
+  const cheapest = (delivery as any[]).filter((o) => o.kind === "delivery" && Number.isFinite(Number(o.amount)) && String(o.currency_code ?? shipCur).toLowerCase() === shipCur).sort((x, y) => Number(x.amount) - Number(y.amount))[0]
   const jsonLd = [
     productJsonLd({
       name: title, description: clip(desc, 500), url, images, brand: ctx.tenant.name, sku: chosen?.sku, currency: String(priceOf(chosen).currency),

@@ -6,6 +6,7 @@ import { listOptions } from "../../../../lib/foulad/capabilities/delivery"
 /**
  * GET /store/sedra/delivery-options — the delivery options and pickup points this business offers (enabled ones only),
  * for product pages and checkout (a vending machine's own option is never listed): { options: [{ id, kind, name, name_ar, description, amount, currency_code, pickup }] }.
+ * `currency_code` is the currency of `amount` (the business currency unless the option has no price in it).
  * Exact fees are still calculated on the cart at checkout.
  */
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
