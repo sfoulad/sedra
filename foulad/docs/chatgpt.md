@@ -33,8 +33,10 @@ Observed on the connected business during those tests:
 | Consent screen label | "Unverified app published at chatgpt.com" |
 
 These figures describe one business at one point in time. They change with the business's plan, modules and role.
-The consent screen text above is the text observed during the test. Sedra is investigating legitimate client
-verification. No date is promised, and the warning remains for clients that are genuinely unverified.
+The consent screen text above is the text observed during the test. Since then Sedra has pinned ChatGPT's published
+client document and return address, so a connection that uses them is shown as "Verified" (see
+[mcp-client-verification.md](mcp-client-verification.md)); that label has not been re-checked through ChatGPT. A
+per-app client document or a dynamically registered client still shows the unverified warning.
 
 ## Prerequisites
 
@@ -82,12 +84,14 @@ Sedra never shows ChatGPT your credential. ChatGPT receives an OAuth access toke
 
 | Part of the page | Meaning |
 | --- | --- |
-| "Unverified app published at chatgpt.com" (the text observed in the test) | Sedra could read the client's published identity document, but the platform is not on Sedra's pinned list of verified clients. It is a label only: it never widens or narrows what the connection can do. Check that the host is `chatgpt.com` and that the return address is expected; if anything looks wrong, choose Deny. |
+| "Verified" | The client is the one ChatGPT publishes at its pinned address and the request returns to its pinned return address, checked by Sedra when you connect. It is not an endorsement and does not say which ChatGPT account or workspace is asking. |
+| "Unverified app published at chatgpt.com" (the text observed in the test) | Sedra could read the client's published identity document, but it does not match a pinned client and return address. It is a label only: it never widens or narrows what the connection can do. Check that the host is `chatgpt.com` and that the return address is expected; if anything looks wrong, choose Deny. |
 | Business | Only businesses you own are offered. One connection serves one business. To use another business, connect again and pick it. |
 | Access: Read only | The assistant can look things up (reports, products, orders, the website). It cannot change anything. |
 | Access: Assistant | The assistant can also prepare drafts and changes. Publishing, prices, refunds and payments still need your approval. |
 | Permissions | Untick anything you do not want to allow. Changes are switched off while Read only is selected. |
 | Expiry | 30, 90 or 180 days, or one year. |
+| Replace or add | Shown when you already connected this same app to the business: replace the existing connection (pre-selected) or add another. |
 
 Choose Read only unless you are ready to review proposals. Write operations through ChatGPT are not yet verified, so
 for now a Read only connection is the safe starting point.
@@ -153,7 +157,7 @@ describe the intended behaviour from the design; they have not been confirmed by
 
 ## Known limits
 
-- Unverified app label on the consent screen (see above). Directory approval is not claimed.
+- The consent screen can show the unverified warning for a client that does not match a pinned client and return address (see above). Directory approval is not claimed.
 - Plan: OpenAI's published pages name Business and Enterprise/Edu. The connection was tested on Sedra's own ChatGPT Pro account on 25 December 2026; availability can vary by plan and workspace settings.
 - ChatGPT web only, per OpenAI. Mobile is not supported for custom MCP servers.
 - One connection serves one business. Connect once per business.
