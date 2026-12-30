@@ -294,7 +294,7 @@ a webhook of one payment exclude each other. The whole order of acquisition, for
 
 Entry points that know the order take the order key FIRST (`recordPayment` for an order, `confirmDispensed`, the Medusa capture route middleware,
 the webhook subscriber); `confirmHold` takes the booking keys and then the payment key; the guard itself resolves the order from the payment and
-takes order, then payment, when it is the outermost caller. The wait is bounded (4 s, retryable 409 `refund_in_progress`, nothing changed) and holders are limited to
+takes order, then payment, when it is the outermost caller. A request for a further key made inside a hold (a caller holds the order key, the guard needs the payment key) is taken on the hold's own transaction, in a savepoint, one request at a time: no second holder slot and no second connection, at any `DB_POOL_MAX` (4 included), and a lock timeout aborts only the savepoint (retryable 409, the outer hold stays usable). The wait is bounded (4 s, retryable 409 `refund_in_progress`, nothing changed) and holders are limited to
 `DB_POOL_MAX - 3` per process, so a wait never starves the workflows it waits for. Proof: `integration-tests/http/payment-capture-concurrency.spec.ts`
 ("lock order") runs captures beside refunds, a cancellation event and further records on one order in both orders and asserts no Postgres deadlock.
 ## Order amendments and other paths that move the credit basis

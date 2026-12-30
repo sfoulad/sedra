@@ -17,7 +17,8 @@ import SandboxProvider from "../../src/modules/payment-sandbox/service"
 import * as inquiry from "../../src/lib/foulad/payment-capture-inquiry"
 import { processWebhookAction } from "../../src/lib/foulad/payment-webhook-lock"
 import { withOrderCreditLock } from "../../src/lib/foulad/order-credit-lock"
-import { refundLockKey } from "../../src/lib/foulad/refund-lock"
+import { refundLockKey, withRefundLock } from "../../src/lib/foulad/refund-lock"
+import { listOpenCaptureAttempts } from "../../src/lib/foulad/payment-capture-guard"
 
 jest.setTimeout(480 * 1000)
 // Sign-in-first is the default; these flows are staff and device flows, not shopper sign-in.
@@ -25,7 +26,7 @@ process.env.SEDRA_CUSTOMER_AUTH_V2 = "0"
 
 jest.mock("../../src/lib/foulad/payment-capture-inquiry", () => {
   const real = jest.requireActual("../../src/lib/foulad/payment-capture-inquiry")
-  return { ...real, inquireProviderCapture: jest.fn(real.inquireProviderCapture) }
+  return { ...real, inquireProviderCapture: jest.fn(real.inquireProviderCapture), isGatewayProvider: jest.fn(real.isGatewayProvider) }
 })
 
 /**
@@ -414,6 +415,162 @@ medusaIntegrationTestRunner({
           expect(r.state).toBe("unknown")
           const benefit = await real.inquireProviderCapture(c(), { provider_id: "pp_benefit-sandbox_sedra", data: {}, amount: "11", currency_code: "bhd" })
           expect(benefit.state).toBe("unknown")
+        })
+      })
+
+      describe("interrupted capture: the capture row is committed, the provider was never asked", () => {
+        const fresh = async (tag: string) => { const o = await order(t.a); return { o, p: await authorized(t.a, o.id, tag) } }
+        const cap = (p: { id: string }, entry: any = "approval", extra: any = {}) => capturePaymentGuarded(c(), { paymentId: p.id, capturedBy: "user_win", entryPoint: entry, tenantId: t.a.tenant.id, ...extra })
+        const gateway = (on: boolean) => (inquiry.isGatewayProvider as jest.Mock).mockImplementation(() => on)
+        afterEach(() => (inquiry.isGatewayProvider as jest.Mock).mockImplementation(jest.requireActual("../../src/lib/foulad/payment-capture-inquiry").isGatewayProvider))
+        // What Medusa leaves when the process dies after committing the capture row and before the provider call: the row, no captured_at, an open intent.
+        const interrupted = async (p: { id: string }, tag: string, amount = "11") => {
+          const row = await (c().resolve(Modules.PAYMENT) as any).createCaptures({ payment: p.id, amount: Number(amount), created_by: "user_win" })
+          await (c().resolve(MERCHANT_PAYMENTS_MODULE) as any).createPaymentCaptureAttempts({ id: `capatt_${tag}`, tenant_id: t.a.tenant.id, payment_id: p.id, attempt_no: 1, attempt_key: "full", entry_point: "approval", state: "in_flight", amount, currency_code: "bhd", provider_id: SANDBOX_PROVIDER_ID, capture_ids_before: [], started_at: new Date(Date.now() - 3_600_000) })
+          return Array.isArray(row) ? row[0] : row
+        }
+        const collectionCaptured = async (paymentId: string) => dec((await pg().raw(`select pc.captured_amount::text as v from payment_collection pc join payment p on p.payment_collection_id = pc.id where p.id = ?`, [paymentId])).rows[0].v)
+        const orderTx = async (captureId: string) => (await pg().raw(`select id from order_transaction where reference = 'capture' and reference_id = ? and deleted_at is null`, [captureId])).rows as any[]
+
+        it("gateway provider, no capture at the provider: the sweep asks first, removes the interrupted row, fails the attempt, and a retry captures once", async () => {
+          gateway(true)
+          const { p } = await fresh("win_none")
+          await interrupted(p, "win_none")
+          expect(await captures(p.id)).toHaveLength(1)
+          expect((await state(p.id)).captured_at).toBeNull()
+          const asks = (inquiry.inquireProviderCapture as jest.Mock).mock.calls.length
+          expect((await reconcileOpenCaptures(c())).failed).toBeGreaterThanOrEqual(1)
+          expect((inquiry.inquireProviderCapture as jest.Mock).mock.calls.length).toBeGreaterThan(asks)   // the provider was asked, the row alone was not believed
+          expect(await captures(p.id)).toHaveLength(0)
+          expect((await state(p.id)).captured_at).toBeNull()
+          expect(await collectionCaptured(p.id)).toBe(0)
+          expect((await attemptsOf(p.id)).map((a) => a.state)).toEqual(["failed"])
+          expect(await outboxCaptured(t.a, p.id)).toHaveLength(0)
+          gateway(false)
+          await cap(p)
+          await expectOneCapture(t.a, p)
+        })
+
+        it("gateway provider, the provider holds the money: the sweep finishes the row once (captured_at, collection total, order transaction, one event) and asks no new capture", async () => {
+          gateway(true)
+          const { o, p } = await fresh("win_held")
+          const row = await interrupted(p, "win_held")
+          ledger[p.ref] = 1
+          const emit = jest.spyOn(c().resolve(Modules.EVENT_BUS) as any, "emit")
+          const before = askedProvider(p.ref)
+          await Promise.all([reconcileOpenCaptures(c()), reconcileOpenCaptures(c())])
+          expect(askedProvider(p.ref)).toBe(before)
+          const at = await attemptsOf(p.id)
+          expect(at).toHaveLength(1)
+          expect(at[0]).toMatchObject({ state: "succeeded", resolution: "provider_inquiry_captured_row_found", capture_id: row.id })
+          expect(await captures(p.id)).toHaveLength(1)
+          expect((await state(p.id)).captured_at).not.toBeNull()
+          expect(await collectionCaptured(p.id)).toBe(11000)
+          expect(await orderTx(row.id)).toHaveLength(1)
+          expect(emit.mock.calls.filter((x: any[]) => x[0]?.name === "payment.captured" && x[0]?.data?.id === p.id)).toHaveLength(1)
+          emit.mockRestore()
+          void o
+        })
+
+        it("gateway provider, the provider cannot say: the row stays, the attempt stays uncertain and blocks a new capture, and is asked again by the sweep after its cooldown", async () => {
+          gateway(true)
+          const { p } = await fresh("win_unknown")
+          await interrupted(p, "win_unknown")
+          inquiryScript[p.ref] = ["unknown"]
+          await expect(cap(p)).rejects.toMatchObject({ details: { reason: "capture_uncertain" } })
+          expect(await captures(p.id)).toHaveLength(1)
+          expect((await state(p.id)).captured_at).toBeNull()
+          expect((await attemptsOf(p.id)).map((a) => a.state)).toEqual(["uncertain"])
+          ledger[p.ref] = 1
+          const out = await reconcileOpenCaptures(c(), new Date(Date.now() + 3_600_000))
+          expect(out.succeeded).toBeGreaterThanOrEqual(1)
+          await expectOneCapture(t.a, p)
+        })
+
+        it("a provider with no outside state: a row whose own step never finished is removed (the attempt fails); a row whose step finished is claimed", async () => {
+          const { p } = await fresh("win_local")
+          await interrupted(p, "win_local")
+          expect((await reconcileOpenCaptures(c())).failed).toBeGreaterThanOrEqual(1)
+          expect(await captures(p.id)).toHaveLength(0)
+          expect((await attemptsOf(p.id)).map((a) => [a.state, a.resolution])).toEqual([["failed", "interrupted_capture_removed"]])
+          await cap(p)
+          await expectOneCapture(t.a, p)
+        })
+
+        it("the provider reports another amount than the attempt: nothing is recorded and the attempt stays uncertain", async () => {
+          gateway(true)
+          const { p } = await fresh("win_amount")
+          await (c().resolve(MERCHANT_PAYMENTS_MODULE) as any).createPaymentCaptureAttempts({ id: "capatt_win_amount", tenant_id: t.a.tenant.id, payment_id: p.id, attempt_no: 1, attempt_key: "full", entry_point: "approval", state: "in_flight", amount: "11", currency_code: "bhd", provider_id: SANDBOX_PROVIDER_ID, capture_ids_before: [], started_at: new Date(Date.now() - 3_600_000) })
+          ;(inquiry.inquireProviderCapture as jest.Mock).mockResolvedValueOnce({ state: "captured", provider_ref: "prov_x", captured_amount: "10.500" })
+          expect((await reconcileOpenCaptures(c())).uncertain).toBeGreaterThanOrEqual(1)
+          expect(await captures(p.id)).toHaveLength(0)
+          expect((await attemptsOf(p.id)).map((a) => a.state)).toEqual(["uncertain"])
+        })
+
+        it("the same idempotency key with another amount is refused; with the same amount it replays the first result", async () => {
+          const { p } = await fresh("win_replay")
+          const first = await cap(p, "offline_record", { amount: "4", idempotencyKey: "rec-1" })
+          expect(first.replayed).toBe(false)
+          await expect(cap(p, "offline_record", { amount: "5", idempotencyKey: "rec-1" })).rejects.toMatchObject({ details: { reason: "idempotency_conflict" } })
+          expect((await cap(p, "offline_record", { amount: "4", idempotencyKey: "rec-1" })).replayed).toBe(true)
+          expect(sum(await captures(p.id))).toBe(4000)
+        })
+
+        it("the sweep cannot starve: attempts the provider cannot answer for do not hold back the ones behind them", async () => {
+          gateway(true)
+          const stuck: Array<{ id: string; ref: string }> = []
+          for (let i = 0; i < 3; i++) {
+            const { p } = await fresh(`win_starve_${i}`)
+            await (c().resolve(MERCHANT_PAYMENTS_MODULE) as any).createPaymentCaptureAttempts({ id: `capatt_starve_${i}`, tenant_id: t.a.tenant.id, payment_id: p.id, attempt_no: 1, attempt_key: "full", entry_point: "approval", state: "uncertain", amount: "11", currency_code: "bhd", provider_id: SANDBOX_PROVIDER_ID, capture_ids_before: [], started_at: new Date(Date.now() - 7_200_000 + i * 1000) })
+            inquiryScript[p.ref] = ["unknown", "unknown", "unknown"]
+            stuck.push(p)
+          }
+          const { p: last } = await fresh("win_starve_last")
+          await (c().resolve(MERCHANT_PAYMENTS_MODULE) as any).createPaymentCaptureAttempts({ id: "capatt_starve_last", tenant_id: t.a.tenant.id, payment_id: last.id, attempt_no: 1, attempt_key: "full", entry_point: "approval", state: "in_flight", amount: "11", currency_code: "bhd", provider_id: SANDBOX_PROVIDER_ID, capture_ids_before: [], started_at: new Date(Date.now() - 3_600_000) })
+          const r1 = await reconcileOpenCaptures(c(), new Date(), { limit: 2 })
+          expect(r1.checked).toBe(2)
+          const r2 = await reconcileOpenCaptures(c(), new Date(Date.now() + 3_600_000), { limit: 2 })
+          expect(r2.checked).toBe(2)
+          // Four open attempts, two per run, never-checked first: the one behind the three stuck ones has been reached after two runs.
+          expect((await attemptsOf(last.id)).map((a) => a.state)).not.toEqual(["in_flight"])
+          // The read-only report lists what is still open for a person, scoped to the business.
+          const open = await listOpenCaptureAttempts(c(), t.a.tenant.id)
+          expect(open.length).toBeGreaterThanOrEqual(2)
+          expect(open.every((x: any) => ["in_flight", "uncertain"].includes(x.state))).toBe(true)
+          expect(await listOpenCaptureAttempts(c(), t.b.tenant.id)).toEqual([])
+          gateway(false)
+        })
+      })
+
+      describe("nested locks: the capture guard inside a caller's hold takes its key on the hold's own connection", () => {
+        const fresh = async (tag: string) => { const o = await order(t.a); return { o, p: await authorized(t.a, o.id, tag) } }
+        const prev = process.env.DB_POOL_MAX
+        afterEach(() => { if (prev === undefined) delete process.env.DB_POOL_MAX; else process.env.DB_POOL_MAX = prev })
+
+        for (const pool of ["4", "5"]) {
+          it(`DB_POOL_MAX=${pool}: captures made inside an order lock (device, booking style) capture once and are never refused for lack of a holder slot`, async () => {
+            process.env.DB_POOL_MAX = pool
+            const runs = await Promise.all([1, 2, 3].map((i) => fresh(`nest_${pool}_${i}`)))
+            // Several at once on different orders: with one slot per lock every holder would wait for a second slot that no holder frees.
+            const res = await Promise.allSettled(runs.map(({ o, p }) => withOrderCreditLock(c(), t.a.tenant.id, o.id, () => capturePaymentGuarded(c(), { paymentId: p.id, capturedBy: "user_nest", entryPoint: "device_dispense", tenantId: t.a.tenant.id }))))
+            expect(res.map((r) => (r.status === "rejected" ? (r.reason as any)?.details?.reason ?? (r.reason as any)?.message : "ok"))).toEqual(["ok", "ok", "ok"])
+            for (const { p } of runs) await expectOneCapture(t.a, p)
+          })
+        }
+
+        it("a nested key that cannot be had in time is the retryable refusal, and the outer hold stays usable", async () => {
+          process.env.DB_POOL_MAX = "5"   // two holder slots: the test's own holder and the outer hold
+          const { o, p } = await fresh("nest_timeout")
+          const key = refundLockKey(p.id)
+          let release!: () => void
+          const gate = new Promise<void>((r) => { release = r })
+          const holder = withRefundLock(c(), key, () => gate)
+          await new Promise((r) => setTimeout(r, 300))
+          await withOrderCreditLock(c(), t.a.tenant.id, o.id, async () => {
+            await expect(withOrderCreditLock(c(), t.a.tenant.id, [], async () => "never", { extraKeys: [key], waitMs: 300 })).rejects.toMatchObject({ details: { reason: "refund_in_progress" } })
+            release(); await holder
+            expect(await withOrderCreditLock(c(), t.a.tenant.id, [], async () => "ok", { extraKeys: [key], waitMs: 3000 })).toBe("ok")
+          })
         })
       })
 

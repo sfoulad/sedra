@@ -81,7 +81,7 @@ describe("reconcile paging", () => {
   it("keeps the earlier response fields", async () => {
     const { c } = pgFake(0)
     const r: any = await reconcile(c, "ten_1", { ...period, limit: 50 })
-    expect(Object.keys(r).sort()).toEqual(["count", "description", "items", "next_cursor", "paid_without_order", "period", "summary"])
+    expect(Object.keys(r).sort()).toEqual(["count", "description", "items", "next_cursor", "open_captures", "paid_without_order", "period", "summary"])
     expect(r).toMatchObject({ count: 0, next_cursor: null, items: [] })
   })
 })

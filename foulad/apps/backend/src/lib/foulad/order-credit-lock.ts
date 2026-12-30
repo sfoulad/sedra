@@ -23,6 +23,9 @@ import { REFUND_LOCK_WAIT_MS, isLockTimeout, refundInProgress, withRefundLock } 
  * come after a payment or booking key, so two calls over opposite order pairs ([A, B] and [B, A]) take A then B both times.
  * Paths that hold only a payment or booking key (reservation refunds) never touch an order key.
  *
+ * Nesting: a call that needs a key the chain does not hold, made inside a hold of this chain, takes the missing keys on the hold's OWN transaction (a
+ * savepoint per request, one at a time): no second holder slot, no second connection, so a nested lock works at any pool size.
+ *
  * Joining: a call made while the same async chain already holds a key (for example an emitter called inline by a lock holder)
  * does not take that key again (a second connection would wait for the first until the lock timeout). It runs inside the existing
  * hold. A call that needs a key the chain does not hold takes just that key.
@@ -40,7 +43,9 @@ import { REFUND_LOCK_WAIT_MS, isLockTimeout, refundInProgress, withRefundLock } 
 /** The one place the key is built: tenant first, then order. */
 export const orderCreditKey = (tenantId: string, orderId: string) => `sedra:order-credit:${tenantId}:${orderId}`
 
-const held = new AsyncLocalStorage<Set<string>>()
+/** What the async chain already holds: the keys, and the transaction that holds them (so further keys are taken on it, not on a second connection). */
+type Hold = { keys: Set<string>; trx?: any; queue: { tail: Promise<unknown> } }
+const held = new AsyncLocalStorage<Hold>()
 
 const isTrx = (on: any) => typeof on?.raw === "function" && typeof on?.resolve !== "function"
 
@@ -67,16 +72,27 @@ export async function withOrderCreditLock<T>(
   const keys = orderCreditKeys(tenantId, orderIds, opts.extraKeys)
   if (!keys.length) return fn()
   const waitMs = opts.waitMs ?? REFUND_LOCK_WAIT_MS
-  const current = held.getStore() ?? new Set<string>()
+  const hold = held.getStore()
+  const current = hold?.keys ?? new Set<string>()
   const missing = keys.filter((k) => !current.has(k))
   if (!missing.length) return fn()
-  const inside = () => held.run(new Set([...current, ...missing]), fn)
-  if (!isTrx(on)) return withRefundLock(on, missing, inside, waitMs)
+  const enter = (trx: any, queue = { tail: Promise.resolve() as Promise<unknown> }) => () => held.run({ keys: new Set([...current, ...missing]), trx, queue }, fn)
+  if (!isTrx(on)) {
+    // Nested request inside a hold of this chain: take the missing keys on the hold's own transaction (one slot, one connection, whatever the pool).
+    if (hold?.trx) return takeOnHeld(hold, missing, waitMs).then(enter(hold.trx, hold.queue))
+    return withRefundLock(on, missing, (trx: any) => enter(trx)(), waitMs)
+  }
   // On the caller's transaction: lock in order, bounded by lock_timeout for these statements only.
+  await lockOn(on, missing, waitMs)
+  return enter(on)()
+}
+
+/** Takes `keys` in order on `trx`, bounded by `lock_timeout` for these statements only; maps a lock timeout to the retryable refusal. */
+async function lockOn(on: any, keys: string[], waitMs: number): Promise<void> {
   const prev = (await on.raw("select current_setting('lock_timeout') as v")).rows?.[0]?.v ?? "0"
   await on.raw("select set_config('lock_timeout', ?, true)", [`${Math.max(1, waitMs)}ms`])
   try {
-    for (const k of missing) await on.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [k])
+    for (const k of keys) await on.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [k])
   } catch (e: any) {
     if (isLockTimeout(e)) throw refundInProgress()
     throw e
@@ -84,5 +100,25 @@ export async function withOrderCreditLock<T>(
     // After a failed statement the transaction is aborted and this raises too; the original error is the one that matters.
     try { await on.raw("select set_config('lock_timeout', ?, true)", [String(prev)]) } catch { /* aborted transaction */ }
   }
-  return inside()
+}
+
+/**
+ * Further keys on the transaction that already holds this chain's locks. Statements on one transaction run one at a time (a queue), and each
+ * request runs in a savepoint: a lock timeout aborts only the savepoint, so the outer hold (and what it already did) stays usable and the
+ * caller gets the retryable refusal. Locks taken in a savepoint that is released stay held until the outer transaction ends.
+ */
+function takeOnHeld(hold: Hold, keys: string[], waitMs: number): Promise<void> {
+  const run = async () => {
+    const sp = await hold.trx.transaction()
+    try {
+      await lockOn(sp, keys, waitMs)
+      await sp.commit()
+    } catch (e) {
+      await sp.rollback().catch(() => undefined)
+      throw e
+    }
+  }
+  const next = hold.queue.tail.then(run, run)
+  hold.queue.tail = next.catch(() => undefined)
+  return next
 }

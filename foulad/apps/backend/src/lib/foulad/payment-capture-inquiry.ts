@@ -7,8 +7,10 @@ import { BENEFIT_UNVERIFIED } from "./gateways/benefit"
  * provider itself and never answered from a browser-delivered result. Read-only: it never captures, refunds or cancels.
  *
  *   captured      the provider reports the payment captured for exactly the session amount and currency
- *   not_captured  the provider (or, for a provider with no outside state, Sedra's own rows) shows no capture
- *   unknown       the provider cannot be asked or did not answer: the attempt stays `uncertain` and goes to a person
+ *   not_captured  the provider reports a definitive negative status (failed, declined, cancelled...) or, for a provider with no outside state,
+ *                 Sedra's own rows show no capture. A pending, authorised, UNKNOWN or not-found answer is NOT this.
+ *   unknown       the provider cannot be asked, did not answer, or has not decided: the attempt stays `uncertain`, is asked again later and
+ *                 is shown to a person
  *
  * Per provider:
  *   - Tap sandbox: GET /v2/charges/{id} (gateways/tap.ts fetchStatus), read with the server-side charge id of the session.
@@ -20,9 +22,22 @@ import { BENEFIT_UNVERIFIED } from "./gateways/benefit"
  *     so no capture row means `not_captured`.
  * Exact amount and currency are required, as in the gateway adapter (the same +-0.0005 rule on a finite positive amount).
  */
-export type CaptureInquiry = { state: "captured" | "not_captured" | "unknown"; provider_ref?: string | null; detail?: string }
+export type CaptureInquiry = { state: "captured" | "not_captured" | "unknown"; provider_ref?: string | null; detail?: string; /** The amount the provider reports as taken (decimal string), when `captured`. */ captured_amount?: string }
+
+/**
+ * Only a positive provider answer resolves to `captured`, and only a DEFINITIVE negative provider status resolves to `not_captured`.
+ * Everything else (still pending, only authorised, UNKNOWN, not found, an unrecognised or new status, a reference mismatch) is `unknown`: the
+ * attempt stays open and is resolved by a later inquiry or by a person. These are the raw statuses each gateway documents as final.
+ */
+const DEFINITIVE_NEGATIVE: Record<string, ReadonlySet<string>> = {
+  tap: new Set(["FAILED", "DECLINED", "RESTRICTED", "TIMEDOUT", "NOT_CAPTURED", "ABANDONED", "CANCELLED", "VOID"]),
+  credimax: new Set(["FAILED", "DECLINED", "AUTHENTICATION_UNSUCCESSFUL", "EXPIRED", "CANCELLED", "VOIDED"]),
+  benefit: new Set(["NOT CAPTURED", "NOT APPROVED", "DENIED BY RISK", "HOST TIMEOUT", "FAILURE(SUSPECT)", "DECLINED", "FAILED", "CANCELED", "CANCELLED", "VOIDED"]),
+}
 
 const GATEWAY_PROVIDER = /^pp_(tap|credimax|benefit)(-sandbox)?_sedra$/
+/** A payment of a gateway provider: the money is held outside Sedra, so only the provider can say whether it was taken. */
+export const isGatewayProvider = (providerId: string) => GATEWAY_PROVIDER.test(providerId)
 const PAID = ["captured", "partially_refunded", "refunded"]
 
 export async function inquireProviderCapture(c: any, payment: { provider_id: string; data: any; amount: string; currency_code: string }): Promise<CaptureInquiry> {
@@ -45,11 +60,12 @@ export async function inquireProviderCapture(c: any, payment: { provider_id: str
     if (PAID.includes(s.status)) {
       const took = Number(s.captured)
       if (!exact || !(Number.isFinite(took) && Math.abs(took - Number(data.amount)) <= 0.0005)) return { state: "unknown", provider_ref: s.provider_ref ?? null, detail: "amount_or_currency_mismatch" }
-      return { state: "captured", provider_ref: s.provider_ref ?? data.provider_ref }
+      return { state: "captured", provider_ref: s.provider_ref ?? data.provider_ref, captured_amount: String(took) }
     }
-    if (s.status === "failed" || s.status === "canceled") return { state: "not_captured", provider_ref: s.provider_ref ?? null, detail: String(s.raw_status ?? s.status) }
-    if (s.status === "pending" || s.status === "authorized") return { state: "not_captured", provider_ref: s.provider_ref ?? null, detail: String(s.raw_status ?? s.status) }
-    return { state: "unknown", detail: "unrecognised_status" }
+    const raw = String(s.raw_status ?? "").toUpperCase()
+    if ((s.status === "failed" || s.status === "canceled") && DEFINITIVE_NEGATIVE[gatewayId]?.has(raw)) return { state: "not_captured", provider_ref: s.provider_ref ?? null, detail: raw }
+    // Pending, authorised, UNKNOWN, NOT_FOUND, a new status: the provider has not said "no".
+    return { state: "unknown", provider_ref: s.provider_ref ?? null, detail: `provider_status_not_final:${raw || String(s.status)}`.slice(0, 80) }
   } catch (e: any) {
     // A provider that cannot be reached or answered is never read as "not captured".
     return { state: "unknown", detail: `inquiry_failed:${String(e?.name ?? "Error").slice(0, 40)}` }

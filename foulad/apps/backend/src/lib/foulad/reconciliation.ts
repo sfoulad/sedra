@@ -2,6 +2,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { gatewayOf, redact } from "./gateways"
 import { accountById, credentialsOf, lastReturn } from "./gateway-runtime"
 import { nextOffsetCursor } from "./paging"
+import { listOpenCaptureAttempts } from "./payment-capture-guard"
 import { classifyMismatch, sumAmounts } from "./reconciliation-classify"
 import { paidSessionMessage, reconciliationOf, verifyCapture } from "./paid-session"
 
@@ -128,6 +129,8 @@ export async function reconcile(c: C, tenantId: string, o: { from: Date; to: Dat
     items,
     // First page only (it is not paged): captured at the provider with no Sedra payment. See paidWithoutOrder.
     ...(offset === 0 ? { paid_without_order: await paidWithoutOrder(c, tenantId, { from: o.from, to: o.to }) } : {}),
+    // First page only, additive, read-only: captures still being confirmed with the provider (payment-capture-guard.ts), for a person to review.
+    ...(offset === 0 ? { open_captures: await listOpenCaptureAttempts(c, tenantId) } : {}),
     count: Number(cnt?.n ?? 0),
     next_cursor: nextOffsetCursor(offset, rows.length, Number(cnt?.n ?? 0)),
   }
