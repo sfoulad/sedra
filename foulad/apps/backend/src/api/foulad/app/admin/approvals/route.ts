@@ -3,6 +3,7 @@ import { FouladError } from "../../../../../lib/foulad/errors"
 import { resolveTenant } from "../../../../../lib/foulad/pipeline"
 import { beforeFrom, limitOf, nextTimeCursor } from "../../../../../lib/foulad/paging"
 import { AGENT_GOVERNANCE_MODULE } from "../../../../../modules/agent-governance"
+import { decisionBlocks } from "../../../../../lib/foulad/approval-decision-audit"
 import { approvalPage } from "../../../../../lib/foulad/production-metrics"
 
 /**
@@ -25,11 +26,13 @@ export const GET = appRoute({ superAdmin: true }, async (req) => {
   const found = page.ids.length ? await gov.listApprovalRequests({ id: page.ids }, { take: page.ids.length }) : []
   const byId = new Map(found.map((r: any) => [r.id, r]))
   const rows = page.ids.map((id) => byId.get(id)).filter(Boolean) as any[]
+  const shown = rows.slice(0, limit)
+  const decisions = await decisionBlocks(req.scope, shown, "platform")
   return {
-    approvals: rows.slice(0, limit).map((r: any) => ({
+    approvals: shown.map((r: any) => ({
       id: r.id, tenant_id: r.tenant_id, vendor_id: r.vendor_id, capability: r.capability, status: r.status, reason: r.reason,
       requested_by: `${r.requested_by_type}:${r.requested_by_id}`, created_at: r.created_at, expires_at: r.expires_at, decided_at: r.decided_at ?? null,
-      is_test: page.qaIds.has(r.id),
+      is_test: page.qaIds.has(r.id), decision: decisions.get(r.id),
     })),
     count: page.count,
     excluded_test_approvals: page.excluded,

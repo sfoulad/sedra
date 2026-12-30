@@ -13,14 +13,17 @@ import { WORKSPACE_RESOURCE, hasWorkspace, serverInstructions } from "./workspac
 import { OAuthAuthorizationServer, OAuthError, OAuthResourceServer } from "@cloudflare/workers-oauth-provider"
 import { FouladApi, isFouladToken, type Catalog } from "./foulad-api"
 import { UNTRUSTED_NOTICE, mcpCapabilities, toInvokeBody, toMcpTool, toolName, toolSetSignature, toToolResult } from "./tools"
+import { callKnowledgeTool, listCapabilityTools } from "./knowledge-tools"
 import { GATEWAY_ERRORS, OUTPUT_SCHEMA } from "./tool-output"
-import { validTenantArg } from "./tool-args"
+import { preflight } from "./tool-args"
 
 /** Durable Object storage key: the signature of the tools this session last listed (see noticeToolSetChange). */
 const LISTED_TOOLS_KEY = "sedra:listed_tools"
 import { authorizeHandler } from "./authorize"
+import { authorizeGuard, registerGuard } from "./oauth-guards"
 import { WIDGET_ASSETS } from "./widget-assets"
-import { challengeResponse, readWidget, widgetMode, widgetResources, widgetsEnabled, withWidgetMeta } from "./widgets"
+import { STUDIO_ASSETS } from "./studio-widget-asset"
+import { APP_ONLY_TOOLS, challengeResponse, readWidget, sessionAssets, studioOffered, widgetMode, widgetResources, withWidgetMeta } from "./widgets"
 import { resourcesFor, route } from "./routing"
 import { BINDING_KEY, LEGACY_PROPS_KEY, SESSION_AUTH_HEADER, START_AUTH_PROP, bindSessions, credentialHash, decodeAuth, refreshDecision, sameHash, type AuthProps } from "./session-binding"
 
@@ -37,6 +40,12 @@ export interface Env {
   OAUTH_KV: KVNamespace
   OAUTH_PROVIDER: any
   RATE_LIMITER: { limit(o: { key: string }): Promise<{ success: boolean }> }
+  /** Optional override of the per-isolate daily budget for validated POST /register and GET /authorize starts (default 150). */
+  ANON_DAILY_BUDGET?: string
+  /** Optional override of the daily share of one client (IPv4 or IPv6 /64) in that budget (default 10). */
+  ANON_DAILY_PER_IP?: string
+  /** Per-client limit on the anonymous endpoints that write KV (POST /register, GET /authorize); optional, see oauth-guards.ts. */
+  ANON_RATE_LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> }
   FOULAD_API_URL: string
   PUBLIC_URL: string
   /** Optional: Google web client id (Google Identity Services) for sign-in on the authorization page. */
@@ -196,10 +205,12 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
     }
   }
 
-  /** Whether this session gets widgets: the stored initialize request holds the client's declared capabilities. */
-  private async widgetsOn() {
+  /** The views of this session: the stored initialize request holds the client's declared capabilities. */
+  private async widgets(extra: Extra) {
     const init: any = await this.getInitializeRequest().catch(() => undefined)
-    return widgetsEnabled(widgetMode(this.env.WIDGETS), init?.params?.capabilities, WIDGET_ASSETS)
+    const cat = await this.auth(extra).then((a) => this.catalog(a)).catch(() => null)
+    // Website Studio is off unless Core says this credential's businesses have it.
+    return sessionAssets(widgetMode(this.env.WIDGETS), init?.params?.capabilities, WIDGET_ASSETS, studioOffered(cat?.capabilities) ? STUDIO_ASSETS : [])
   }
 
   async init() {
@@ -218,9 +229,12 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const cat = await this.catalog(await this.auth(extra), true)
       await this.ctx.storage.put(LISTED_TOOLS_KEY, toolSetSignature(cat.capabilities))
       // Only tools this credential can actually use: in scope, role, not human-only, never platform-only (ADR 0015).
-      const tools = [...GATEWAY_TOOLS, ...mcpCapabilities(cat.capabilities).map(toMcpTool)] as any[]
+      const tools = [...GATEWAY_TOOLS, ...listCapabilityTools(mcpCapabilities(cat.capabilities).map(toMcpTool), cat.capabilities)] as any[]
       // MCP Apps: only for a client that declared the extension (or WIDGETS=always); otherwise the list is unchanged.
-      return { tools: (await this.widgetsOn()) ? tools.map((t) => withWidgetMeta(t, WIDGET_ASSETS)) : tools } as any
+      const assets = await this.widgets(extra)
+      // A tool that exists only for a view is not listed to a session without that view.
+      const listed = tools.filter((t) => !APP_ONLY_TOOLS[t.name] || assets.some((v) => v.uri === APP_ONLY_TOOLS[t.name]))
+      return { tools: listed.map((t) => withWidgetMeta(t, assets)) } as any
     })
 
     this.server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -228,9 +242,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       const name = req.params.name
       const args = (req.params.arguments ?? {}) as Record<string, any>
       const rl = await this.env.RATE_LIMITER.limit({ key: a.props.actorId ?? "anon" })
-      if (!rl.success) return toToolResult(GATEWAY_ERRORS.rate_limited(), false)
-      // tenant must be a plain string (a NUL byte, array or object is a clean invalid_input, never a 500 from Core).
-      if (args.tenant != null && !validTenantArg(args.tenant)) return toToolResult(GATEWAY_ERRORS.invalid_input("tenant must be a business handle or id (a short plain string)"), false)
+      const refused = preflight(rl.success, args)
+      if (refused) return toToolResult(refused, false)
 
       if (name === "current_business") return toToolResult({ ok: true, status: "success", data: { tenant: this.state.tenant } }, false)
       if (name === "select_business") {
@@ -242,7 +255,13 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
         return toToolResult({ ok: true, status: "success", data: { selected: r.json.data.handle, name: r.json.data.name, your_role: r.json.data.your_role } }, true)
       }
 
+      // A view's own tool called by a client without the view: answered in text, with the way to see the page.
+      if (APP_ONLY_TOOLS[name] && !(await this.widgets(extra)).some((v) => v.uri === APP_ONLY_TOOLS[name])) return toToolResult(GATEWAY_ERRORS.view_only(), false)
+
       const cat = await this.catalog(a)
+      // Deep-research tools `search` and `fetch` (knowledge-tools.ts): bare JSON result, business chosen like select_business does.
+      const knowledge = await callKnowledgeTool(name, args, { capabilities: cat.capabilities, selected: this.state.tenant, memberships: cat.actor.memberships, invoke: (c, body) => a.api.invoke(c, body) })
+      if (knowledge) return knowledge as any
       // Platform-only capabilities do not exist over MCP; everything else is decided by Core (exact error codes).
       // Platform-only capabilities do not exist over MCP. Human-only ones are refused below without reaching Core (defence in
       // depth). A listed-but-unusable tool still goes to Core, which answers with the exact reason.
@@ -264,7 +283,7 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
         { uri: "sedra://guide", name: "How to work with Sedra", mimeType: "text/markdown", description: "Rules for operating a Sedra business through an AI assistant." },
         { uri: "sedra://whoami", name: "Current identity", mimeType: "application/json" },
         ...((await workspace(extra)) ? [WORKSPACE_RESOURCE] : []),
-        ...((await this.widgetsOn()) ? widgetResources(WIDGET_ASSETS) : []),
+        ...widgetResources(await this.widgets(extra)),
       ],
     }))
 
@@ -274,8 +293,8 @@ export class FouladMCP extends McpAgent<Env, State, StartProps> {
       if (uri === "sedra://guide") return { contents: [{ uri, mimeType: "text/markdown", text: GUIDE }] }
       const a = await this.auth(extra)
       // A widget holds no business data; it is served only to an authenticated session that is entitled to widgets.
-      if (uri.startsWith("ui://") && (await this.widgetsOn())) {
-        const w = readWidget(uri, WIDGET_ASSETS, this.env.WIDGET_DOMAIN)
+      if (uri.startsWith("ui://")) {
+        const w = readWidget(uri, await this.widgets(extra), this.env.WIDGET_DOMAIN)
         if (w) return w
       }
       const cat = await this.catalog(a)
@@ -414,7 +433,7 @@ function buildGateway(env: Env) {
 
 let gateway: ReturnType<typeof buildGateway> | undefined
 export default {
-  fetch(request: Request, rawEnv: Env, ctx: ExecutionContext) {
+  async fetch(request: Request, rawEnv: Env, ctx: ExecutionContext) {
     // OAuth grants and tokens are read strongly consistent (consistent-kv.ts), everywhere the library sees the env.
     const env = withConsistentKv(rawEnv)
     gateway ??= buildGateway(env)
@@ -435,6 +454,11 @@ export default {
       case "root":
         return g.root.fetch(request, env, ctx)
       case "as": {
+        // Rate limit, bounded body read, validation, then the anonymous budget (oauth-guards.ts). The guard consumes a
+        // /register body, so the library gets the rebuilt request.
+        const guarded = await registerGuard(request, env.ANON_RATE_LIMITER, env)
+        if ("refusal" in guarded) return guarded.refusal
+        request = guarded.request
         // Codes, refresh tokens and revoked tokens pass the same checks as bearer tokens before the library.
         return tokenEndpointGate(env, request).then((refused) => {
           if (refused) return refused
@@ -443,9 +467,12 @@ export default {
           return g.authorizationServer.fetch(request, reqEnv, ctx)
         })
       }
-      default:
+      default: {
+        const limited = await authorizeGuard(request, env.ANON_RATE_LIMITER)
+        if (limited) return limited
         env.OAUTH_PROVIDER ??= g.authorizationServer.getOAuthApi(env)
         return authorizeHandler.fetch(request, env)
+      }
     }
   },
 }

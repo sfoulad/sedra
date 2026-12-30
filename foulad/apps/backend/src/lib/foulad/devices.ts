@@ -185,28 +185,39 @@ export async function confirmVendPayment(container: Container, device: any, vend
 
 /** Dispensing physically succeeded: fulfill from the machine's location, then capture the payment. */
 export async function confirmDispensed(container: Container, device: any, vendId: string) {
-  const vend = await vendOf(container, device, vendId)
-  if (vend.status !== "paid") throw new FouladError("conflict", `Vend is ${vend.status}`)
-  const query = container.resolve(ContainerRegistrationKeys.QUERY)
-  const { data: [order] } = await query.graph({ entity: "order", fields: ["id", "items.id", "items.quantity", "payment_collections.payments.id"], filters: { id: vend.order_id } })
-  await createOrderFulfillmentWorkflow(container).run({ input: { order_id: order.id, location_id: device.stock_location_id, items: order.items.map((i: any) => ({ id: i.id, quantity: Number(i.quantity) })), created_by: `device:${device.id}` } })
-  for (const p of order.payment_collections?.flatMap((pc: any) => pc.payments ?? []) ?? []) {
-    // Money in, but the same order may be cancelled or refunded at once: the order's credit lock and the payment key (order-credit-lock.ts).
-    await withOrderCreditLock(container, device.tenant_id, order.id, () => capturePaymentWorkflow(container).run({ input: { payment_id: p.id, captured_by: `device:${device.id}` } }), { extraKeys: [refundLockKey(p.id)] })
-  }
-  await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispensed" })
-  return { vend_id: vend.id, order_id: order.id, status: "dispensed" }
+  const first = await vendOf(container, device, vendId)
+  if (first.status !== "paid") throw new FouladError("conflict", `Vend is ${first.status}`)
+  // Capture and cancellation of one vend are mutually exclusive: both run under the order credit lock and re-read the vend status inside it,
+  // so a dispense failure reported at the same moment can never cancel an order whose payment this call captured (or the other way round).
+  return withOrderCreditLock(container, device.tenant_id, first.order_id, async () => {
+    const vend = await vendOf(container, device, vendId)
+    if (vend.status !== "paid") throw new FouladError("conflict", `Vend is ${vend.status}`)
+    const query = container.resolve(ContainerRegistrationKeys.QUERY)
+    const { data: [order] } = await query.graph({ entity: "order", fields: ["id", "items.id", "items.quantity", "payment_collections.payments.id"], filters: { id: vend.order_id } })
+    await createOrderFulfillmentWorkflow(container).run({ input: { order_id: order.id, location_id: device.stock_location_id, items: order.items.map((i: any) => ({ id: i.id, quantity: Number(i.quantity) })), created_by: `device:${device.id}` } })
+    for (const p of order.payment_collections?.flatMap((pc: any) => pc.payments ?? []) ?? []) {
+      // Money in under the vend's order lock (joined) plus the payment key, as orders.refund takes them.
+      await withOrderCreditLock(container, device.tenant_id, order.id, () => capturePaymentWorkflow(container).run({ input: { payment_id: p.id, captured_by: `device:${device.id}` } }), { extraKeys: [refundLockKey(p.id)] })
+    }
+    await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispensed" })
+    return { vend_id: vend.id, order_id: order.id, status: "dispensed" }
+  })
 }
 
 /** Dispensing failed: cancel the order, which voids the uncaptured authorization and releases the reservation. */
 export async function reportDispenseFailure(container: Container, device: any, vendId: string, reason: string) {
-  const vend = await vendOf(container, device, vendId)
-  if (vend.status !== "paid") throw new FouladError("conflict", `Vend is ${vend.status}`)
-  await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispense_failed", failure_reason: reason })
-  // Medusa refunds what the order has captured when it cancels: one of the order credit paths (order-credit-lock.ts).
-  await withOrderCreditLock(container, device.tenant_id, vend.order_id, () => cancelOrderWorkflow(container).run({ input: { order_id: vend.order_id, canceled_by: `device:${device.id}` } as any }))
-  await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "refunded" })
-  return { vend_id: vend.id, order_id: vend.order_id, status: "refunded", detail: "Authorization voided; customer not charged." }
+  const first = await vendOf(container, device, vendId)
+  if (first.status !== "paid") throw new FouladError("conflict", `Vend is ${first.status}`)
+  // Medusa refunds what the order has captured when it cancels: one of the order credit paths (order-credit-lock.ts). The status check, the
+  // status write and the cancel run in one lock, against confirmDispensed (which captures under the same lock).
+  return withOrderCreditLock(container, device.tenant_id, first.order_id, async () => {
+    const vend = await vendOf(container, device, vendId)
+    if (vend.status !== "paid") throw new FouladError("conflict", `Vend is ${vend.status}`)
+    await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispense_failed", failure_reason: reason })
+    await cancelOrderWorkflow(container).run({ input: { order_id: vend.order_id, canceled_by: `device:${device.id}` } as any })
+    await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "refunded" })
+    return { vend_id: vend.id, order_id: vend.order_id, status: "refunded", detail: "Authorization voided; customer not charged." }
+  })
 }
 
 /** Physical count from the machine. Sets platform stock to the counted value and reports discrepancies. */

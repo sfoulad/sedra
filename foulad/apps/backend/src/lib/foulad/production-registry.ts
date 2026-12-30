@@ -16,6 +16,7 @@ import { vatPaymentEmitterEnabled } from "./erp/purchasing"
 import { bankAllocationEnabled } from "./erp/bank-allocation-state"
 import { inventoryEmitterEnabled } from "./erp/inventory-movement"
 import { standaloneRefundEnabled } from "./erp/external-refund-event"
+import { heldRefundReconcileEnabled } from "./erp/held-refunds"
 import { parseReleaseAllowlist } from "./erp/release-allowlist"
 import { lineTaxClassEnabled } from "./erp/line-tax-treatment"
 import { depositProviderEnabled } from "./erp/events"
@@ -98,6 +99,7 @@ export const PROBES: Record<string, () => string> = {
   SEDRA_ERP_DEPOSIT_PROVIDER: () => onOff(depositProviderEnabled(PROD)),
   SEDRA_ERP_PROCUREMENT: () => onOff(procurementEnabled(PROD)),
   SEDRA_ERP_RELEASE_HELD_ALLOWLIST: () => { const a = parseReleaseAllowlist(PROD).allow; const n = Object.values(a).reduce((t, x) => t + x.length, 0); return n ? `on (${Object.keys(a).length} reason(s), ${n} type(s))` : "off (nothing releasable)" },
+  SEDRA_HELD_REFUND_RECONCILE_ENABLED: () => onOff(heldRefundReconcileEnabled(PROD)),
   SEDRA_ACCOUNTING_SETUP_WRITES: () => onOff(accountingSetupWritesEnabled(PROD)),
   SEDRA_TAX_REGISTRATION_HISTORY: () => onOff(taxHistoryEnabled(PROD)),
   SEDRA_ACT_AS_ENABLED: () => onOff(actAsEnabled(PROD)),
@@ -127,6 +129,7 @@ export const DECLARED_DEFAULTS: Record<string, { file: string; pattern: RegExp; 
   SEDRA_TEST_REGISTRY: { file: "lib/foulad/onboarding/business-registry.ts", pattern: /SEDRA_TEST_REGISTRY === "1"/, value: "off in production (only exactly 1; always on in local development)" },
   SEDRA_CLAUDE_LIVE_CALLS: { file: "lib/foulad/native-ai/providers/claude.ts", pattern: /SEDRA_CLAUDE_LIVE_CALLS !== "owner-approved"/, value: "refused in production (needs owner-approved)" },
   SEDRA_ERP_MIGRATION_CONFIRMED: { file: "lib/foulad/accounting-setup-erp-migration.ts", pattern: /SEDRA_ERP_MIGRATION_CONFIRMED/, value: "not ready (unset)" },
+  SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK: { file: "lib/foulad/app-client.ts", pattern: /SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK/, value: "on (only false, 0, off or no turns it off)" },
   SEDRA_DISABLE_SCHEDULED_JOBS: { file: "lib/foulad/jobs.ts", pattern: /SEDRA_DISABLE_SCHEDULED_JOBS === "1" && !isProductionRuntime/, value: "never effective in production" },
 }
 

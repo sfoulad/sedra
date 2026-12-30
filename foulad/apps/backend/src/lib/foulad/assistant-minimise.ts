@@ -112,11 +112,105 @@ function helpdesk(v: any): any {
   return out
 }
 
+/**
+ * Prepared actions (workforce.actions.get): the preview is a sentence written for people and the stored output is what a
+ * person's run returned, so neither can be trimmed key by key. Both are withheld whatever the underlying capability; an
+ * assistant keeps the state and reads the current records through their own (minimised) capabilities.
+ */
+function preparedAction(a: any) {
+  if (!a || typeof a !== "object") return a
+  const { output, ...result } = a.result ?? {}
+  return {
+    ...a, preview: null, has_preview: present(a.preview),
+    result: a.result ? { ...result, ...(present(output) ? { has_output: true } : {}) } : a.result ?? null,
+  }
+}
+
 /** The result an assistant may see. Unchanged for people and for capabilities without a rule. */
+/**
+ * Structured subjects in specialist and memory reads ({type, id, label}, subject keys, task refs): a label or an id that
+ * is a party's name is withheld. Opaque customer ids, record numbers and product or category labels stay.
+ */
+const GENERIC_CUSTOMER_LABELS = new Set(["Repeated no-shows", "Repeat contact"])
+const OPAQUE_CUSTOMER = /^cus_[A-Za-z0-9]+$/
+/** Alert labels of these subjects copy a title or summary someone else wrote; assistants get the id. */
+const COPIED_LABEL = new Set(["assignment", "approval", "objective", "campaign"])
+/** Activity about these records words its summary with the record's title. */
+const TITLED_ENTITY = new Set(["assignment", "recommendation", "decision", "objective", "policy", "plan", "memory"])
+const byWorkforce = (source: any) => String(source?.id ?? "").startsWith("sedra_workforce:")
+const NAMED_KEY = [/^((?:finance\.)?recurring):s:/, /^((?:finance\.)?credit_(?:risk|exposure)):(?!cus_[A-Za-z0-9]+$)/]
+function subjectKey(key: unknown): unknown {
+  if (typeof key !== "string") return key
+  const m = NAMED_KEY.map((re) => re.exec(key)).find(Boolean)
+  return m ? m[1] : key
+}
+function subjects(v: any, actorId: string): any {
+  if (Array.isArray(v)) return v.map((x) => subjects(x, actorId))
+  if (!v || typeof v !== "object" || Object.getPrototypeOf(v) !== Object.prototype) return v
+  const out: any = {}
+  for (const [k, x] of Object.entries(v)) {
+    if (k === "subject_key") out[k] = subjectKey(x)
+    else if ((k === "subject_keys" || k === "would_open") && Array.isArray(x)) out[k] = x.map(subjectKey)
+    else out[k] = subjects(x, actorId)
+  }
+  if (out.type === "customer") {
+    if (typeof out.id === "string" && !OPAQUE_CUSTOMER.test(out.id)) out.id = null
+    if (typeof out.label === "string" && !GENERIC_CUSTOMER_LABELS.has(out.label)) out.label = null
+  } else if (out.type === "recurring_expense" && typeof out.id === "string" && out.id.startsWith("s:")) {
+    out.id = null
+    if ("label" in out) out.label = null
+  } else if (COPIED_LABEL.has(out.type) && typeof out.label === "string") {
+    out.label = `${out.type} ${out.id}`
+  }
+  return alertSummary(records(out, actorId))
+}
+/**
+ * Task, recommendation, decision and activity text that the engine wrote, or that copies another record's title, is
+ * rebuilt from ids. A task's words are read by their author, and by the assistant a person assigned them to (an
+ * assistant cannot change the executor or assignee of a task it did not write, see memory.assignments.save).
+ */
+function records(out: any, actorId: string): any {
+  if (typeof out.title === "string" && "executor" in out) {
+    const copied = byWorkforce(out.source) || (out.refs ?? []).some((r: any) => r?.type === "workforce_episode" || r?.type === "recommendation")
+    const wrote = out.source?.id === actorId
+    // The office view carries the author as created_by (type only).
+    const assigned = out.executor === "assistant" && out.assignee?.type === "assistant" && out.assignee.id === actorId && (out.source?.type ?? out.created_by?.type) === "person"
+    if (copied || !(wrote || assigned)) {
+      out.title = `Task ${out.id}`
+      for (const k of ["detail", "instruction"]) if (k in out) out[k] = null
+    }
+  } else if (typeof out.title === "string" && "next_run_at" in out) {
+    out.title = `Task ${out.id}`
+  } else if ("proposed_action" in out && "title" in out && byWorkforce(out.source)) {
+    Object.assign(out, { title: `Recommendation ${out.id}`, body: null, evidence: [], proposed_action: out.proposed_action && { capability: out.proposed_action.capability } })
+  } else if (out.subject?.type === "recommendation" && "statement" in out) {
+    Object.assign(out, { title: `Decision ${out.id}`, statement: null })
+  }
+  const entity = out.entity_type ?? out.entity?.type
+  if (typeof out.summary === "string" && (TITLED_ENTITY.has(entity) || out.action === "occurrence_skipped" || out.type === "alert_occurrence_skipped")) {
+    const id = out.entity_id ?? out.entity?.id
+    out.summary = `${out.action ?? out.type}${id ? `: ${entity} ${id}` : ""}`
+  }
+  return out
+}
+/** The engine writes an opened alert's summary with the subject's label: for a party it is rebuilt from the task ref. */
+function alertSummary(out: any): any {
+  if (out.action !== "workforce_alert_opened" && out.type !== "alert_workforce_alert_opened") return out
+  const ref = (out.refs ?? out.details?.refs)?.[0]
+  if (ref && ref.type !== "customer" && !COPIED_LABEL.has(ref.type) && !(ref.type === "recurring_expense" && ref.id === null)) return out
+  const subject = ref ? `: ${ref.type}${ref.id ? ` ${ref.id}` : ""}` : ""
+  return { ...out, summary: `${out.details?.title?.en ?? "Alert opened"}${subject}` }
+}
+
 export function minimiseForAssistant(capability: string, actor: any, data: unknown): any {
   if (isPerson(actor) || isWorkforce(actor)) return data
+  if (/^(workforce|memory|office|business|operations)\./.test(capability)) data = subjects(data, String(actor?.id ?? ""))
   if (capability === "approvals.list") {
     return Array.isArray(data) ? data.map((a: any) => ({ ...a, preview: minimiseForAssistant(a.capability, actor, a.preview) })) : data
+  }
+  if (capability === "workforce.actions.get") {
+    const d = data as any
+    return Array.isArray(d?.actions) ? { ...d, actions: d.actions.map(preparedAction) } : d
   }
   if (capability.startsWith("support.conversations.") || capability.startsWith("support.messages.")) return helpdesk(data)
   // Every purchasing capability (their approval previews carry the supplier as accounting will receive it).

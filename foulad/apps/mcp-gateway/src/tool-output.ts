@@ -33,6 +33,7 @@ export const GATEWAY_ERRORS = {
   // Same code and message Core's pipeline gives ("forbidden", "This operation is reserved for signed-in humans"); the acceptance suite pins it.
   human_only: () => gatewayError("forbidden", "This operation is reserved for signed-in humans", { en: "This is done by a person in the Sedra app, not by an assistant.", ar: "يقوم بهذا الإجراء شخص في تطبيق Sedra وليس المساعد." }, { reason: "human_only" }),
   invalid_input: (message: string) => gatewayError("invalid_input", message, { en: "The request was not valid. Check the fields and try again.", ar: "الطلب غير صالح. تحقق من الحقول وحاول مرة أخرى." }),
+  view_only: () => gatewayError("invalid_input", "This tool serves the Website Studio view. Use website_preview_link to see the page.", { en: "Your assistant cannot show the preview here. Ask for a private preview link instead.", ar: "لا يمكن لمساعدك عرض المعاينة هنا. اطلب رابط معاينة خاصًا." }, { reason: "view_only" }),
   result_too_large: (bytes: number, limit: number) =>
     gatewayError("result_too_large", `The result is ${bytes} bytes, over the ${limit} byte limit. Narrow the request (filters, a smaller limit or a cursor).`, { en: "The result is too large to return. Narrow the request.", ar: "النتيجة كبيرة جدًا. ضيّق الطلب." }, { bytes, limit }),
 }

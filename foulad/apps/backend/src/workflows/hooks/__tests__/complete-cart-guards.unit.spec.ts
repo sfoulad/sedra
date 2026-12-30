@@ -29,7 +29,7 @@ jest.mock("../../../lib/foulad/delivery-option-guard", () => {
 })
 jest.mock("../../../lib/foulad/onboarding/commercial-gate", () => ({ tenantsOfCart: (...a: any[]) => tenantsOfCart(...a) }))
 
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { TENANT_MODULE } from "../../../modules/tenant"
 import { DEVICE_MODULE } from "../../../modules/device"
 import { AGENT_GOVERNANCE_MODULE } from "../../../modules/agent-governance"
@@ -57,6 +57,8 @@ function container(cart: any, opts: { vends?: any[]; order?: string } = {}) {
           },
         }
       }
+      // Completion needs a receipt email on every cart (phone-checkout-email.ts).
+      if (k === Modules.CART) return { listCarts: async () => [{ id: "cart_1", email: "shopper@example.com" }] }
       throw new Error(`unexpected ${k}`)
     },
   }

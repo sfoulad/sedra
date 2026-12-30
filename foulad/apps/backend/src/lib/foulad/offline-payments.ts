@@ -321,7 +321,7 @@ async function offlinePaymentFor(ctx: any, b: any, amount: number, method: strin
   const { result } = await createOrderPaymentCollectionWorkflow(c).run({ input: { order_id: b.target.id, amount: b.outstanding } })
   const pc = Array.isArray(result) ? result[0] : result
   const pay = c.resolve(Modules.PAYMENT)
-  const session = await pay.createPaymentSession(pc.id, { provider_id: OFFLINE_PROVIDER_ID, currency_code: b.currency_code, amount: b.outstanding, data: { method, recorded: true }, context: {} })
+  const session = await pay.createPaymentSession(pc.id, { provider_id: OFFLINE_PROVIDER_ID, currency_code: b.currency_code, amount: b.outstanding, data: { method }, context: { sedra_recorded: true } as any })
   const p = await pay.authorizePaymentSession(session.id, {})
   return p.id
 }
@@ -337,7 +337,7 @@ export async function recordPayment(ctx: any, i: RecordInput) {
   // processes: recordPayment takes the booking's advisory key (same key as recordRefund, reversePayment and cancelBooking,
   // always taken first), then the process-local lock. Without it a cancellation or refund on another instance could read a
   // stale paid_amount. Nothing is recorded when the lock is not obtained in time (409 refund_in_progress, retry is safe).
-  const run = () => withLock(`${i.target.type}:${i.target.id}`, async () => {
+  const inner = async () => {
     if (i.idempotency_key) {
       const [prev] = await svc(c).listPaymentRecords({ tenant_id: ctx.tenantId, idempotency_key: i.idempotency_key }, { take: 1 })
       if (prev) return { record: recordView(prev), replayed: true }
@@ -380,8 +380,13 @@ export async function recordPayment(ctx: any, i: RecordInput) {
     if (i.target.type === "booking") await bookingEvent(c, ctx, i.target.id, "payment_recorded", { record_id: row.id, amount: String(i.amount), method: i.method, reference })
     const after = await balanceOf(ctx, i.target)
     return { record: recordView(row), balance: balanceView(after) }
-  })
-  return i.target.type === "booking" ? withRefundLock(c, bookingRefundKeys(i.target.id), run) : run()
+  }
+  const run = () => withLock(`${i.target.type}:${i.target.id}`, inner)
+  if (i.target.type === "booking") return withRefundLock(c, bookingRefundKeys(i.target.id), run)
+  // An order's outstanding amount is read from the order's total and its captures and then captured: it races an order amendment, a cancellation
+  // and a refund of the same order, so the read-check-capture runs under the canonical order credit lock (the process-local lock stays outside it,
+  // the order external-refunds.ts nests them in). Nothing is recorded when the lock is not obtained in time (409 refund_in_progress).
+  return withLock(`${i.target.type}:${i.target.id}`, () => withOrderCreditLock(c, ctx.tenantId, i.target.id, inner))
 }
 
 export async function recordRefund(ctx: any, i: { target: Target; amount: number; method: OfflineMethod; reference?: string | null; received_at?: string | null; note: string; idempotency_key?: string | null }) {
@@ -545,10 +550,14 @@ async function bookingEvent(c: C, ctx: any, bookingId: string, type: string, dat
   await c.resolve(BOOKING_MODULE).createBookingEvents({ tenant_id: ctx.tenantId, booking_id: bookingId, type, actor: `${ctx.actor.type}:${ctx.actor.id}`, data }).catch(() => undefined)
 }
 
-/** Sum of reversal amounts per order id (reports exclude reversals from paid and refunds). */
+/**
+ * Sum of reversal amounts per order id (reports exclude reversals from paid and refunds). The sum is an exact decimal
+ * STRING (Postgres numeric, never a float): a float sum of many small amounts (0.1 + 0.2 style noise) could flip the
+ * `refunded` / `partially_refunded` decision by 1e-16.
+ */
 export async function reversalsByOrder(c: C, orderIds: string[]) {
-  if (!orderIds.length) return new Map<string, number>()
+  if (!orderIds.length) return new Map<string, string>()
   const { rows } = await c.resolve(ContainerRegistrationKeys.PG_CONNECTION).raw(
-    `select target_id, sum(amount)::float as total from foulad_payment_record where deleted_at is null and kind = 'reversal' and target_type = 'order' and target_id = any(?) group by target_id`, [orderIds])
-  return new Map<string, number>(rows.map((r: any) => [r.target_id, Number(r.total)]))
+    `select target_id, sum(amount::numeric)::text as total from foulad_payment_record where deleted_at is null and kind = 'reversal' and target_type = 'order' and target_id = any(?) group by target_id`, [orderIds])
+  return new Map<string, string>(rows.map((r: any) => [r.target_id, String(r.total)]))
 }

@@ -7,9 +7,11 @@ import { releaseHeldEvents, RELEASE_LIMIT_MAX } from "../erp/release-held"
 import { recoverEvents, recoveryReport, REQUEUE_MAX_PER_CALL, RECOVERY_REASON_MIN } from "../erp/recovery"
 import { RELEASE_REASONS } from "../erp/release-allowlist"
 import { assertSupersedeAvailable, supersedeBlockedEvent } from "../erp/supersede"
+import { HELD_REFUND_LIST_CAPABILITY, HELD_REFUND_RECONCILE_CAPABILITY, listHeldRefunds, reconcileHeldRefund } from "../erp/held-refunds"
 import { requestProvisioningAgain } from "../erp/provision"
 import { erpBusinessOf } from "../erp/business"
 import { erpSetupStatus } from "../erp/setup"
+import { buildOverallStatus, overallStatusFrom, unknownOverallStatus } from "../erp/overall-status"
 import { assertFeature } from "../business-modules"
 import { reconciliationMovements } from "../erp/reconciliation-movements"
 import { outstandingOf } from "../erp/installments"
@@ -29,20 +31,7 @@ const eventId = z.string().min(8).max(96).regex(/^(ord|pay|ret|ref|psp|cb|prd|cu
 defineCapability({
   name: "accounting.sync_status",
   title: "Accounting sync status",
-  description: "Shows whether the business's sales are reaching its accounting ledger: the ledger provisioning state (none, requested, provisioning, ready, suspended, failed) and step, the financial event outbox counts (pending, sent, applied, dead letter, blocked by a dead letter), the reconciliation counts against the ledger (matched, mismatch, missing) and the last error reason code. Read-only; contains no customer data.",
-  action: "read",
-  scope: "reports:read",
-  minRole: "manager",
-  tenantScoped: true,
-  feature: "erp_sync",
-  input: z.object({}).strict(),
-  handler: async (ctx) => erpSyncStatus(ctx.container, ctx.tenantId!),
-})
-
-defineCapability({
-  name: "accounting.setup_status",
-  title: "Accounting setup status",
-  description: "Where the business's accounting setup stands, in the merchant's words. Accounting is set up automatically in the background for eligible businesses (a Bahrain business trading in BHD whose plan includes accounting); this never needs a request. state: not_eligible (reason not_in_plan, not_bahrain, paused or not_available), waiting_for_details (missing lists each detail the ledger needs, such as the commercial registration number or a branch address with block, road and building, with where to complete it; it is picked up automatically within minutes of saving), setting_up (nothing is needed; reason paused while new setups are paused by the platform), ready (books_start_at is the date the books begin: earlier sales are not imported, and counted as skipped_pre_ledger; reconciliation_required counts refunds or chargebacks of earlier sales paid out after the books began, kept for reconciliation), failed (retry with accounting.retry_failed, which a manager approves) or suspended. Titles and messages are in English and Arabic. Contains no ledger identifiers, hosts or secrets. Read-only.",
+  description: "Shows whether the business's sales are reaching its accounting ledger: the ledger provisioning state (none, requested, provisioning, ready, suspended, failed) and step, the financial event outbox counts (pending, sent, applied, dead letter, blocked by a dead letter), the reconciliation counts against the ledger (matched, mismatch, missing) and the last error reason code, plus overall (code, title, message and next_step in English and Arabic: one plain statement, identical to the one in accounting.setup_status; display only). Read-only; contains no customer data.",
   action: "read",
   scope: "reports:read",
   minRole: "manager",
@@ -50,11 +39,33 @@ defineCapability({
   feature: "erp_sync",
   input: z.object({}).strict(),
   handler: async (ctx) => {
+    // Additive `overall` (display only; no switch is read or changed): the same plain statement accounting.setup_status carries.
+    // The sync facts are this capability's own answer, so their failure still fails it. The setup read only feeds `overall`: if it fails, the statement reads unknown.
+    const [sync, setup] = await Promise.all([erpSyncStatus(ctx.container, ctx.tenantId!), erpSetupStatus(ctx.container, ctx.tenantId!).catch(() => null)])
+    const overall = setup ? buildOverallStatus({ setup, sync }) : unknownOverallStatus()
+    return { ...sync, overall }
+  },
+})
+
+defineCapability({
+  name: "accounting.setup_status",
+  title: "Accounting setup status",
+  description: "Where the business's accounting setup stands, in the merchant's words. Accounting is set up automatically in the background for eligible businesses (a Bahrain business trading in BHD whose plan includes accounting); this never needs a request. state: not_eligible (reason not_in_plan, not_bahrain, paused or not_available), waiting_for_details (missing lists each detail the ledger needs, such as the commercial registration number or a branch address with block, road and building, with where to complete it; a queued ledger picks it up within minutes of saving, otherwise it applies at the first sale or payment), setting_up (nothing is needed; reason paused while new setups are paused by the platform; before the business's first sale or payment no ledger exists yet, the message says so and accounting.sync_status reads provisioning state none), ready (books_start_at is the date the books begin: earlier sales are not imported, and counted as skipped_pre_ledger; reconciliation_required counts refunds or chargebacks of earlier sales paid out after the books began, kept for reconciliation), failed (retry with accounting.retry_failed, which a manager approves) or suspended. Titles and messages are in English and Arabic; overall is one plain statement of the whole situation (also in accounting.sync_status), including when accounting is not switched on yet. Contains no ledger identifiers, hosts or secrets. Read-only.",
+  action: "read",
+  scope: "reports:read",
+  minRole: "manager",
+  tenantScoped: true,
+  feature: "erp_sync",
+  input: z.object({}).strict(),
+  handler: async (ctx) => {
+    // The sync read only feeds `overall`: if it fails the statement reads unknown and the setup status is returned as usual.
+    const syncP = erpSyncStatus(ctx.container, ctx.tenantId!)
+    syncP.catch(() => undefined)
     const status = await erpSetupStatus(ctx.container, ctx.tenantId!)
     // Additive: readiness (docs/contracts/accounting-setup-readiness.md). A failure to compute it never hides the setup state and never reads as complete (error: readiness_unavailable).
     // Loaded on use: keeps the capability module light for its other callers.
     const readiness = await require("../accounting-setup-readiness").accountingReadiness(ctx.container, ctx.tenantId!, status).catch(() => ({ complete: false, error: "readiness_unavailable", blocking_reasons: [] }))
-    return { ...status, readiness }
+    return { ...status, readiness, overall: await overallStatusFrom(status, syncP) }
   },
 })
 
@@ -169,6 +180,45 @@ defineCapability({
   }).strict(),
   preview: async (ctx, i) => (assertSupersedeAvailable(), supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: true })),
   handler: async (ctx, i) => (assertSupersedeAvailable(), supersedeBlockedEvent(ctx.container, { tenantId: ctx.tenantId!, originalEventId: i.event_id, newDate: i.new_date, reason: i.reason, by: ctx.actor.id ?? "", dryRun: !!i.dry_run, correlationId: (ctx as any).requestId ?? null })),
+})
+
+defineCapability({
+  name: HELD_REFUND_LIST_CAPABILITY,
+  title: "Held refunds awaiting accounting",
+  description: "Lists refunds already given back to customers that Sedra holds and never sends to the accounting ledger (never releasable), oldest first: event_id, order_id, payment_record_id, refund_id, amount (exact decimal string), currency, provider, hold reason, age_days and the reconciliation a person recorded, if any. reconcilable is true where accounting.reconcile_held_refund applies. state: outstanding (default), reconciled or all; page with limit (at most 100) and offset. Also returns the outstanding and reconciled counts. Core's own records: no ledger is contacted and nothing is written. Read-only.",
+  action: "read",
+  scope: "reports:read",
+  minRole: "manager",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  feature: "erp_sync",
+  input: z.object({ state: z.enum(["outstanding", "reconciled", "all"]).optional(), limit: z.number().int().min(1).max(100).optional(), offset: z.number().int().min(0).max(100000).optional() }).strict(),
+  handler: async (ctx, i) => listHeldRefunds(ctx.container, ctx.tenantId!, i),
+})
+
+const heldRefundArgs = (ctx: any, i: { event_id: string; accounting_document_reference: string; reconciliation_reason: string }, dryRun: boolean) => ({
+  tenantId: ctx.tenantId!, eventId: i.event_id, accountingDocumentReference: i.accounting_document_reference, reason: i.reconciliation_reason,
+  actor: ctx.actor, approvalId: ctx.approvedExecution?.approvalId ?? null, dryRun,
+})
+defineCapability({
+  name: HELD_REFUND_RECONCILE_CAPABILITY,
+  title: "Record a held refund as reconciled in accounting",
+  description: "Records that a person has already booked a held refund (accounting.held_refunds, reconcilable true) in accounting: needs the accounting document reference and a reconciliation_reason. Bookkeeping only: nothing is sent to the ledger, nothing is released or posted, the held row stays as it is and is never deleted. Repeating the same call returns the same record; a different reference or reason is refused (already_reconciled). Refused with held_refund_reconcile_disabled until the platform enables it (SEDRA_HELD_REFUND_RECONCILE_ENABLED). A manager or owner holding the invoice permission; an AI assistant's call only creates a proposal a person approves.",
+  action: "write",
+  scope: "orders:write",
+  minRole: "manager",
+  permission: "invoices.issue",
+  tenantScoped: true,
+  returnsUntrustedContent: true,
+  humanApproval: true,
+  feature: "erp_sync",
+  input: z.object({
+    event_id: z.string().trim().min(8).max(96).regex(/^[A-Za-z0-9_.:-]+$/),
+    accounting_document_reference: z.string().trim().min(3).max(100),
+    reconciliation_reason: z.string().trim().min(3).max(300),
+  }).strict(),
+  preview: async (ctx, i) => reconcileHeldRefund(ctx.container, heldRefundArgs(ctx, i, true)),
+  handler: async (ctx, i) => reconcileHeldRefund(ctx.container, heldRefundArgs(ctx, i, false)),
 })
 
 const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")

@@ -4,6 +4,8 @@ import { sendError } from "../../../../lib/foulad/http"
 import { FouladError } from "../../../../lib/foulad/errors"
 import { provisionTenant } from "../../../../lib/foulad/provision"
 import { TENANT_MODULE } from "../../../../modules/tenant"
+import { scanUnsafe } from "../../../../lib/foulad/apple-fm/safety"
+import { contentError, readabilityIssues } from "../../../../lib/foulad/website-content"
 import { adminActor, requirePlatformAdmin } from "../_helpers"
 
 export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) => {
@@ -32,6 +34,8 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
     requirePlatformAdmin(actor)
     const parsed = Body.safeParse(req.body)
     if (!parsed.success) throw new FouladError("invalid_input", "Invalid tenant", z.treeifyError(parsed.error))
+    const issues = [...scanUnsafe({ theme: parsed.data.theme, content: parsed.data.content }), ...readabilityIssues(parsed.data.theme?.colors)]
+    if (issues.length) throw contentError(issues)
     const r = await provisionTenant(req.scope, parsed.data)
     if (!r.created) throw new FouladError("conflict", "Tenant handle already exists")
     res.status(201).json(r)

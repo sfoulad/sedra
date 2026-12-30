@@ -1,4 +1,5 @@
 import { authenticate, authorize, defineMiddlewares } from "@medusajs/framework/http"
+import { SYSTEM_PAYMENT_PROVIDER_ID, shopperPaymentData } from "../lib/foulad/shopper-payment-data"
 import "../types/rbac"
 import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
@@ -29,6 +30,7 @@ import { assertCartOrderAllowance } from "../lib/foulad/usage-limits"
 import { ORDER_MUTATION_LOCKS, orderMutationLock } from "../lib/foulad/order-mutation-lock"
 import { storeReturnInLockGuard, storeReturnOwnerGuard, storeReturnRefuseReceiveNow, storeReturnRequestShape } from "../lib/foulad/store-return-guard"
 import { adminUserDeleteGuard } from "../lib/foulad/admin-user-delete-guard"
+import { amendmentRoutes, orderAmendmentLock } from "../lib/foulad/order-amendment-lock"
 import { refuseWorkflowExecution, WORKFLOW_EXECUTION_MATCHER, WORKFLOW_EXECUTION_REFUSED_METHODS } from "../lib/foulad/workflow-execution-guard"
 
 /**
@@ -106,6 +108,16 @@ async function tenantPromotionGuard(req: MedusaRequest, res: MedusaResponse, nex
   } catch (e) {
     next(e)
   }
+}
+
+/** Shopper payment sessions: only the shopper inputs are kept, and the manual system provider is not offered. */
+function shopperPaymentSessionGuard(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  const body: any = req.body ?? {}
+  if (body.provider_id === SYSTEM_PAYMENT_PROVIDER_ID) return res.status(400).json({ type: "invalid_data", message: "This payment method is not available" })
+  if (body.data !== undefined) body.data = shopperPaymentData(body.data)
+  const validated: any = (req as any).validatedBody
+  if (validated?.data !== undefined) validated.data = body.data
+  next()
 }
 
 /** Commercial lock: unverified or expired businesses cannot complete checkout or start payments (every channel). */
@@ -320,6 +332,8 @@ export default defineMiddlewares({
     // #422 entry, kept; only the order's own signed-in customer can take it), (3) inside the lock: the shipping option must be a return option of
     // the order's business and every quantity must still be returnable (409), both before Medusa's handler writes anything.
     { matcher: "/store/returns", methods: ["POST"], middlewares: [storeReturnRequestShape, orderMutationLock(ORDER_MUTATION_LOCKS.find((r) => r.matcher === "/store/returns")!.target), storeReturnInLockGuard()] },
+    // Further order amendment steps (order edit request and cancel, draft order edits, return/claim/exchange cancel, fulfilment, payment collection by body order id).
+    ...amendmentRoutes().map((r) => ({ matcher: r.matcher, methods: r.methods, middlewares: [orderAmendmentLock(r.target)] })) as any[],
     // Customer token refresh keeps auth_time and a phone session's window (sf_since); other tokens use Medusa's route.
     { matcher: "/auth/token/refresh", methods: ["POST"], middlewares: [customerTokenRefresh] },
     // Customers never get cookie sessions (a copied or revoked token could otherwise be turned into one that sign-out cannot reach).
@@ -390,7 +404,7 @@ export default defineMiddlewares({
     { matcher: "/store/sedra/booking*", middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true })] },
     { matcher: "/store/carts/:id/promotions", methods: ["POST"], middlewares: [tenantPromotionGuard] },
     { matcher: "/store/carts/:id/complete", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, customerBlockCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("cart"), checkoutRevalidationGuard] },
-    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), qaCustomerGuard, commercialCartGuard, customerBlockCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection"), checkoutRevalidationSessionGuard] },
+    { matcher: "/store/payment-collections/:id/payment-sessions", methods: ["POST"], middlewares: [authenticate("customer", ["session", "bearer"], { allowUnauthenticated: true }), shopperPaymentSessionGuard, qaCustomerGuard, commercialCartGuard, customerBlockCartGuard, orderLimitGuard, deliveryAddressGuard, checkoutSignInSessionGuard, deliveryOptionGuard, phoneCheckoutEmailGuard("payment_collection"), checkoutRevalidationSessionGuard] },
     // A phone session's own email for a cart (the account's older email never reaches orders or payments).
     { matcher: "/store/carts", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },
     { matcher: "/store/carts/:id", methods: ["POST"], middlewares: [phoneCustomerAuth, markSessionEmail()] },
