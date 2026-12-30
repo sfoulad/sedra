@@ -17,6 +17,6 @@ export const POST = appRoute({ superAdmin: true, limit: 5 }, async (req) => {
   if (last?.status === "running" && Date.now() - new Date(last.last_started_at).getTime() < 30 * 60 * 1000) throw new FouladError("conflict", "A backup is already running", { last_started_at: last.last_started_at })
   if (last?.status === "succeeded" && last.last_finished_at && Date.now() - new Date(last.last_finished_at).getTime() < MIN_INTERVAL_MS) throw new FouladError("conflict", "A backup finished less than 10 minutes ago", { last_finished_at: last.last_finished_at, details: last.details })
   let result: any
-  await withHeartbeat(req.scope, "database-backup", async () => (result = await runBackup()))
+  await withHeartbeat(req.scope, "database-backup", async (mem) => (result = await runBackup(mem)))
   return { ok: true, backup: result }
 })
