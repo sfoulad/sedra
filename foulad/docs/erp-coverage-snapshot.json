@@ -1,7 +1,7 @@
 {
  "source": "sfoulad/sedra-erp",
- "ref": "8ea5a43",
- "commit": "8ea5a43b261240f59aa76377f88129d211dd8af1",
+ "ref": "origin/main",
+ "commit": "a8cf84f87014de0652dca69f7a382be1a0517b11",
  "reports": [
   {
    "id": "ageing_by_terms",
@@ -336,6 +336,10 @@
   "payout.settled",
   "product.upserted",
   "profile.updated",
+  "psp_fee.corrected",
+  "psp_fee.hold_resolved",
+  "psp_fee.receipts_settled",
+  "psp_fee.returned",
   "purchase.invoiced",
   "purchase.paid",
   "purchase.refunded",

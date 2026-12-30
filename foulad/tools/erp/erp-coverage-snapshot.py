@@ -21,14 +21,22 @@ def const_names(tree):
     return out
 
 def ev(node, env):
-    """Evaluates a set expression made of literals, names and `|`."""
+    """Evaluates a set expression made of literals, names, `module.NAME` references (resolved by RESOLVE) and `|`."""
     if isinstance(node, ast.Name): return env[node.id]
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and RESOLVE: return RESOLVE(node.value.id, node.attr)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr): return ev(node.left, env) | ev(node.right, env)
     return ast.literal_eval(node)
 
+RESOLVE = None
+
 def main():
+    global RESOLVE
     repo = sys.argv[1]
     ref = sys.argv[sys.argv.index("--ref") + 1] if "--ref" in sys.argv else "origin/main"
+    def resolve(module, name):
+        """A constant defined in another module of the ERP package, read with the ast module only."""
+        return ev(const_names(ast.parse(show(repo, ref, "endpoint/sedra_erp/" + module + ".py")))[name], {})
+    RESOLVE = resolve
     sha = subprocess.run(["git", "-C", repo, "rev-parse", ref], check=True, capture_output=True, text=True).stdout.strip()
     base = "endpoint/sedra_erp/"
     reports_src = show(repo, ref, base + "reports.py")

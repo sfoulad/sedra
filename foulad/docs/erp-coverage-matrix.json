@@ -1765,6 +1765,94 @@
    "activation": "Gated by the erp_sync release flag (default on) and ledger eligibility; SEDRA_ERP_REAL_MERCHANT_ACTIVATION unset (no real merchant ledger activated); ERP scheduler paused until active."
   },
   {
+   "id": "event.psp_fee.corrected",
+   "kind": "workflow",
+   "name": "psp_fee.corrected",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core has no event builder for provider fee events"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
+   "id": "event.psp_fee.hold_resolved",
+   "kind": "workflow",
+   "name": "psp_fee.hold_resolved",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core has no event builder for provider fee events"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
+   "id": "event.psp_fee.receipts_settled",
+   "kind": "workflow",
+   "name": "psp_fee.receipts_settled",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core has no event builder for provider fee events"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
+   "id": "event.psp_fee.returned",
+   "kind": "workflow",
+   "name": "psp_fee.returned",
+   "erp": "implemented",
+   "core": {
+    "state": "not_integrated",
+    "reason": "Core has no event builder for provider fee events"
+   },
+   "apple": {
+    "state": "not_integrated",
+    "reason": "Core does not send it"
+   },
+   "mcp": {
+    "state": "not_integrated",
+    "reason": "Core does not send the type, so no tool"
+   },
+   "approval": "not applicable (not integrated)",
+   "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
+   "e2e": "None.",
+   "activation": "Not integrated."
+  },
+  {
    "id": "event.purchase.invoiced",
    "kind": "workflow",
    "name": "purchase.invoiced",
