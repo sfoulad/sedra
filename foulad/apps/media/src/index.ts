@@ -1,6 +1,7 @@
 /**
  * Sedra media: public delivery of images from R2, plus one narrow write path for profile photos.
- * Reads: GET/HEAD of allowed keys only; never lists.
+ * Reads: GET/HEAD of allowed keys only; never lists publicly. The one listing is the backup read path (/_backup/...), which
+ * does not exist (404) unless the BACKUP_READ_TOKEN secret is set, and is read-only (Core's encrypted file backup).
  * Platform theme photographs (media/platform/sedra-theme/) are written the same way, by the operator script only.
  * Writes: PUT/DELETE /_ingest/media/avatars/<user>/<hash>.<ext> (profile photos, at most 2 MB) and
  * /_ingest/media/<business>/uploads/<hash>.<ext> (merchant logos and product photos, at most 5 MB), only with
@@ -14,6 +15,8 @@
 export interface Env {
   MEDIA: R2Bucket
   UPLOAD_TOKEN?: string
+  /** Read-only token for the file backup (at least 32 characters). Unset: the backup routes do not exist. */
+  BACKUP_READ_TOKEN?: string
 }
 
 const ALLOWED = /^(demo|media)\/[A-Za-z0-9/_.-]{1,200}\.(svg|png|jpe?g|webp|avif)$/
@@ -62,9 +65,30 @@ async function ingest(req: Request, env: Env, key: string): Promise<Response> {
   return Response.json({ ok: true, key, size: body.length })
 }
 
+/** GET /_backup/list?cursor= and GET /_backup/object/<key>: every object, for the encrypted file backup. Read-only. */
+async function backupRead(req: Request, env: Env, url: URL, rest: string): Promise<Response> {
+  if (!env.BACKUP_READ_TOKEN || env.BACKUP_READ_TOKEN.length < 32) return new Response("Not found", { status: 404 })
+  const auth = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? ""
+  if (!(await safeEqual(auth, env.BACKUP_READ_TOKEN))) return new Response("Unauthorized", { status: 401 })
+  if (req.method !== "GET") return new Response("Method not allowed", { status: 405 })
+  if (rest === "list") {
+    const page = await env.MEDIA.list({ limit: 500, cursor: url.searchParams.get("cursor") || undefined, include: ["httpMetadata"] })
+    return Response.json(
+      { objects: page.objects.map((o) => ({ key: o.key, size: o.size, etag: o.etag, content_type: o.httpMetadata?.contentType ?? null })), cursor: page.truncated ? page.cursor : null },
+      { headers: { "cache-control": "no-store" } }
+    )
+  }
+  if (!rest.startsWith("object/")) return new Response("Not found", { status: 404 })
+  const obj = await env.MEDIA.get(rest.slice("object/".length))
+  if (!obj) return new Response("Not found", { status: 404 })
+  return new Response(obj.body, { headers: { "cache-control": "no-store", "content-type": "application/octet-stream", "x-object-etag": obj.etag } })
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    const path = decodeURIComponent(new URL(req.url).pathname.slice(1))
+    const url = new URL(req.url)
+    const path = decodeURIComponent(url.pathname.slice(1))
+    if (path.startsWith("_backup/")) return backupRead(req, env, url, path.slice("_backup/".length))
     if (path.startsWith("_ingest/")) return ingest(req, env, path.slice("_ingest/".length))
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method not allowed", { status: 405 })
     const key = path

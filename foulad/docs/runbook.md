@@ -301,6 +301,28 @@ BACKUP_ENCRYPTION_KEY=<key> TARGET_DATABASE_URL=postgres://... foulad/tools/back
 Restore drill executed 2026-11-28: production backup restored into a fresh Postgres 18
 with all tenants, products, orders, customers and audit rows present.
 
+### Media files (optional encrypted copy)
+
+Off until a person sets it up. Files held in Postgres rows (receipts, invoices, helpdesk and verification documents) are
+part of the database backup; verification documents also need `SEDRA_SECRETS_KEY` to be opened after a restore. The
+media bucket can additionally be copied, encrypted with `BACKUP_ENCRYPTION_KEY`, into the backup bucket by the daily job
+`foulad-file-backup` (`apps/backend/src/lib/foulad/file-backup.ts`).
+
+Set up, in this order (each is a production change): `FILES_INGEST_TOKEN` secret and deploy of `apps/backup-ingest`;
+`BACKUP_READ_TOKEN` secret and deploy of `apps/media`; then on the backend `FILE_BACKUP_SOURCE_URL`,
+`FILE_BACKUP_SOURCE_TOKEN` (equal to `BACKUP_READ_TOKEN`) and `FILE_BACKUP_INGEST_TOKEN` (equal to
+`FILES_INGEST_TOKEN`). Tokens are 32 or more random characters and differ from each other. The backup bucket's lifecycle
+rule must be longer than `FILE_BACKUP_EPOCH_DAYS`: a run stays restorable for at least the difference.
+
+Restore. Take the manifest name from the job's last result (`files/<epoch>/manifests/<stamp>`) or from the bucket in the
+Cloudflare dashboard, then:
+
+```bash
+npx wrangler r2 object get foulad-os-backups/files/<epoch>/manifests/<stamp> --file manifest.enc --remote
+BACKUP_ENCRYPTION_KEY=<key> node foulad/tools/backup/restore-files.mjs --manifest manifest.enc --out restored
+#   one business only: add --business <handle>      upload into the media bucket as well: add --apply
+```
+
 ## Scaling path
 
 1. Split processes: a second Railway service from the same image with

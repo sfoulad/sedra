@@ -3,10 +3,18 @@
  * The backend authenticates with a shared secret; objects land in a private
  * R2 bucket (14-day lifecycle). There is deliberately no GET/LIST/DELETE:
  * restores are performed by an operator with Cloudflare account access.
+ *
+ * File backups (/v1/files/...) use their own secret, FILES_INGEST_TOKEN, and do not exist (404) unless it is set. Core sends
+ * files already encrypted. Objects are stored under files/<epoch>/..., are never overwritten, and each PUT is read back and
+ * hashed before it is reported as stored. "have" answers only which of the caller's own names already exist; no content is
+ * ever returned.
  */
 export interface Env {
   BACKUPS: R2Bucket
   INGEST_TOKEN: string
+  FILES_INGEST_TOKEN?: string
+  /** Optional request ceiling for the file routes (a free rate limit binding). */
+  FILES_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> }
 }
 
 const NAME = /^foulad-os-\d{8}T\d{6}Z\.dump\.enc$/
@@ -33,19 +41,66 @@ async function sha256Hex(buf: ArrayBuffer) {
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map((b) => b.toString(16).padStart(2, "0")).join("")
 }
 
-function authorized(req: Request, env: Env) {
+function authorized(req: Request, token: string | undefined) {
   const got = new TextEncoder().encode(req.headers.get("authorization") ?? "")
-  const want = new TextEncoder().encode(`Bearer ${env.INGEST_TOKEN}`)
-  return env.INGEST_TOKEN?.length >= 32 && got.byteLength === want.byteLength && crypto.subtle.timingSafeEqual(got, want)
+  const want = new TextEncoder().encode(`Bearer ${token}`)
+  return (token?.length ?? 0) >= 32 && got.byteLength === want.byteLength && crypto.subtle.timingSafeEqual(got, want)
+}
+
+const FILE_NAME = /^(\d{8})\/(objects\/[a-f0-9]{64}|manifests\/\d{8}T\d{6}Z)$/
+const HEX64 = /^[a-f0-9]{64}$/
+const MAX_FILE_BYTES = 60 * 1024 * 1024
+const MAX_HAVE = 100
+
+/** An epoch is the UTC start date of the current or a recent backup period: never in the future, never old. */
+function epochOk(epoch: string) {
+  const at = Date.parse(`${epoch.slice(0, 4)}-${epoch.slice(4, 6)}-${epoch.slice(6)}T00:00:00Z`)
+  return Number.isFinite(at) && at <= Date.now() + 86_400_000 && at >= Date.now() - 40 * 86_400_000
+}
+
+async function files(req: Request, env: Env, rest: string): Promise<Response> {
+  if (!env.FILES_INGEST_TOKEN || env.FILES_INGEST_TOKEN.length < 32) return new Response("Not found", { status: 404 })
+  if (!authorized(req, env.FILES_INGEST_TOKEN)) return new Response("Unauthorized", { status: 401 })
+  if (env.FILES_LIMITER && !(await env.FILES_LIMITER.limit({ key: "files" })).success) return new Response("Slow down", { status: 429, headers: { "retry-after": "60" } })
+  if (rest === "have" && req.method === "POST") {
+    const names = ((await req.json().catch(() => null)) as { names?: unknown } | null)?.names
+    if (!Array.isArray(names) || names.length > MAX_HAVE || !names.every((n) => typeof n === "string" && FILE_NAME.test(n))) return new Response("Invalid names", { status: 400 })
+    const present: Record<string, { ref: string | null }> = {}
+    for (const name of names as string[]) {
+      const head = await env.BACKUPS.head(`files/${name}`)
+      if (head) present[name] = { ref: head.customMetadata?.ref ?? null }
+    }
+    return Response.json({ present })
+  }
+  const m = FILE_NAME.exec(rest)
+  if (!m || req.method !== "PUT") return new Response("Not found", { status: 404 })
+  if (!epochOk(m[1])) return new Response("Invalid epoch", { status: 400 })
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_FILE_BYTES) return new Response("Too large", { status: 413 })
+  const expected = req.headers.get("x-content-sha256") ?? ""
+  const ref = req.headers.get("x-plain-sha256") ?? ""
+  if (!HEX64.test(expected) || !HEX64.test(ref)) return new Response("Checksums required", { status: 400 })
+  const body = await req.arrayBuffer()
+  if (body.byteLength > MAX_FILE_BYTES || body.byteLength < 32) return new Response("Bad size", { status: 400 })
+  if ((await sha256Hex(body)) !== expected) return new Response("Checksum mismatch", { status: 400 })
+  const key = `files/${rest}`
+  if (await env.BACKUPS.head(key)) return new Response("Exists", { status: 409 })
+  await env.BACKUPS.put(key, body, { sha256: expected, customMetadata: { sha256: expected, ref }, httpMetadata: { contentType: "application/octet-stream" } })
+  const stored = await env.BACKUPS.get(key)
+  if (!stored || (await sha256Hex(await stored.arrayBuffer())) !== expected) {
+    await env.BACKUPS.delete(key)
+    return new Response("Read-back failed", { status: 500 })
+  }
+  return Response.json({ stored: key, bytes: body.byteLength, sha256: expected }, { status: 201 })
 }
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url)
     if (url.pathname === "/health") return Response.json({ service: "sedra-backup-ingest", ok: true })
+    if (url.pathname.startsWith("/v1/files/")) return files(req, env, url.pathname.slice("/v1/files/".length))
     const m = /^\/v1\/backups\/([^/]+)$/.exec(url.pathname)
     if (!m || req.method !== "PUT") return new Response("Not found", { status: 404 })
-    if (!authorized(req, env)) return new Response("Unauthorized", { status: 401 })
+    if (!authorized(req, env.INGEST_TOKEN)) return new Response("Unauthorized", { status: 401 })
     const name = m[1]
     if (!NAME.test(name)) return new Response("Invalid name", { status: 400 })
     if (Number(req.headers.get("content-length") ?? 0) > MAX_BYTES) return new Response("Too large", { status: 413 })

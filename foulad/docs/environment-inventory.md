@@ -127,6 +127,8 @@ SEDRA_SECRETS_KEY.
 | MEDIA_FROM, MEDIA_TO | migrate-media-host script | opt | set per run | n/a | no |
 | S3_BUCKET, S3_ENDPOINT, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_FILE_URL, S3_REGION, S3_PREFIX | R2 through Medusa's S3 file provider | opt | unset (local disk) | **not set** (local disk, not persistent on Railway) | access keys: yes |
 | BACKUP_INGEST_URL, BACKUP_INGEST_TOKEN | Backup upload Worker | P opt | unset | Railway | token: yes |
+| FILE_BACKUP_SOURCE_URL, FILE_BACKUP_SOURCE_TOKEN, FILE_BACKUP_INGEST_TOKEN | Encrypted copy of the media bucket (docs/runbook.md, Media files) | P opt (job off without all three) | unset | Railway | tokens: yes |
+| FILE_BACKUP_EPOCH_DAYS | Days before every media file is uploaded again (default 7) | opt | unset | Railway | no |
 | CLOUDFLARE_SAAS_ZONE_ID, CLOUDFLARE_SAAS_API_TOKEN | Custom hostnames (Cloudflare for SaaS) | opt | unset | **not set** | token: yes |
 | SEDRA_SITES_TARGET, SEDRA_SITES_WORKER, SEDRA_CUSTOM_HOSTNAME_LIMIT | Website hosting settings | opt | default | unset (defaults) | no |
 | EDGE_API_KEY | Edge (Bahrain registry) API | opt | unset | Railway | yes |

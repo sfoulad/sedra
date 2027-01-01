@@ -134,7 +134,7 @@ State is what the code does without credentials; whether Railway or Cloudflare h
 | claude | Anthropic (Claude API) | ANTHROPIC_API_KEY | native AI off by default; live calls refused in production without owner approval | A Claude Console workspace, verified credits, SEDRA_NATIVE_AI=enabled, the database switch and a business allow-list; live calls in production also need SEDRA_CLAUDE_LIVE_CALLS=owner-approved. |
 | edge_registry | Edge (business registry) | EDGE_API_KEY | implemented; on when the key is set, limited by the policy budget (default 0) | Key set; the onboarding policy budget (daily_limit, monthly_unit_budget) limits use; each lookup costs paid credits. |
 | bh_locator | Bahrain official address locator | BH_LOCATOR_TOKEN | off by default | A government token, then SEDRA_BH_LOCATOR. |
-| r2_media_backup | Cloudflare R2 (media, backups) | MEDIA_INGEST_URL, MEDIA_INGEST_TOKEN, BACKUP_INGEST_URL, BACKUP_INGEST_TOKEN, BACKUP_ENCRYPTION_KEY | implemented; set per deployment | Ingest Workers deployed; a copy of BACKUP_ENCRYPTION_KEY kept outside Railway. |
+| r2_media_backup | Cloudflare R2 (media, backups) | MEDIA_INGEST_URL, MEDIA_INGEST_TOKEN, BACKUP_INGEST_URL, BACKUP_INGEST_TOKEN, BACKUP_ENCRYPTION_KEY, FILE_BACKUP_SOURCE_TOKEN, FILE_BACKUP_INGEST_TOKEN | implemented; set per deployment | Ingest Workers deployed; a copy of BACKUP_ENCRYPTION_KEY kept outside Railway. |
 
 ## 5. Scheduled jobs
 
@@ -148,6 +148,7 @@ Read from `src/jobs/*.ts`. A production runtime ignores `SEDRA_DISABLE_SCHEDULED
 | `foulad-database-backup` | `30 23 * * *` | Runs when the BACKUP_* variables are set. |
 | `foulad-expire-approvals` | `*/15 * * * *` | Always runs. |
 | `foulad-expire-test-approvals` | `*/30 * * * *` | Always runs (test businesses only). |
+| `foulad-file-backup` | `10 0 * * *` | Runs when the FILE_BACKUP_* variables and BACKUP_INGEST_URL and BACKUP_ENCRYPTION_KEY are set. |
 | `foulad-retention` | `17 3 * * *` | Always runs; SEDRA_RETENTION_HOLD=1 pauses closures and purge. |
 | `sedra-booking-holds` | `* * * * *` | Always runs. |
 | `sedra-booking-reminders` | `*/5 * * * *` | Always runs. |
@@ -1203,7 +1204,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-189 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+193 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1242,6 +1243,10 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `DOCS_CORS` | Platform | config | unset | owner (Railway variable, redeploy) | Documentation CORS origin. |
 | `EDGE_API_KEY` | Onboarding | credential | unset | owner (Railway variable, redeploy) | Edge registry API key (paid credits; the policy budget limits use). |
 | `EDGE_API_URL` | Onboarding | config | unset | owner (Railway variable, redeploy) | Edge registry URL. |
+| `FILE_BACKUP_EPOCH_DAYS` | Platform | config | unset | owner (Railway variable, redeploy) | Days before every file is uploaded again (default 7); must be shorter than the backup bucket lifecycle. |
+| `FILE_BACKUP_INGEST_TOKEN` | Platform | credential | unset | owner (Railway variable, redeploy) | File backup: upload token of the backup ingest Worker (FILES_INGEST_TOKEN). |
+| `FILE_BACKUP_SOURCE_TOKEN` | Platform | credential | unset | owner (Railway variable, redeploy) | File backup: read-only token of the media Worker (BACKUP_READ_TOKEN). |
+| `FILE_BACKUP_SOURCE_URL` | Platform | config | unset | owner (Railway variable, redeploy) | File backup: media Worker base URL. Off unless every FILE_BACKUP_* credential and the BACKUP_* URL and key are set. |
 | `FIREBASE_APP_CHECK_APP_IDS` | Customer authentication | config | unset | owner (Railway variable, redeploy) | App Check app ids. |
 | `FIREBASE_APP_CHECK_SITE_KEY` | Customer authentication | config | unset | owner (Railway variable, redeploy) | App Check site key. |
 | `FIREBASE_AUTH_SERVER_API_KEY` | Customer authentication | credential | unset | owner (Railway variable, redeploy) | Server key for Firebase phone verification. |
