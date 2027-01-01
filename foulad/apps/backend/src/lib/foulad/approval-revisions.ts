@@ -4,7 +4,7 @@ import { FouladError } from "./errors"
 import crypto from "crypto"
 import { stableHash } from "./keys"
 import { hasScope, readOnlyCredential, type Actor } from "./authz"
-import { getCapability } from "./registry"
+import { getCapability, resolveInputAliases } from "./registry"
 
 /**
  * "Request changes" on an AI or integration proposal (docs/contracts/approvals-request-changes.md).
@@ -174,7 +174,11 @@ export async function reviseProposal(container: any, actor: Actor, o: { tenantId
   assertMayReviseCapability(actor, apr.capability)
   if (apr.status !== "rejected" || apr.result?.decision !== CHANGES_REQUESTED) throw new FouladError("conflict", "No changes were requested on this proposal", { reason: "changes_not_requested", status: apr.status })
   const round = (Number(apr.preview?.revision) || 0) + 1
-  const sameInput = (existing: { input: unknown }) => stableHash(existing.input) === stableHash(o.input)
+  // The stored revision holds the input under the capability's own keys; the one sent now may use the name an assistant offers for a
+  // key (input_aliases), so it is resolved the same way before the two are compared.
+  const cap = getCapability(apr.capability)
+  const comparable = cap ? resolveInputAliases(cap, o.input).input : o.input
+  const sameInput = (existing: { input: unknown }) => stableHash(existing.input) === stableHash(comparable)
   // Already revised (or the link was lost): the same revision again returns it; a different one is a conflict that names it.
   const prior = await existingRevision(container, o.tenantId, apr.id)
   if (prior || apr.result?.revised_by) {
