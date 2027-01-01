@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { ContainerRegistrationKeys, MathBN, Modules } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, MathBN, Modules, MedusaError } from "@medusajs/framework/utils"
 import { capturePaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { AGENT_GOVERNANCE_MODULE } from "../../modules/agent-governance"
 import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
@@ -75,7 +75,7 @@ type PaymentRow = { id: string; provider_id: string; currency_code: string; amou
 type CaptureRow = { id: string; amount: string; created_at: Date; created_by: string | null }
 
 /** Committed state of a payment, its tenant and order (the order is what the credit lock needs). */
-async function readPayment(c: any, paymentId: string): Promise<PaymentRow | null> {
+export async function readPayment(c: any, paymentId: string): Promise<PaymentRow | null> {
   const { rows } = await pg(c).raw(
     `select p.id, p.provider_id, p.currency_code, p.amount::text as amount, p.captured_at, p.canceled_at, p.payment_collection_id, p.payment_session_id, p.data,
         coalesce(
@@ -120,6 +120,12 @@ async function audit(c: any, key: string, tenantId: string | null, kind: string,
   }
 }
 
+/**
+ * One audit row per attempt and reason: a repeated check that finds the same thing adds nothing (the attempt row counts the checks and dates
+ * the last one), and any new reason is recorded. Refused requests and people's decisions are audited every time, elsewhere.
+ */
+const uncertainAuditKey = (attemptId: string, reason: string) => `capture-uncertain:${attemptId}:${reason}`.slice(0, 200)
+
 /* ------------------------------------------------------------------------------------------------------- the state */
 
 const settle = (c: any, a: any, patch: Record<string, unknown>) => attempts(c).updatePaymentCaptureAttempts({ id: a.id, ...patch })
@@ -139,7 +145,7 @@ const uncertainError = (attemptId: string, why: string) =>
  * Resolves one unresolved attempt (in_flight or uncertain). The caller holds the payment capture lock. See the header, guarantee 5.
  * Never captures through the provider: the provider is only asked (read-only) and a confirmed capture is only recorded.
  */
-export async function reconcileCaptureAttempt(c: any, attempt: any, opts: { by?: string } = {}): Promise<"succeeded" | "failed" | "uncertain"> {
+export async function reconcileCaptureAttempt(c: any, attempt: any, opts: { by?: string; inquiry?: CaptureInquiry } = {}): Promise<"succeeded" | "failed" | "uncertain"> {
   const payment = await readPayment(c, attempt.payment_id)
   const base = { reconcile_count: Number(attempt.reconcile_count ?? 0) + 1, last_reconciled_at: new Date() }
   if (!payment) { await settle(c, attempt, { ...base, state: "failed", finished_at: new Date(), resolution: "payment_not_found" }); return "failed" }
@@ -159,7 +165,7 @@ export async function reconcileCaptureAttempt(c: any, attempt: any, opts: { by?:
   }
   const uncertain = async (reason: string, message?: string) => {
     await settle(c, attempt, { ...base, state: "uncertain", last_error: (message ?? reason).slice(0, 300) })
-    await audit(c, `capture-uncertain:${attempt.id}`, attempt.tenant_id, "uncertain", "failed", { attempt_id: attempt.id, payment_id: payment.id, provider_id: payment.provider_id, amount: attempt.amount, reason })
+    await audit(c, uncertainAuditKey(attempt.id, reason), attempt.tenant_id, "uncertain", "failed", { attempt_id: attempt.id, payment_id: payment.id, provider_id: payment.provider_id, amount: attempt.amount, reason })
     return "uncertain" as const
   }
 
@@ -174,7 +180,7 @@ export async function reconcileCaptureAttempt(c: any, attempt: any, opts: { by?:
   }
 
   // A gateway provider is asked first, whatever the capture rows say (a provider with no outside state answers from Sedra's own rows: no row, no capture).
-  const inquiry: CaptureInquiry = await inquireProviderCapture(c, payment)
+  const inquiry: CaptureInquiry = opts.inquiry ?? (await inquireProviderCapture(c, payment))
   if (inquiry.state === "captured") {
     if (inquiry.captured_amount !== undefined && !MathBN.eq(MathBN.convert(inquiry.captured_amount), MathBN.convert(String(attempt.amount)))) return uncertain("amount_differs_from_attempt", `provider took ${inquiry.captured_amount}, attempt ${attempt.amount}`)
     try {
@@ -199,6 +205,25 @@ export async function reconcileCaptureAttempt(c: any, attempt: any, opts: { by?:
     return failed("provider_inquiry_not_captured", inquiry.provider_ref, inquiry.detail)
   }
   return uncertain(inquiry.detail ?? "provider_unknown")
+}
+
+/** The committed capture row this attempt may have made: not there when it started, claimed by no other attempt, of its exact amount. */
+export async function captureRowOfAttempt(c: any, attempt: any): Promise<CaptureRow | null> {
+  const caps = await readCaptures(c, attempt.payment_id)
+  const claimed = new Set((await listAttempts(c, attempt.payment_id)).filter((x) => x.capture_id).map((x) => x.capture_id))
+  const before = new Set<string>(Array.isArray(attempt.capture_ids_before) ? attempt.capture_ids_before : [])
+  return caps.find((x) => !before.has(x.id) && !claimed.has(x.id) && MathBN.eq(MathBN.convert(x.amount), MathBN.convert(String(attempt.amount)))) ?? null
+}
+
+/**
+ * Closes an open attempt as not captured on the decision of two people (payment-capture-resolution.ts): the row an interrupted capture left
+ * is removed and the attempt is failed. Nothing is sent to the provider and nothing is retried. The caller holds the payment capture lock.
+ */
+export async function closeAttemptNotCaptured(c: any, attempt: any, resolution: string) {
+  const payment = (await readPayment(c, attempt.payment_id))!
+  const found = await captureRowOfAttempt(c, attempt)
+  if (found) await removeInterruptedCapture(c, payment, found)
+  await settle(c, attempt, { state: "failed", finished_at: new Date(), last_reconciled_at: new Date(), resolution })
 }
 
 /** Medusa recorded the whole capture: it sets `captured_at` (a full capture) or updates the collection's captured total only after the provider step. */
@@ -266,7 +291,7 @@ export async function guardedCapture(c: any, req: CaptureRequest, run?: (amount:
   // same request as any other capture of the rest (key `full`) and a redelivery after the capture is a replay, not a refusal.
   if (req.entryPoint === "webhook" && req.amount !== undefined && req.amount !== null && req.amount !== "" && MathBN.eq(MathBN.convert(req.amount as any), MathBN.convert(first.amount))) req = { ...req, amount: null }
   const tenantId = first.tenant_id ?? req.tenantId ?? "unscoped"
-  const key = captureAttemptKey({ tenantId, paymentId: first.id, idempotencyKey: req.idempotencyKey, amount: req.amount })
+  const key = captureAttemptKey({ tenantId, paymentId: first.id, idempotencyKey: req.idempotencyKey, amount: req.amount, authorised: first.amount })
   return withPaymentCaptureLock(c, tenantId, first.id, first.order_id, () => locked(c, req, tenantId, key, run))
 }
 
@@ -322,12 +347,12 @@ async function locked(c: any, req: CaptureRequest, tenantId: string, key: string
     }
     if (mine) {
       await settle(c, intent, { state: "uncertain", last_error: String(e?.message ?? e).slice(0, 300) }).catch(() => undefined)
-      await audit(c, `capture-uncertain:${intent.id}`, tenantId, "uncertain", "failed", { attempt_id: intent.id, payment_id: payment.id, provider_id: payment.provider_id, amount, reason: "capture_row_without_finished_step", message: String(e?.message ?? e).slice(0, 200) })
+      await audit(c, uncertainAuditKey(intent.id, "capture_row_without_finished_step"), tenantId, "uncertain", "failed", { attempt_id: intent.id, payment_id: payment.id, provider_id: payment.provider_id, amount, reason: "capture_row_without_finished_step", message: String(e?.message ?? e).slice(0, 200) })
       throw uncertainError(intent.id, "uncertain")
     }
     if (isLockTimeout(e) || !isDefiniteRefusal(e)) {
       await settle(c, intent, { state: "uncertain", last_error: String(e?.message ?? e).slice(0, 300) }).catch(() => undefined)
-      await audit(c, `capture-uncertain:${intent.id}`, tenantId, "uncertain", "failed", { attempt_id: intent.id, payment_id: payment.id, provider_id: payment.provider_id, amount, reason: "provider_answer_lost_or_unclear", message: String(e?.message ?? e).slice(0, 200) })
+      await audit(c, uncertainAuditKey(intent.id, "provider_answer_lost_or_unclear"), tenantId, "uncertain", "failed", { attempt_id: intent.id, payment_id: payment.id, provider_id: payment.provider_id, amount, reason: "provider_answer_lost_or_unclear", message: String(e?.message ?? e).slice(0, 200) })
       throw uncertainError(intent.id, "uncertain")
     }
     await settle(c, intent, { state: "failed", finished_at: new Date(), last_error: String(e?.message ?? e).slice(0, 300), resolution: "refused" }).catch(() => undefined)
@@ -357,6 +382,11 @@ export function capturePaymentGuarded(c: any, req: CaptureRequest, run?: (amount
  * authorisation (`is_captured`) passes through too: its payment row is created in the same transaction, so no other request can see it, and
  * the UNIQUE index IDX_payment_payment_session_id_unique allows one payment per session.
  */
+function asMedusaError(e: FouladError) {
+  const details = e.details as { reason?: string } | undefined
+  return Object.assign(new MedusaError(e.code === "invalid_input" ? MedusaError.Types.INVALID_DATA : MedusaError.Types.NOT_ALLOWED, e.message, details?.reason), { details })
+}
+
 export function installPaymentCaptureGuard(container: any) {
   const mod: any = container.resolve(Modules.PAYMENT)
   if (!mod || typeof mod.capturePayment !== "function" || mod.__sedraCaptureGuard) return
@@ -364,8 +394,13 @@ export function installPaymentCaptureGuard(container: any) {
   mod.capturePayment = async (data: any, sharedContext?: any) => {
     if (insideGuard.getStore() || data?.is_captured) return original(data, sharedContext)
     const a = ambient.getStore() ?? {}
-    const r = await guardedCapture(container, { paymentId: data.payment_id, amount: data.amount ?? null, capturedBy: data.captured_by ?? null, entryPoint: a.entryPoint ?? "module", idempotencyKey: a.idempotencyKey ?? null, tenantId: a.tenantId ?? null }, () => original(data, sharedContext))
-    return r.payment
+    try {
+      const r = await guardedCapture(container, { paymentId: data.payment_id, amount: data.amount ?? null, capturedBy: data.captured_by ?? null, entryPoint: a.entryPoint ?? "module", idempotencyKey: a.idempotencyKey ?? null, tenantId: a.tenantId ?? null }, () => original(data, sharedContext))
+      return r.payment
+    } catch (e) {
+      // Medusa's own route knows only its own errors: without this a refusal of the guard reaches the admin caller as an unexplained 500.
+      throw a.entryPoint === "admin_route" && e instanceof FouladError ? asMedusaError(e) : e
+    }
   }
   mod.__sedraCaptureGuard = true
 }
@@ -377,25 +412,35 @@ export const CAPTURE_RECONCILE_BATCH = 25
 /** An attempt the provider could not answer for is asked again no sooner than this. */
 export const CAPTURE_RECONCILE_COOLDOWN_MS = 5 * 60_000
 
+const switchedOn = (v: string | undefined) => /^(1|true|on|yes)$/i.test(String(v ?? "").trim())
+
+/**
+ * The recovery sweep is OFF unless SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED is set, and SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP (the emergency kill
+ * switch) always wins. Both are honoured in production. Off does not weaken the guard: an open attempt still blocks every new capture of its
+ * payment until a request asks the provider or people resolve it (payment-capture-resolution.ts).
+ */
+export const captureSweepEnabled = (env: Record<string, string | undefined> = process.env) =>
+  switchedOn(env.SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED) && !switchedOn(env.SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP)
+
 /**
  * Bounded recovery sweep: finds attempts that are in_flight or uncertain for longer than `olderThanMs`, takes each payment's lock and reconciles
- * it (provider inquiry first for a gateway provider, then the capture rows; see reconcileCaptureAttempt). At most `limit` attempts per run:
- * never-reconciled ones first (oldest first), then the one checked longest ago, each only after its cooldown, so attempts the provider cannot
- * answer for cannot starve the rest. Never a blind retry: an attempt only becomes a capture when the provider shows the money, and one the
+ * it (provider inquiry first for a gateway provider, then the capture rows; see reconcileCaptureAttempt). At most `limit` attempts per run, in
+ * one queue ordered by how long each has waited (since its last check, or since it started when never checked), each only after its cooldown:
+ * neither attempts the provider cannot answer for nor a stream of new ones can starve the rest. `halted` is asked before every attempt, so a
+ * kill switch stops a run part way. Never a blind retry: an attempt only becomes a capture when the provider shows the money, and one the
  * provider cannot answer for stays uncertain and audited for a person. Returns counts for the job heartbeat.
  */
-export async function reconcileOpenCaptures(c: any, now: Date = new Date(), o: { olderThanMs?: number; limit?: number; cooldownMs?: number } = {}) {
+export async function reconcileOpenCaptures(c: any, now: Date = new Date(), o: { olderThanMs?: number; limit?: number; cooldownMs?: number; halted?: () => boolean } = {}) {
   const cutoff = new Date(now.getTime() - (o.olderThanMs ?? CAPTURE_RECONCILE_AFTER_MS))
   const cooled = new Date(now.getTime() - (o.cooldownMs ?? CAPTURE_RECONCILE_COOLDOWN_MS))
   const limit = o.limit ?? CAPTURE_RECONCILE_BATCH
-  // Fair order: attempts never reconciled first (oldest first), then the one checked longest ago, each only after its cooldown, so a handful of
-  // attempts the provider cannot answer for can never starve the rest.
-  const state = ["in_flight", "uncertain"]
-  const fresh: any[] = await attempts(c).listPaymentCaptureAttempts({ state, started_at: { $lt: cutoff }, last_reconciled_at: null }, { order: { started_at: "ASC" }, take: limit })
-  const again: any[] = fresh.length >= limit ? [] : await attempts(c).listPaymentCaptureAttempts({ state, started_at: { $lt: cutoff }, last_reconciled_at: { $lt: cooled } }, { order: { last_reconciled_at: "ASC" }, take: limit - fresh.length })
-  const open: any[] = [...fresh, ...again]
+  const { rows: open } = await pg(c).raw(
+    `select id, payment_id, tenant_id from foulad_payment_capture_attempt
+      where deleted_at is null and state in ('in_flight', 'uncertain') and started_at < ? and (last_reconciled_at is null or last_reconciled_at < ?)
+      order by coalesce(last_reconciled_at, started_at), id limit ?`, [cutoff, cooled, limit])
   const out = { checked: 0, succeeded: 0, failed: 0, uncertain: 0, busy: 0 }
   for (const a of open) {
+    if (o.halted?.()) break
     out.checked++
     try {
       const p = await readPayment(c, a.payment_id)

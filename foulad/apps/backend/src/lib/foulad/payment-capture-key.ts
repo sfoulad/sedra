@@ -1,5 +1,6 @@
 import crypto from "crypto"
 import { MathBN } from "@medusajs/framework/utils"
+import { FouladError } from "./errors"
 
 /**
  * Pure derivations for the payment capture guard (payment-capture-guard.ts). No I/O, so they are unit tested on their own.
@@ -9,21 +10,23 @@ import { MathBN } from "@medusajs/framework/utils"
  *     because a payment can be captured in full once, whoever asks first;
  *   * a fixed amount and a caller-supplied key (offline record, approval, API client) or a natural identity (a booking id) ->
  *     `key:<sha256(tenant|payment|key)>`: the same request again is a replay;
- *   * a fixed amount with no key and no natural identity -> a fresh random key: two such requests are two captures, and the only
- *     bound is the authorised amount (`remainingToCapture`).
+ *   * a fixed amount with no key and no natural identity has a deterministic identity only when it is the whole authorised
+ *     amount (a payment is captured in full once: key `full`). Any other keyless fixed amount is refused, 400
+ *     `capture_key_required`: a repeat of it could not be told from a second capture.
  * - `captureAttemptId`: deterministic from payment id and attempt number.
  * - `remainingToCapture`: authorised minus captured, as a decimal string (MathBN, never floats).
  */
-export type CaptureKeyInput = { tenantId: string; paymentId: string; idempotencyKey?: string | null; natural?: string | null; amount?: unknown }
+export type CaptureKeyInput = { tenantId: string; paymentId: string; idempotencyKey?: string | null; natural?: string | null; amount?: unknown; authorised?: unknown }
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex")
 
-export function captureAttemptKey(i: CaptureKeyInput, random: () => string = () => crypto.randomUUID()): string {
+export function captureAttemptKey(i: CaptureKeyInput): string {
   // "The rest" is one intent whoever asks and with whatever key: a payment is captured in full once.
   if (i.amount === undefined || i.amount === null || i.amount === "") return "full"
   const given = (i.idempotencyKey ?? "").trim() || (i.natural ?? "").trim()
   if (given) return `key:${sha(`${i.tenantId}|${i.paymentId}|${given}`)}`
-  return `once:${random()}`
+  if (i.authorised !== undefined && i.authorised !== null && MathBN.eq(MathBN.convert(num(i.amount) as any), MathBN.convert(num(i.authorised) as any))) return "full"
+  throw new FouladError("invalid_input", "A capture of part of a payment needs an idempotency key", { reason: "capture_key_required" })
 }
 
 export const captureAttemptId = (paymentId: string, attemptNo: number) => `capatt_${sha(`${paymentId}|${attemptNo}`).slice(0, 26)}`

@@ -27,11 +27,12 @@ describe("captureAttemptKey (idempotency key derivation)", () => {
     expect(k({ natural: "booking:b1:deposit" })).toBe(k({ idempotencyKey: "booking:b1:deposit" }))
   })
 
-  it("a fixed amount with no key at all is a fresh key each time (two such requests are two captures, bounded by the authorised amount)", () => {
-    const a = captureAttemptKey({ ...base, amount: "4.000" }), b = captureAttemptKey({ ...base, amount: "4.000" })
-    expect(a).toMatch(/^once:/)
-    expect(a).not.toBe(b)
-    expect(captureAttemptKey({ ...base, amount: 1 }, () => "fixed")).toBe("once:fixed")
+  it("a fixed amount with no key has an identity only when it is the whole authorised amount; any other is refused", () => {
+    expect(captureAttemptKey({ ...base, amount: "11", authorised: "11.000" })).toBe("full")
+    expect(captureAttemptKey({ ...base, amount: 11, authorised: { value: "11", precision: 20 } })).toBe("full")
+    for (const i of [{ amount: "4.000", authorised: "11" }, { amount: "10.999", authorised: "11" }, { amount: "11.001", authorised: "11" }, { amount: 1 }, { amount: "4", authorised: "11", idempotencyKey: "   " }]) {
+      expect(() => captureAttemptKey({ ...base, ...i })).toThrow(expect.objectContaining({ details: { reason: "capture_key_required" } }))
+    }
   })
 })
 
