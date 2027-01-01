@@ -268,7 +268,7 @@ or not at all (ERP needs the contract change that accepts them before a business
   exact totals): the figures are those of the `order.invoiced` row (or, before it exists, of the invoice as it will be
   built), less the `tax_lines` of earlier refunds. The refund is spread over what remains of every line's net and tax in whole
   fils, largest remainder first, never above a part, so refunds never credit more than a line and a refund of the rest closes
-  the invoice exactly. A refund above what remains is `invalid_amount`. A recorded line that the order no longer matches is
+  the invoice exactly. A refund above what remains is `invalid_amount`. Every recorded figure is read exactly (whole fils, never rounded; see `refund-basis.md`). A recorded line that the order no longer matches is
   held as `invoice_amended`; tax or an earlier credit that cannot be placed exactly is held as `invoice_unverified`.
 - `external_refund.confirmation_source`: `provider_verified` (the provider confirmed the reference and amount) or
   `person_confirmed` (a person with the confirm permission checked the portal or statement).

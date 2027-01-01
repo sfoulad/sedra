@@ -2,7 +2,7 @@ import crypto from "node:crypto"
 import { currencyDecimals } from "../money-precision"
 import { scheduleOf, termsOf, type PlanRow } from "./installments"
 import { externalRefundViolation, persistedTaxRate, refundTaxLines, type ExternalRefundEnrichment, type ExternalRefundInfo, type RefundTaxLine } from "./external-refund-event"
-import { splitOverOriginalInvoice, toFils, type OrderTax, type RecordedInvoice } from "./refund-basis"
+import { exactFils, splitOverOriginalInvoice, type OrderTax, type RecordedInvoice } from "./refund-basis"
 import { CANCEL_AMOUNT_WIRE_CONFIRMED, cancelAmountViolation } from "./cancel-correction"
 import { isPurchaseOrderType, purchaseOrderContractViolation } from "./purchase-order-contract"
 import { isQuotationType, quotationContractViolation } from "./quotation-contract"
@@ -403,6 +403,7 @@ export function buildReversedEvent(
 /** The order as refund-basis.ts reads it: the lines rebuilt as the invoice builds them, and the persisted tax and rate of each line. */
 function orderTaxOf(order: any): OrderTax {
   const built = buildInvoicedEvent(order, { vatRegistered: true })
+  // The persisted per-line tax is only a weight for placing the recorded VAT over the skus (Medusa keeps it unrounded), never an amount that is credited.
   const tax = (sku: string, l: any) => ({ sku, tax: num(l.tax_total).toFixed(3), rate: persistedTaxRate(l.tax_lines) ?? "" })
   return {
     lines: built.ok ? built.event.lines : [],
@@ -429,8 +430,12 @@ export function buildRefundedEvent(refund: { id: string; amount: unknown; create
   const base = { type: "payment.refunded" as const, event_id: refundedEventId(refund.id), order_id: orderId, date: localDate(refund.created_at, opts.timeZone), amount }
   if (!opts.external && !opts.standalone) return { ok: true, event: base, core: undefined }
   const src = opts.external ?? opts.standalone!
+  // The refund is read exactly from the stored amount, not from the rounded one: an amount with a digit beyond the fil is refused, never rounded.
+  const exactRefund = exactFils(refund.amount), exactPrior = exactFils(src.priorRefunded ?? 0)
+  if (src.original && exactRefund === null) return { ok: false, reason: "invalid_amount" }
+  if (src.original && exactPrior === null) return { ok: false, reason: "invoice_unverified" }
   const split = src.original
-    ? splitOverOriginalInvoice(src.original.invoice, orderTaxOf(src.order), src.original.priorLines, toFils(amount), toFils(src.priorRefunded ?? 0))
+    ? splitOverOriginalInvoice(src.original.invoice, orderTaxOf(src.order), src.original.priorLines, exactRefund as number, exactPrior as number)
     : refundTaxLines(src.order, amount.toFixed(3), DELIVERY_SKU, src.priorRefunded)
   if (!split.ok) return { ok: false, reason: split.reason }
   const pair = { invoice_ref: invoicedEventId(orderId), tax_lines: split.tax_lines }

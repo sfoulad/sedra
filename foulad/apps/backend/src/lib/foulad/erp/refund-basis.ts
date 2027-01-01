@@ -21,7 +21,34 @@ export type OrderTax = { lines: Line[]; tax: { sku: string; tax: string; rate: s
 
 export type OriginalSplit = { ok: true; tax_lines: RefundTaxLine[] } | { ok: false; reason: "invalid_amount" | "invoice_amended" | "invoice_unverified" }
 
-export const toFils = (v: unknown) => Math.round(Number(v) * 1000)
+const DECIMAL = /^(\d+)(?:\.(\d+))?$/
+
+/**
+ * A BHD amount as whole fils, read exactly from its decimal text (no float arithmetic, no rounding). A JSON number is first written
+ * with six decimals, which removes binary float noise (0.30000000000000004) but keeps a real extra digit (1.0005). `null` when the value
+ * is not a non-negative plain decimal or has a non-zero digit beyond the third decimal: such a figure is never rounded here.
+ */
+export function exactFils(v: unknown): number | null {
+  const raw = typeof v === "number" ? (Number.isFinite(v) ? v.toFixed(6) : "") : typeof v === "string" ? v.trim() : ""
+  const m = DECIMAL.exec(raw)
+  if (!m) return null
+  const frac = m[2] ?? ""
+  if (/[1-9]/.test(frac.slice(3))) return null
+  const fils = Number(m[1]) * 1000 + Number(frac.slice(0, 3).padEnd(3, "0"))
+  return Number.isSafeInteger(fils) ? fils : null
+}
+/** Same as exactFils, with NaN for an inexact figure (the refund guards `!(refund > 0)` then refuse it). */
+export const toFils = (v: unknown) => exactFils(v) ?? NaN
+
+/** One recorded line's net in fils, exact: unit price in fils times quantity (at most 3 decimals); `null` when that is not a whole number of fils. */
+function lineFils(l: Line): number | null {
+  const unit = exactFils(l.price)
+  const qty = exactFils(l.qty)
+  if (unit === null || qty === null || qty <= 0) return null
+  const product = BigInt(unit) * BigInt(qty)
+  if (product % BigInt(1000) !== BigInt(0)) return null
+  return Number(product / BigInt(1000))
+}
 const decimal = (fils: number) => `${Math.floor(fils / 1000)}.${String(fils % 1000).padStart(3, "0")}`
 const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0)
 
@@ -36,20 +63,26 @@ export function apportion(weights: number[], amount: number): number[] {
   return out
 }
 
-const netBySku = (lines: Line[]) => lines.reduce((m, l) => m.set(l.sku, (m.get(l.sku) ?? 0) + toFils(l.price) * l.qty), new Map<string, number>())
+const netBySku = (lines: Line[]) => lines.reduce((m, l) => m.set(l.sku, (m.get(l.sku) ?? 0) + (lineFils(l) ?? NaN)), new Map<string, number>())
 
 /** `refunded` (fils): every earlier refund of the order, plain ones included. `priors`: the tax_lines of those that carried a split. */
 export function splitOverOriginalInvoice(inv: RecordedInvoice, order: OrderTax, priors: RefundTaxLine[][], refund: number, refunded: number): OriginalSplit {
-  const net = sum(inv.lines.map((l) => toFils(l.price) * l.qty))
+  const unverified: OriginalSplit = { ok: false, reason: "invoice_unverified" }
+  if (!Number.isSafeInteger(refund) || !Number.isSafeInteger(refunded) || !(refund > 0) || refunded < 0) return { ok: false, reason: "invalid_amount" }
+  // Every recorded figure that is credited must be an exact whole number of fils. One that is not (a fourth decimal, a fractional fil) is never rounded: it is held for a person.
+  const lineNets = inv.lines.map(lineFils)
+  const taxTotals = [exactFils(inv.item_tax_total), exactFils(inv.shipping_tax_total)]
+  if (lineNets.includes(null) || taxTotals.includes(null)) return unverified
+  const net = sum(lineNets as number[])
   const model = erpModelTotalFils(inv.lines)
-  const vat = model !== null ? model - net : toFils(inv.item_tax_total) + toFils(inv.shipping_tax_total)
-  if (!(refund > 0) || refund + refunded > net + vat) return { ok: false, reason: "invalid_amount" }
+  const vat = model !== null ? model - net : sum(taxTotals as number[])
+  if (refund + refunded > net + vat) return { ok: false, reason: "invalid_amount" }
   // An invoice without tax is credited with an explicit empty list, as the contract says.
   if (vat === 0 && !order.tax.some((t) => toFils(t.tax) > 0 || t.rate !== "")) return { ok: true, tax_lines: [] }
 
   const invoiced = netBySku(inv.lines), now = netBySku(order.lines)
+  if ([...now.values()].some((n) => Number.isNaN(n))) return unverified
   if (invoiced.size !== now.size || [...invoiced].some(([sku, n]) => now.get(sku) !== n)) return { ok: false, reason: "invoice_amended" }
-  const unverified: OriginalSplit = { ok: false, reason: "invoice_unverified" }
 
   // One group per (sku, rate): what the ERP finds an invoice row by.
   const groups: { sku: string; rate: string; net: number; tax: number }[] = []
@@ -57,7 +90,7 @@ export function splitOverOriginalInvoice(inv: RecordedInvoice, order: OrderTax, 
     const rate = l.rate ?? order.tax.find((t) => t.sku === l.sku && t.rate !== "")?.rate ?? "0.00"
     let g = groups.find((x) => x.sku === l.sku && x.rate === rate)
     if (!g) groups.push((g = { sku: l.sku, rate, net: 0, tax: 0 }))
-    g.net += toFils(l.price) * l.qty
+    g.net += lineFils(l) as number
   }
   let weights: number[]
   if (model !== null) weights = groups.map((g) => (Number(g.rate) > 0 ? g.net : 0))
@@ -75,8 +108,10 @@ export function splitOverOriginalInvoice(inv: RecordedInvoice, order: OrderTax, 
     for (const p of prior) {
       const i = groups.findIndex((g) => g.sku === p.sku && g.rate === p.rate)
       if (i < 0) return unverified
-      rem[2 * i] -= toFils(p.taxable_amount)
-      rem[2 * i + 1] -= toFils(p.tax_amount)
+      const taxable = exactFils(p.taxable_amount), tax = exactFils(p.tax_amount)
+      if (taxable === null || tax === null) return unverified
+      rem[2 * i] -= taxable
+      rem[2 * i + 1] -= tax
       if (rem[2 * i] < 0 || rem[2 * i + 1] < 0) return unverified
     }
   }
