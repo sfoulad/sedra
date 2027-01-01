@@ -2039,7 +2039,11 @@
             "opening.balance",
             "bank.allocated",
             "bank.allocation_reversed",
-            "bank.allocation_corrected"
+            "bank.allocation_corrected",
+            "psp_fee.returned",
+            "psp_fee.corrected",
+            "psp_fee.hold_resolved",
+            "psp_fee.receipts_settled"
           ],
           "mappedType": "enum"
         },

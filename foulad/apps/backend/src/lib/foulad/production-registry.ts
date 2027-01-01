@@ -1,3 +1,4 @@
+import { pspFeeEventsEnabled } from "./erp/psp-fee-event"
 import fs from "fs"
 import path from "path"
 import "./capabilities"
@@ -95,6 +96,7 @@ export const PROBES: Record<string, () => string> = {
   SEDRA_ERP_INVENTORY_EMITTER: () => onOff(inventoryEmitterEnabled(PROD)),
   SEDRA_ERP_STANDALONE_REFUND: () => onOff(standaloneRefundEnabled(PROD)),
   SEDRA_ERP_BANK_ALLOCATION: () => onOff(bankAllocationEnabled(PROD)),
+  SEDRA_ERP_PSP_FEE_EVENTS: () => onOff(pspFeeEventsEnabled(PROD)),
   SEDRA_ERP_LINE_TAX_CLASS: () => onOff(lineTaxClassEnabled(PROD)),
   SEDRA_ERP_DEPOSIT_PROVIDER: () => onOff(depositProviderEnabled(PROD)),
   SEDRA_ERP_PROCUREMENT: () => onOff(procurementEnabled(PROD)),

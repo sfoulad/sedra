@@ -9,6 +9,7 @@ import { isQuotationType, quotationContractViolation } from "./quotation-contrac
 import { CHARGEBACK_RESOLVED, chargebackResolvedViolation, settledDetailViolation } from "./settlement-event"
 import { erpModelTotalFils, invoiceTaxHold, lineTaxTreatment, lineTaxViolation, type LineTaxTreatment, type TaxHoldReason } from "./line-tax-treatment"
 import { REGISTRATION_EVENT_FIELDS, registrationContractViolation } from "./registration-event"
+import { PSP_FEE_EVENT_TYPES, PSP_FEE_FIELDS, isPspFeeType, pspFeeContractViolation } from "./psp-fee-event"
 
 /**
  * Pure builders of the ERP events (sfoulad/sedra-erp endpoint/sedra_erp/events.py, PR #9 to #12, and adapter/
@@ -615,7 +616,7 @@ export const contentHash = (event: Record<string, unknown>) => {
 const ID_RE = /^[A-Za-z0-9_.:-]{8,96}$/
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,29}$/
 const SHORT_RE = /^[A-Za-z0-9_.:@-]{1,64}$/
-const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated", "vat.payment_recorded", "opening.payable", "opening.balance", "bank.allocated", "bank.allocation_reversed", "bank.allocation_corrected"] as const
+const ERP_TYPES = ["order.invoiced", "payment.captured", "order.returned", "order.cancelled", "payment.refunded", "payment.reversed", "deposit.received", "payout.settled", "chargeback.opened", "customer.upserted", "product.upserted", "profile.updated", "purchase.invoiced", "purchase.paid", "bank.cleared", "department.upserted", "bank_account.upserted", "bank.statement_imported", "vat.period_closed", "opening.receivable", "cost_center.upserted", "asset.acquired", "budget.set", "expense.recorded", "expense.reversed", "supplier.upserted", "purchase.returned", "purchase.refunded", "tax.registration_upserted", "inventory.adjusted", "inventory.counted", "inventory.written_off", "inventory.reversed", "supplier.advance_paid", "supplier.advance_allocated", "vat.payment_recorded", "opening.payable", "opening.balance", "bank.allocated", "bank.allocation_reversed", "bank.allocation_corrected", ...PSP_FEE_EVENT_TYPES] as const
 export type ErpEventType = (typeof ERP_TYPES)[number]
 export const ERP_EVENT_TYPES: readonly ErpEventType[] = ERP_TYPES
 
@@ -670,6 +671,11 @@ const ALLOWED: Record<ErpEventType, string[]> = {
   "inventory.counted": ["type", "event_id", "source_ref", "sku", "effective_at", "reason", "quantity", "warehouse", "unit_cost"],
   "inventory.written_off": ["type", "event_id", "source_ref", "sku", "effective_at", "reason", "quantity", "warehouse"],
   "inventory.reversed": ["type", "event_id", "source_ref", "original_event_id", "effective_at", "reason"],
+  // Provider fee events (sedra-erp docs/core-contracts/erp-provider-fees.md): validated by psp-fee-event.ts; emitted only behind SEDRA_ERP_PSP_FEE_EVENTS (off by default).
+  "psp_fee.returned": PSP_FEE_FIELDS["psp_fee.returned"],
+  "psp_fee.corrected": PSP_FEE_FIELDS["psp_fee.corrected"],
+  "psp_fee.hold_resolved": PSP_FEE_FIELDS["psp_fee.hold_resolved"],
+  "psp_fee.receipts_settled": PSP_FEE_FIELDS["psp_fee.receipts_settled"],
 }
 
 /** order.invoiced `advances` (ERP `_customer_advances`, code `advances_invalid`): 1 to 20 distinct {advance_event_id, amount} with a positive 3-decimal amount. */
@@ -780,6 +786,7 @@ export function erpContractViolation(ev: any): string | null {
   if (!ev || typeof ev !== "object") return "event: object expected"
   if (ev.type === CHARGEBACK_RESOLVED) return chargebackResolvedViolation(ev)   // held proposal: erp/settlement-event.ts
   if (isPurchaseOrderType(ev.type)) return purchaseOrderContractViolation(ev)   // purchase_order.* events: erp/purchase-order-contract.ts
+  if (isPspFeeType(ev.type)) return pspFeeContractViolation(ev)   // psp_fee.* events: erp/psp-fee-event.ts
   if (isQuotationType(ev.type)) return quotationContractViolation(ev)   // quotation.* events: erp/quotation-contract.ts
   const t = ev.type as ErpEventType
   if (!ERP_TYPES.includes(t)) return "type: unsupported"
@@ -925,6 +932,7 @@ export function erpContractViolation(ev: any): string | null {
       if (ev.event_id.length > 90) return "event_id: at most 90 characters for a purchase return"
       if (ev.reason != null && (typeof ev.reason !== "string" || ev.reason.length > 140 || /[\u0000-\u001f]/.test(ev.reason))) return "reason: invalid"
       return skuLines(false)
+    case "psp_fee.returned": case "psp_fee.corrected": case "psp_fee.hold_resolved": case "psp_fee.receipts_settled": return pspFeeContractViolation(ev)   // handled above; kept for exhaustiveness
     case "inventory.adjusted": case "inventory.counted": case "inventory.written_off": case "inventory.reversed": return inventoryContractViolation(ev)   // handled above; kept for exhaustiveness
     case "purchase.refunded":
       if (typeof ev.purchase_return_event_id !== "string" || !ID_RE.test(ev.purchase_return_event_id)) return "purchase_return_event_id: invalid"
