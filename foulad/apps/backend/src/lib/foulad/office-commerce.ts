@@ -1,3 +1,4 @@
+import crypto from "crypto"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { BUSINESS_MEMORY_MODULE } from "../../modules/business-memory"
 import { TenantScope } from "./scope"
@@ -65,11 +66,19 @@ export async function recordCommerceEvent(c: any, name: string, data: any, env: 
   const { officeEnabled } = require("./capabilities/office")
   if (!(await officeEnabled({ container: c, tenantId: r.tenantId }, env))) return false
   const s = c.resolve(BUSINESS_MEMORY_MODULE)
+  // The id is derived from what makes the entry one entry, so two deliveries of the same event at once cannot both insert it.
+  const id = `bact_${crypto.createHash("sha256").update(`${r.tenantId}|${def.kind}|${r.entityId}`).digest("hex").slice(0, 26)}`
   const [dup] = await s.listBusinessActivities({ tenant_id: r.tenantId, entity_type: "commerce", action: def.kind, entity_id: r.entityId }, { take: 1 })
   if (dup) return false
-  await s.createBusinessActivities({
-    tenant_id: r.tenantId, entity_type: "commerce", entity_id: r.entityId, action: def.kind, summary: r.summary.slice(0, 300),
+  try {
+    await s.createBusinessActivities({
+    id, tenant_id: r.tenantId, entity_type: "commerce", entity_id: r.entityId, action: def.kind, summary: r.summary.slice(0, 300),
     details: { specialist: def.specialist, severity: "info", data: r.data }, actor_type: "system", actor_id: "sedra", actor_label: "Sedra", channel: "commerce", request_id: null,
-  })
+    })
+  } catch (e) {
+    const [there] = await s.listBusinessActivities({ id }, { take: 1 })
+    if (there) return false
+    throw e
+  }
   return true
 }
