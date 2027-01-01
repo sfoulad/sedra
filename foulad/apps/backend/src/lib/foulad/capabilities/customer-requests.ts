@@ -158,6 +158,7 @@ defineCapability({
       request_id: i.request_id, order_id: i.order_id, order_display_id: order.display_id ?? null, kind: request.kind, from: request.status, to,
       ...(i.decision === "accept" && request.kind === "cancel" ? { will_cancel_order: order.status !== "canceled", via: "orders.cancel", then: "resolved" } : {}),
       money_movement: "none", customer_message: "none",
+      ...(i.reason ? { reason: i.reason } : {}),
     }
   },
   handler: async (ctx, i) => {

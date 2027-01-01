@@ -453,7 +453,7 @@ defineCapability({
   input: z.object({ id: id("bkg"), reason: z.string().min(3).max(500) }).strict(),
   preview: async (ctx, i) => {
     const [b] = await owned(ctx, "Booking", [i.id])
-    return { booking: { reference: b.reference, starts_at: b.starts_at, status: b.status }, terms: cancellationTerms(b, new Date(), true) }
+    return { booking: { reference: b.reference, starts_at: b.starts_at, status: b.status }, terms: cancellationTerms(b, new Date(), true), reason: i.reason }
   },
   handler: async (ctx, i) => {
     await owned(ctx, "Booking", [i.id])

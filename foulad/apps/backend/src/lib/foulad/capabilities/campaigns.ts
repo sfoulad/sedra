@@ -138,7 +138,7 @@ defineCapability({
   description: "Emergency stop: cancels a campaign immediately (the storefront stops showing it within 60 seconds). The website itself was never changed, so there is nothing to restore. An assistant's call only creates an approval request for a person. Supports dry_run.",
   inputAliases: { cancellation_reason: "reason" },
   action: "write", minRole: "manager", ...writes, input: CancelInput, apiClientApproval: peopleDecide,
-  preview: async (ctx, i) => { const cp = await campaignOf(ctx.container, ctx.tenantId!, i.id); return { id: cp.id, title: cp.title, state: cp.state, would_become: "cancelled" } },
+  preview: async (ctx, i) => { const cp = await campaignOf(ctx.container, ctx.tenantId!, i.id); return { id: cp.id, title: cp.title, state: cp.state, would_become: "cancelled", reason: i.reason } },
   handler: async (ctx, i) => campaignViewOf(ctx.container, await cancelCampaign(ctx.container, ctx.tenantId!, i, actorOf(ctx))),
 })
 

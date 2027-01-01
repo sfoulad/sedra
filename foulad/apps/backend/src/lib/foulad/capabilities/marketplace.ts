@@ -133,6 +133,12 @@ defineCapability({
   inputAliases: { status_reason: "reason" },
   input: z.object({ vendor_id: z.string(), status: z.enum(["active", "suspended"]), reason: z.string().max(300).optional() }).strict(),
   apiClientApproval: { reason: "suspending or reactivating a vendor", when: () => true },
+  // The reason is shown to the person who decides; it stays with the approval request (the vendor record has no field for it).
+  preview: async (ctx, input) => {
+    await assertMarketplace(ctx)
+    const v = await vendorOfTenant(ctx, input.vendor_id)
+    return { vendor_id: v.id, name: v.name ?? null, from: v.status, to: input.status, ...(input.reason ? { reason: input.reason } : {}) }
+  },
   handler: async (ctx, input) => {
     await assertMarketplace(ctx)
     await vendorOfTenant(ctx, input.vendor_id)
