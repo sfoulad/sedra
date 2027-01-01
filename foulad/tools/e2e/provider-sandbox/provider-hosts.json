@@ -1,0 +1,6 @@
+{
+  "_note": "Provider TEST hosts the sandbox runner may ever contact. Deny by default: no other host is listed, and no production host is written anywhere in this runner. Pinned to the adapters in apps/backend/src/lib/foulad/gateways by provider-sandbox-hosts.unit.spec.ts.",
+  "tap": { "host": "api.tap.company", "shared_with_live": true, "mode_evidence": "sk_test_ and pk_test_ key prefixes" },
+  "credimax": { "host_pattern": "^[a-z0-9-]+\\.gateway\\.mastercard\\.com$", "shared_with_live": true, "mode_evidence": "merchant id starting with TEST" },
+  "benefit": { "host": "www.test.benefit-gateway.bh", "shared_with_live": false, "mode_evidence": "test host" }
+}
