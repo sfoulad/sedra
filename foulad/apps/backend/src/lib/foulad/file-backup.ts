@@ -12,7 +12,7 @@ import { encrypt } from "./backup"
  * Incremental within an "epoch" (FILE_BACKUP_EPOCH_DAYS, default 7): an unchanged file is uploaded once per epoch, and
  * every run publishes an encrypted manifest naming the objects that make up the bucket at that moment. A new epoch
  * uploads everything again, so the backup bucket's own age-based lifecycle rule is the retention and nothing here ever
- * deletes. The lifecycle must be longer than the epoch: a manifest stays restorable for at least (lifecycle - epoch) days.
+ * deletes, so the bucket needs an expiry rule on `files/`. A manifest stays restorable for at least (expiry - epoch) days.
  */
 type Env = Record<string, string | undefined>
 type Fetch = typeof fetch
@@ -23,7 +23,7 @@ export type Manifest = { version: 1; created_at: string; epoch: string; files: M
 export function fileBackupConfigured(env: Env = process.env) {
   return !!(
     env.FILE_BACKUP_SOURCE_URL && env.FILE_BACKUP_SOURCE_TOKEN && env.FILE_BACKUP_INGEST_TOKEN &&
-    env.BACKUP_INGEST_URL && env.BACKUP_ENCRYPTION_KEY
+    env.BACKUP_INGEST_URL && env.BACKUP_ENCRYPTION_KEY && env.FILE_BACKUP_LIFECYCLE_DAYS
   )
 }
 
@@ -33,9 +33,18 @@ export function epochOf(now: Date, days: number) {
   return new Date((day - (day % days)) * 86_400_000).toISOString().slice(0, 10).replace(/-/g, "")
 }
 
+/** The shortest time a published manifest must stay restorable. */
+export const MIN_RESTORE_DAYS = 7
+
+/**
+ * Days between full uploads. FILE_BACKUP_LIFECYCLE_DAYS is the expiry a person confirmed on the backup bucket's `files/`
+ * rule: without it the job is off, and the run is refused when that expiry is too short for the period.
+ */
 export function epochDays(env: Env = process.env) {
   const n = Number(env.FILE_BACKUP_EPOCH_DAYS || 7)
   if (!Number.isInteger(n) || n < 1 || n > 30) throw new Error("FILE_BACKUP_EPOCH_DAYS must be a whole number from 1 to 30")
+  const lifecycle = Number(env.FILE_BACKUP_LIFECYCLE_DAYS)
+  if (!Number.isInteger(lifecycle) || lifecycle < n + MIN_RESTORE_DAYS) throw new Error(`FILE_BACKUP_LIFECYCLE_DAYS (the expiry of the files/ lifecycle rule) must be at least FILE_BACKUP_EPOCH_DAYS + ${MIN_RESTORE_DAYS}`)
   return n
 }
 

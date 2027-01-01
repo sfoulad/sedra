@@ -40,7 +40,7 @@ const KEY = crypto.randomBytes(32).toString("base64")
 const READ = "r".repeat(40), WRITE = "w".repeat(40), DB_TOKEN = "d".repeat(40)
 const env = {
   FILE_BACKUP_SOURCE_URL: "https://media.test/", FILE_BACKUP_SOURCE_TOKEN: READ, FILE_BACKUP_INGEST_TOKEN: WRITE,
-  BACKUP_INGEST_URL: "https://ingest.test", BACKUP_ENCRYPTION_KEY: KEY,
+  BACKUP_INGEST_URL: "https://ingest.test", BACKUP_ENCRYPTION_KEY: KEY, FILE_BACKUP_LIFECYCLE_DAYS: "14",
 }
 const FILES: Record<string, string> = {
   "media/shop-a/uploads/aaaa.png": "synthetic image of shop a",
@@ -161,7 +161,10 @@ describe("file backup", () => {
 
   it("keeps the epoch inside the limits the ingest Worker accepts", () => {
     expect(epochOf(new Date("2027-03-04T23:59:59Z"), 7)).toBe(epochOf(new Date("2027-03-04T00:00:00Z"), 7))
-    expect(epochDays({})).toBe(7)
+    expect(epochDays({ FILE_BACKUP_LIFECYCLE_DAYS: "14" })).toBe(7)
     expect(() => epochDays({ FILE_BACKUP_EPOCH_DAYS: "90" })).toThrow("1 to 30")
+    // an expiry that would not keep a manifest restorable for a week is refused, as is an unconfirmed one
+    for (const env of [{}, { FILE_BACKUP_LIFECYCLE_DAYS: "13" }, { FILE_BACKUP_LIFECYCLE_DAYS: "14", FILE_BACKUP_EPOCH_DAYS: "8" }])
+      expect(() => epochDays(env)).toThrow("FILE_BACKUP_LIFECYCLE_DAYS")
   })
 })

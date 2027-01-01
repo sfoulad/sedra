@@ -1204,7 +1204,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-193 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+194 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1243,8 +1243,9 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `DOCS_CORS` | Platform | config | unset | owner (Railway variable, redeploy) | Documentation CORS origin. |
 | `EDGE_API_KEY` | Onboarding | credential | unset | owner (Railway variable, redeploy) | Edge registry API key (paid credits; the policy budget limits use). |
 | `EDGE_API_URL` | Onboarding | config | unset | owner (Railway variable, redeploy) | Edge registry URL. |
-| `FILE_BACKUP_EPOCH_DAYS` | Platform | config | unset | owner (Railway variable, redeploy) | Days before every file is uploaded again (default 7); must be shorter than the backup bucket lifecycle. |
+| `FILE_BACKUP_EPOCH_DAYS` | Platform | config | unset | owner (Railway variable, redeploy) | Days before every file is uploaded again (default 7). |
 | `FILE_BACKUP_INGEST_TOKEN` | Platform | credential | unset | owner (Railway variable, redeploy) | File backup: upload token of the backup ingest Worker (FILES_INGEST_TOKEN). |
+| `FILE_BACKUP_LIFECYCLE_DAYS` | Platform | config | unset | owner (Railway variable, redeploy) | File backup: expiry in days of the backup bucket's files/ lifecycle rule, set after a person added it; off without it, refused below the period plus 7. |
 | `FILE_BACKUP_SOURCE_TOKEN` | Platform | credential | unset | owner (Railway variable, redeploy) | File backup: read-only token of the media Worker (BACKUP_READ_TOKEN). |
 | `FILE_BACKUP_SOURCE_URL` | Platform | config | unset | owner (Railway variable, redeploy) | File backup: media Worker base URL. Off unless every FILE_BACKUP_* credential and the BACKUP_* URL and key are set. |
 | `FIREBASE_APP_CHECK_APP_IDS` | Customer authentication | config | unset | owner (Railway variable, redeploy) | App Check app ids. |
