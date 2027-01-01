@@ -5,6 +5,14 @@ import { attributed, BACKUP_STALE_MS, backupStatus, eventLoopProbe, http, PROBE_
 
 const block = (ms: number) => { const end = Date.now() + ms; while (Date.now() < end) { /* busy */ } }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** Polls until cond() holds (the loop is free between polls, so the sampler's timer runs). */
+const until = async (cond: () => boolean, what: string, timeoutMs = 10_000) => {
+  const end = Date.now() + timeoutMs
+  while (!cond()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`)
+    await sleep(10)
+  }
+}
 
 describe("backend event loop check", () => {
   it("keeps documented thresholds", () => {
@@ -20,9 +28,13 @@ describe("backend event loop check", () => {
   })
 
   it("reports p99 and max over the window and turns degraded after a long block", async () => {
-    await sleep(60)
+    // The sampler (perf_hooks histogram) discards its first interval and records one delta per later tick. Block only
+    // once it has recorded a few ticks, and read the result only once it has recorded the tick that follows the block;
+    // fixed sleeps do not guarantee either when the loop is slow to start or the machine is loaded.
+    await until(() => eventLoopStats().samples >= 3, "the sampler to record its first ticks")
+    const before = eventLoopStats().samples
     block(450)
-    await sleep(60)
+    await until(() => eventLoopStats().samples > before, "the sampler to record the tick after the block")
     const s = eventLoopStats()
     expect(s.max_ms).toBeGreaterThan(300)
     expect(s.samples).toBeGreaterThan(0)

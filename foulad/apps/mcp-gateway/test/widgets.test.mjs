@@ -1,7 +1,7 @@
 /** MCP Apps hosting: negotiated, additive, strict CSP, no tenant exposure. Offline, pure. */
 import test from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync, writeFileSync, mkdtempSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { execFileSync } from "node:child_process"
@@ -73,17 +73,24 @@ test("the committed bundle slot is empty until the plugin bundle is embedded, an
 })
 
 test("embed script: records the sha256 and refuses a widget that loads external scripts", () => {
+  // The script writes ../src/widget-assets.ts relative to its own location. Run an exact copy inside a scratch tree
+  // (scratch/scripts, scratch/src) so it never rewrites the real src/ file: other tests run `wrangler dev` against that
+  // directory in the same `node --test` run, and a changed source file reloads the dev server under them.
   const dir = mkdtempSync(join(tmpdir(), "w-"))
   const ok = join(dir, "ok.html"), bad = join(dir, "bad.html")
   writeFileSync(ok, HTML); writeFileSync(bad, '<script src="https://cdn.example/x.js"></script>')
-  const script = new URL("../scripts/embed-widget.mjs", import.meta.url).pathname
-  const original = readFileSync(new URL("../src/widget-assets.ts", import.meta.url), "utf8")
+  mkdirSync(join(dir, "scripts")); mkdirSync(join(dir, "src"))
+  const script = join(dir, "scripts", "embed-widget.mjs")
+  copyFileSync(new URL("../scripts/embed-widget.mjs", import.meta.url), script)
+  const generated = join(dir, "src", "widget-assets.ts")
   try {
     assert.throws(() => execFileSync("node", [script, bad], { stdio: "pipe" }))
+    assert.equal(existsSync(generated), false, "a refused widget writes nothing")
     const out = execFileSync("node", [script, ok], { encoding: "utf8" })
     assert.match(out, /sha256 [0-9a-f]{64}/)
+    assert.match(readFileSync(generated, "utf8"), /sha256: "[0-9a-f]{64}"/)
   } finally {
-    writeFileSync(new URL("../src/widget-assets.ts", import.meta.url), original)
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 
