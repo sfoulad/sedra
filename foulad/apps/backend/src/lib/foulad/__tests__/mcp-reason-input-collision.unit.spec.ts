@@ -53,7 +53,7 @@ const ROWS: Row[] = [
 
 const valueOf = (r: Row) => r.value ?? BUSINESS
 const descriptorOf = (name: string) => ({ ...describeCapability(getCapability(name)!), usable: true }) as any
-const argsOf = (r: Row, withApprover: boolean) => ({ ...r.other, [r.alias]: valueOf(r), idempotency_key: "idem-12345678", tenant: "shop-a", ...(withApprover ? { reason: APPROVER } : {}) })
+const argsOf = (r: Row, withApprover: boolean) => ({ ...r.other, [r.alias]: valueOf(r), idempotency_key: "k-12345678", tenant: "shop-a", ...(withApprover ? { reason: APPROVER } : {}) })
 
 /** In-memory container with one business, recording what the pipeline stores. */
 function container() {
@@ -224,7 +224,7 @@ describe("capability reason inputs are passed through the gateway", () => {
       expect(tool.inputSchema.properties.dry_run.description).toMatch(/Preview the change/)
     })
     it("the gateway's dry_run reaches the pipeline as the request-level dry run, which is the capability's preview", async () => {
-      const body = toInvokeBody(descriptorOf(name), { dry_run: true, limit: 5, idempotency_key: "idem-12345678", tenant: "shop-a" }, null)
+      const body = toInvokeBody(descriptorOf(name), { dry_run: true, limit: 5, idempotency_key: "k-12345678", tenant: "shop-a" }, null)
       expect(body.dry_run).toBe(true)
       expect(body.input).toEqual({ limit: 5 })
       const cap = getCapability(name)!

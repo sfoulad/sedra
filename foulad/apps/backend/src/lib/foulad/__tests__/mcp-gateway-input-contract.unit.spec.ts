@@ -42,7 +42,7 @@ describe("MCP gateway inputs and Core input schemas", () => {
     for (const { cap, d } of offered) {
       const tool: any = toMcpTool(d)
       const required: string[] = d.input_schema?.required ?? []
-      const args: Record<string, unknown> = { idempotency_key: "idem-12345678", tenant: "shop-a" }
+      const args: Record<string, unknown> = { idempotency_key: "k-12345678", tenant: "shop-a" }
       for (const key of required) {
         const prop = aliasOf(d, key)
         if (!tool.inputSchema.properties[prop]) problems.push(`${d.name}: required ${key} is not offered as ${prop}`)
@@ -78,9 +78,9 @@ describe("MCP gateway inputs and Core input schemas", () => {
   it("the request-level reason is never copied into input, and the record's reason is never copied into the request reason", () => {
     for (const { d } of offered.filter(({ d }) => d.input_aliases)) {
       const [alias] = Object.keys(d.input_aliases)
-      const withBoth = toInvokeBody(d, { [alias]: "record-reason", reason: "request-reason", idempotency_key: "idem-12345678" }, null)
+      const withBoth = toInvokeBody(d, { [alias]: "record-reason", reason: "request-reason", idempotency_key: "k-12345678" }, null)
       expect([d.name, withBoth.input[alias], withBoth.input.reason, withBoth.reason]).toEqual([d.name, "record-reason", undefined, "request-reason"])
-      const onlyRecord = toInvokeBody(d, { [alias]: "record-reason", idempotency_key: "idem-12345678" }, null)
+      const onlyRecord = toInvokeBody(d, { [alias]: "record-reason", idempotency_key: "k-12345678" }, null)
       expect([d.name, onlyRecord.reason]).toEqual([d.name, undefined])
     }
   })

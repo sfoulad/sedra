@@ -29,13 +29,13 @@ test("the gateway's reason stays the approver's reason and says where the reason
 })
 
 test("the alias travels inside input and the request-level reason travels beside it, never into it", () => {
-  const body = toInvokeBody(gated(), { order_id: "order_1", cancellation_reason: "Customer asked", reason: "Why the assistant proposes it", idempotency_key: "idem-12345678" }, "shop")
+  const body = toInvokeBody(gated(), { order_id: "order_1", cancellation_reason: "Customer asked", reason: "Why the assistant proposes it", idempotency_key: "k-12345678" }, "shop")
   assert.deepEqual(body.input, { order_id: "order_1", cancellation_reason: "Customer asked" })
   assert.equal(body.reason, "Why the assistant proposes it")
 })
 
 test("without an approval reason nothing is invented from the business reason", () => {
-  const body = toInvokeBody(gated(), { order_id: "order_1", cancellation_reason: "Customer asked", idempotency_key: "idem-12345678" }, "shop")
+  const body = toInvokeBody(gated(), { order_id: "order_1", cancellation_reason: "Customer asked", idempotency_key: "k-12345678" }, "shop")
   assert.equal(body.reason, undefined)
   assert.equal(body.input.reason, undefined)
 })
@@ -50,7 +50,7 @@ test("a key the gateway carries itself (dry_run) is offered once, as the gateway
   const t = toMcpTool(gated({ name: "finance.opening_receivables.import", requires_approval: false, gateway_inputs: ["dry_run"], input_aliases: undefined, input_schema: { type: "object", properties: { dry_run: { type: "boolean" }, limit: { type: "integer" } }, additionalProperties: false } }))
   assert.match(t.inputSchema.properties.dry_run.description, /Preview the change/)
   assert.ok(t.inputSchema.properties.limit)
-  const body = toInvokeBody(gated({ gateway_inputs: ["dry_run"] }), { dry_run: true, idempotency_key: "idem-12345678" }, "shop")
+  const body = toInvokeBody(gated({ gateway_inputs: ["dry_run"] }), { dry_run: true, idempotency_key: "k-12345678" }, "shop")
   assert.equal(body.dry_run, true)
   assert.deepEqual(body.input, {})
 })
