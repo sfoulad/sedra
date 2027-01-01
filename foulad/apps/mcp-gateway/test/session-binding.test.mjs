@@ -4,11 +4,14 @@
  *
  * Self-contained: a fake Sedra Core (two credentials, two businesses) and the real Worker under `wrangler dev`
  * (local workerd, local Durable Objects and KV persisted to a temp dir). No network, no secrets.
- * Ports: SESSION_TEST_PORT (default 12600) for the Worker and SESSION_TEST_PORT+1 for the fake Core.
+ * Ports: free ports picked per run (outside the OS ephemeral range, so an outgoing connection cannot hold one), so
+ * parallel runs and leftovers of an earlier run never clash. SESSION_TEST_PORT pins them: the Worker on it and the
+ * fake Core on SESSION_TEST_PORT+1.
  */
 import test, { after, before } from "node:test"
 import assert from "node:assert/strict"
 import http from "node:http"
+import net from "node:net"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
@@ -20,8 +23,22 @@ import { DatabaseSync } from "node:sqlite"
 import { credentialHash, decodeAuth, encodeAuth, isSedraError, isSessionId, refreshDecision, sameHash } from "../src/session-binding.ts"
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-const PORT = Number(process.env.SESSION_TEST_PORT || 12600)
-const CORE_PORT = PORT + 1
+/** A port nothing listens on, from 20000-29999 (below the OS ephemeral range, which starts at 32768 on Linux). */
+async function freePort() {
+  for (let i = 0; i < 50; i++) {
+    const port = 20000 + crypto.randomInt(10000)
+    const ok = await new Promise((resolve) => {
+      const probe = net.createServer()
+      probe.once("error", () => resolve(false))
+      probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)))
+    })
+    if (ok) return port
+  }
+  throw new Error("no free port in 20000-29999")
+}
+const PINNED = Number(process.env.SESSION_TEST_PORT || 0)
+const PORT = PINNED || (await freePort())
+const CORE_PORT = PINNED ? PINNED + 1 : await freePort()
 const GW = `http://127.0.0.1:${PORT}`
 const MCP = `${GW}/mcp`
 
@@ -101,24 +118,37 @@ const callsAs = (actorId, mark) => core.calls.slice(mark).filter((c) => c.actor 
 
 const persist = fs.mkdtempSync(path.join(os.tmpdir(), "sedra-mcp-session-"))
 let worker = null
+/** Everything wrangler printed (stdout and stderr), kept so a failure can show what the dev server did. */
+let workerLog = ""
+/** True once the Worker answered; a reload announced after that cuts requests off ("Your worker restarted mid-request"). */
+let ready = false
+let reloads = 0
 async function startWorker() {
+  ready = false
   const bin = path.join(APP, "node_modules", ".bin", "wrangler")
-  worker = spawn(bin, ["dev", "--ip", "127.0.0.1", "--port", String(PORT), "--local-upstream", `127.0.0.1:${PORT}`, "--persist-to", persist, "--var", `FOULAD_API_URL:http://127.0.0.1:${CORE_PORT}`, "--var", `PUBLIC_URL:${GW}`, "--inspector-port", "0", "--show-interactive-dev-session=false", "--log-level", "warn"], {
+  worker = spawn(bin, ["dev", "--ip", "127.0.0.1", "--port", String(PORT), "--local-upstream", `127.0.0.1:${PORT}`, "--persist-to", persist, "--var", `FOULAD_API_URL:http://127.0.0.1:${CORE_PORT}`, "--var", `PUBLIC_URL:${GW}`, "--inspector-port", "0", "--show-interactive-dev-session=false", "--log-level", "log"], {
     cwd: APP,
     env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1", NO_UPDATE_NOTIFIER: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   })
-  let log = ""
-  worker.stdout.on("data", (d) => (log += d))
-  worker.stderr.on("data", (d) => (log += d))
+  workerLog = ""
+  const onOutput = (d) => {
+    workerLog += d
+    if (ready && /Reloading local server/.test(String(d))) reloads++
+  }
+  worker.stdout.on("data", onOutput)
+  worker.stderr.on("data", onOutput)
   const deadline = Date.now() + 60_000
   while (Date.now() < deadline) {
-    if (worker.exitCode !== null) throw new Error(`wrangler dev exited:\n${log}`)
+    if (worker.exitCode !== null) throw new Error(`wrangler dev exited:\n${workerLog}`)
     const ok = await fetch(`${GW}/.well-known/oauth-authorization-server`).then((r) => r.ok).catch(() => false)
-    if (ok) return
+    if (ok) {
+      ready = true
+      return
+    }
     await new Promise((r) => setTimeout(r, 250))
   }
-  throw new Error(`wrangler dev did not start:\n${log}`)
+  throw new Error(`wrangler dev did not start:\n${workerLog}`)
 }
 async function restartWorker() {
   await stopWorker()
@@ -141,6 +171,10 @@ after(async () => {
   await stopWorker()
   coreServer.close()
   fs.rmSync(persist, { recursive: true, force: true })
+  // wrangler reloads the Worker when a file it watches changes (src/, wrangler.jsonc). Nothing in a test run may touch
+  // those files while this suite runs: a reload drops requests in flight (503 "Your worker restarted mid-request" or a
+  // closed socket). Fail here, naming the cause, instead of letting some later request fail without explanation.
+  assert.equal(reloads, 0, `wrangler reloaded the Worker ${reloads}x after it was ready; a file under src/ or the Worker config changed during the run:\n${workerLog.split("\n").slice(-20).join("\n")}`)
 })
 
 /* ------------------------------------------------------------------ MCP over Streamable HTTP */

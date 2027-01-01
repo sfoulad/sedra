@@ -28,7 +28,7 @@ function kv() {
 const cookieOf = (setCookie, name) => (setCookie.split(/,(?=\s*[A-Za-z_-]+=)/).map((c) => c.trim()).find((c) => c.startsWith(`${name}=`)) ?? "").split(";")[0]
 
 test("a page that merely names an attacker's state id cannot bind that state to the victim's browser", async () => {
-  const env = { OAUTH_KV: kv(), PUBLIC_URL: "https://mcp.sedra.one", FOULAD_API_URL: "https://api.sedra.test", APPLE_SERVICES_ID: "one.sedra.web", SESSION_ENCRYPTION_KEY: "k".repeat(40) }
+  const env = { OAUTH_KV: kv(), PUBLIC_URL: "https://mcp.sedra.one", ANON_DAILY_PER_IP: "100000", FOULAD_API_URL: "https://api.sedra.test", APPLE_SERVICES_ID: "one.sedra.web", SESSION_ENCRYPTION_KEY: "k".repeat(40) }
   const s = "attackerstate0123456789abcdef"
   await env.OAUTH_KV.put(`authz:${s}`, JSON.stringify({ oauthReq: { clientId: "c", redirectUri: "https://evil.example/cb", scope: [] }, client: { name: null, client_id: "c", metadata_host: null, verified_domain: null, verified_platform: null, redirect_loopback: false }, csrf: "x".repeat(32), apple_nonce: "attacker-raw-nonce" }))
   globalThis.fetch = async (url) => {

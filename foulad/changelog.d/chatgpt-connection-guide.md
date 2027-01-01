@@ -1,0 +1,3 @@
+docs: ChatGPT connection guide
+
+- Docs only: `foulad/docs/chatgpt.md` explains how to connect ChatGPT to `https://mcp.sedra.one`, what the consent page shows, how to disconnect, and the limits, with a verification table. Verified live: OAuth, identity, business discovery and selection, capability discovery, business overview, website status, subscription and module availability. Not yet verified and not claimed: writes, approvals, cross-tenant isolation, revocation, account deletion, security acceptance, directory approval. `docs/mcp.md` section 2c links to it. No code, contract or flag change.

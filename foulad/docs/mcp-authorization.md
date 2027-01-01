@@ -68,6 +68,15 @@ binding, belongs to `…/mcp`, where those clients started. A Sedra API credenti
      A successful Google or Apple sign-in uses up the authorization's nonces (the `gnonce:` lookup is deleted and both
      nonces are cleared): the same token cannot be posted again, and "Not you?" gets fresh nonces.
    - Email sign-in codes are rate-limited per IP and per authorization.
+   - Anonymous KV-writing starts (`POST /register`, `GET /authorize`, MCP-SEC-02) are guarded in this order: per-client rate
+     limit (`ANON_RATE_LIMITER`, 30 a minute, keyed on the exact IPv4 or the IPv6 /64); for `/register` a streamed body read
+     capped at 16 KiB and metadata validation, for `/authorize` the library's request validation and the redirect policy;
+     only then the daily budget: a share per client (`ANON_DAILY_PER_IP`, default 10, 429) and a total (`ANON_DAILY_BUDGET`,
+     default 150, 503). Refused or invalid requests spend nothing. The counts are per isolate (no extra call), so the real
+     total is at most budget x isolates and a recycled isolate starts over; one `/authorize` can cost about 3 KV writes of
+     the 1,000 a day allowance. Failure mode: valid starts from many distinct IPv4 addresses or IPv6 /64s can still spend the
+     total (new connections get 503 until UTC midnight; open sessions, refreshes and authenticated traffic are untouched);
+     the usage monitor alerts on KV writes. Anonymous work never counts toward the hard stop in `monitor.ts`.
    - Fail closed: on https, without `SESSION_ENCRYPTION_KEY` (32+ characters) every sign-in is refused with a 503
      page before anything reaches Core, so production never stores plaintext Sedra tokens. Connect codes still work.
 4. **Consent** shows:
@@ -408,8 +417,10 @@ Server-rendered by the gateway (`src/pages.ts`, strings in `src/i18n.ts`), Midad
   capability registry with the same rules as the MCP tool list (`merchant-only.ts` usableBy), so the page cannot claim
   more or less than the tools the granted scopes and role allow: every offered tool counts once, under the one scope that
   grants it (`__tests__/ai-consent-coverage.unit.spec.ts`). Each permission lists what it opens up, for the selected access
-  level. A scope named `:read` that also grants changes (`customers:read`: business customers and customer type;
-  `storefront:read`: preview links) says so in its own text, and the spec fails for any new one. An older Core without
+  level. A `:read` scope never grants a change: customer record changes need `customers:write`, preview links and
+  domain checks need `storefront:write`, and a credential holding only read scopes, or seated as viewer, neither runs
+  nor proposes a change. `operations:read` lists `approvals.revise`, which needs the original capability's scope, and
+  says so in its own text; the spec fails for any new one. An older Core without
   these fields shows the previous page.
 - **Why Manager at most**: an AI connection works at Viewer (Read only) or Manager (Assistant) level, never Owner, even
   when the owner connects it (`lib/foulad/ai-connections.ts` `ACCESS`, applied by `authorizeAssistant` in

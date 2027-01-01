@@ -33,6 +33,18 @@ describe("accounting setup status", () => {
     expect(r.books_note?.ar).toBeTruthy()
   })
 
+  it("without a ledger the message says it starts with the first sale, never that setup is running (accounting.sync_status reads none)", () => {
+    const none = buildSetupStatus({ ...base, row: null, missing: [] })
+    expect(none.state).toBe("setting_up")
+    expect(none.message.en).toContain("first sale or payment")
+    expect(none.message.en).not.toContain("being set up")
+    expect(none.message.ar).toContain("أول")
+    const waiting = buildSetupStatus({ ...base, row: null, missing: ["cr_number"] })
+    expect(waiting.message.en).toContain("first sale or payment")
+    expect(waiting.message.en).not.toContain("within minutes")
+    expect(buildSetupStatus({ ...base, row: { state: "provisioning", requested_at: now } }).message.en).toContain("being set up")
+  })
+
   it("failed offers the approved retry", () => {
     expect(buildSetupStatus({ ...base, row: { state: "failed", requested_at: now } }).retry).toEqual({ capability: "accounting.retry_failed", needs_approval: true })
   })
