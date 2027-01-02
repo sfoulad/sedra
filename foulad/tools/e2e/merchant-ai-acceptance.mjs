@@ -212,8 +212,12 @@ await check("customers: AI gets no names or contact values (has_* only), cannot 
   const byNumber = await ai("orders.list", { q: "#1", limit: 5 })
   assert(byNumber.json.ok, `AI order search by number -> ${byNumber.status}`)
   const bad = await ai("customers.notes.update", { customer_id: "cus_x", notes: "x", marketing_consent: true }, true)
-  // notes.update now needs customers.manage (default manager): an operator-level assistant is refused on the permission before the input is parsed; either way consent is never accepted.
-  assert(bad.status === 400 || (bad.status === 403 && bad.json.error?.details?.reason === "missing_permission"), `consent accepted ${bad.status}`)
+  // Assistants never hold people permissions, so notes.update is refused before the input is read. A credential issued before
+  // customers:write existed (#514; not added until its owner does) is refused earlier, on the scope. No other refusal passes.
+  const e = bad.json?.error
+  const noPermission = e?.details?.reason === "missing_permission" && e.details.permission === "customers.notes"
+  const noScope = e?.message === "Missing scope customers:write"
+  assert(bad.status === 403 && e?.code === "forbidden" && (noPermission || noScope), `consent write: ${bad.status} ${JSON.stringify(e).slice(0, 200)}`)
 })
 
 await check("price change (MCP-S-02): AI only proposes a variant price; other variant edits apply; a person's own price edit applies", async () => {

@@ -225,6 +225,11 @@ export const ENV: Record<string, EnvInfo> = {
   BACKUP_ENCRYPTION_KEY: e("Platform", "secret", "Encrypts nightly backups; backups cannot be restored without it (store a copy outside Railway)."),
   BACKUP_INGEST_TOKEN: e("Platform", "credential", "Backup upload token (R2 ingest)."),
   BACKUP_INGEST_URL: e("Platform", "config", "Backup upload URL."),
+  FILE_BACKUP_SOURCE_URL: e("Platform", "config", "File backup: media Worker base URL. Off unless every FILE_BACKUP_* credential and the BACKUP_* URL and key are set."),
+  FILE_BACKUP_SOURCE_TOKEN: e("Platform", "credential", "File backup: read-only token of the media Worker (BACKUP_READ_TOKEN)."),
+  FILE_BACKUP_INGEST_TOKEN: e("Platform", "credential", "File backup: upload token of the backup ingest Worker (FILES_INGEST_TOKEN)."),
+  FILE_BACKUP_EPOCH_DAYS: e("Platform", "config", "Days before every file is uploaded again (default 7)."),
+  FILE_BACKUP_LIFECYCLE_DAYS: e("Platform", "config", "File backup: expiry in days of the backup bucket's files/ lifecycle rule, set after a person added it; off without it, refused below the period plus 7."),
   DATABASE_URL: e("Platform", "runtime", "Postgres connection.", "Railway"),
   REDIS_URL: e("Platform", "runtime", "Redis connection.", "Railway"),
   DB_POOL_MAX: e("Platform", "config", "Postgres pool size per process (default 5, never below 4). Also caps concurrent per-payment refund locks at this value minus 3, so the refund workflow always has connections."),
@@ -253,6 +258,7 @@ export const JOB_GATES: Record<string, string> = {
   "foulad-catalog-image-repair": "Always runs.",
   "foulad-complete-account-deletions": "Off by default: runs (at :07 and :37 of every hour) only when SEDRA_ACCOUNT_DELETION_JOB_ENABLED is 1, true, on or yes; otherwise it logs one line and does nothing.",
   "foulad-database-backup": "Runs when the BACKUP_* variables are set.",
+  "foulad-file-backup": "Runs when the FILE_BACKUP_* variables and BACKUP_INGEST_URL and BACKUP_ENCRYPTION_KEY are set.",
   "foulad-expire-approvals": "Always runs.",
   "foulad-expire-test-approvals": "Always runs (test businesses only).",
   "foulad-retention": "Always runs; SEDRA_RETENTION_HOLD=1 pauses closures and purge.",
@@ -287,7 +293,7 @@ export const EXTERNAL: Array<{ id: string; party: string; credentials: string[];
   { id: "claude", party: "Anthropic (Claude API)", credentials: ["ANTHROPIC_API_KEY"], needs: "A Claude Console workspace, verified credits, SEDRA_NATIVE_AI=enabled, the database switch and a business allow-list; live calls in production also need SEDRA_CLAUDE_LIVE_CALLS=owner-approved." },
   { id: "edge_registry", party: "Edge (business registry)", credentials: ["EDGE_API_KEY"], needs: "Key set; the onboarding policy budget (daily_limit, monthly_unit_budget) limits use; each lookup costs paid credits." },
   { id: "bh_locator", party: "Bahrain official address locator", credentials: ["BH_LOCATOR_TOKEN"], needs: "A government token, then SEDRA_BH_LOCATOR." },
-  { id: "r2_media_backup", party: "Cloudflare R2 (media, backups)", credentials: ["MEDIA_INGEST_URL", "MEDIA_INGEST_TOKEN", "BACKUP_INGEST_URL", "BACKUP_INGEST_TOKEN", "BACKUP_ENCRYPTION_KEY"], needs: "Ingest Workers deployed; a copy of BACKUP_ENCRYPTION_KEY kept outside Railway." },
+  { id: "r2_media_backup", party: "Cloudflare R2 (media, backups)", credentials: ["MEDIA_INGEST_URL", "MEDIA_INGEST_TOKEN", "BACKUP_INGEST_URL", "BACKUP_INGEST_TOKEN", "BACKUP_ENCRYPTION_KEY", "FILE_BACKUP_SOURCE_TOKEN", "FILE_BACKUP_INGEST_TOKEN"], needs: "Ingest Workers deployed; a copy of BACKUP_ENCRYPTION_KEY kept outside Railway." },
 ]
 
 /** Standing owner constraints checked against the code defaults (production-registry.ts computes each answer). */
