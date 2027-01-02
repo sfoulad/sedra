@@ -16,6 +16,7 @@ import {
   createInventoryLevelsWorkflow,
 } from "@medusajs/medusa/core-flows"
 import { DEVICE_MODULE } from "../../modules/device"
+import { assertNoOpenCapture } from "./payment-capture-guard"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { BUSINESS_MODULE } from "../../modules/business"
 import { invalidateModuleGate } from "./business-modules"
@@ -213,6 +214,7 @@ export async function reportDispenseFailure(container: Container, device: any, v
   return withOrderCreditLock(container, device.tenant_id, first.order_id, async () => {
     const vend = await vendOf(container, device, vendId)
     if (vend.status !== "paid") throw new FouladError("conflict", `Vend is ${vend.status}`)
+    await assertNoOpenCapture(container, { orderId: vend.order_id })
     await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispense_failed", failure_reason: reason })
     await cancelOrderWorkflow(container).run({ input: { order_id: vend.order_id, canceled_by: `device:${device.id}` } as any })
     await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "refunded" })

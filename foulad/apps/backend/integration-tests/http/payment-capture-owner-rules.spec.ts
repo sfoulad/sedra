@@ -1,3 +1,4 @@
+import { refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
 import { ContainerRegistrationKeys, MedusaError, Modules, generateJwtToken } from "@medusajs/framework/utils"
 import { createOrderWorkflow } from "@medusajs/medusa/core-flows"
@@ -5,7 +6,7 @@ import { provisionTenant, SANDBOX_PROVIDER_ID } from "../../src/lib/foulad/provi
 import { ensureErpBusiness, setErpProvisioningState } from "../../src/lib/foulad/erp/business"
 import { emitPaymentCaptured } from "../../src/lib/foulad/erp/emit"
 import { recordCommerceEvent } from "../../src/lib/foulad/office-commerce"
-import { capturePaymentGuarded, installPaymentCaptureGuard, reconcileOpenCaptures } from "../../src/lib/foulad/payment-capture-guard"
+import { capturePaymentGuarded, closeAttemptNotCaptured, installPaymentCaptureGuard, reconcileOpenCaptures } from "../../src/lib/foulad/payment-capture-guard"
 import * as inquiry from "../../src/lib/foulad/payment-capture-inquiry"
 import { setRootContainer } from "../../src/lib/foulad/root-container"
 import { decideApproval, invoke } from "../../src/lib/foulad/pipeline"
@@ -267,6 +268,78 @@ medusaIntegrationTestRunner({
           expect(await captures(p.id)).toHaveLength(1)
           const list = await run(t.a, B, "payments.capture_resolutions.list", {})
           expect(list.data.open_captures.some((x: any) => x.attempt_id === p.attempt)).toBe(false)
+        })
+      })
+
+      describe("a recorded part capture is never removed, and open captures block money going back", () => {
+        const gateway = (on: boolean) => (inquiry.isGatewayProvider as jest.Mock).mockImplementation(() => on)
+        afterEach(() => gateway(true))
+        /** A part capture Medusa finished, whose attempt was never closed (the process died on the last write). */
+        const stranded = async (tag: string) => {
+          const p = await authorized(t.a, tag)
+          const service = mp()
+          const real = service.updatePaymentCaptureAttempts.bind(service)
+          const crash = jest.spyOn(service, "updatePaymentCaptureAttempts").mockImplementation(async (d: any) => { if (d.state === "succeeded") throw new Error("process died"); return real(d) })
+          await expect(cap(t.a, p, { amount: "4.000", key: `part-${tag}` })).rejects.toThrow()
+          crash.mockRestore()
+          await pg().raw(`update foulad_payment_capture_attempt set started_at = now() - interval '2 hours' where payment_id = ?`, [p.id])
+          const [a] = await attempts(p.id)
+          expect(a.state).not.toBe("succeeded")
+          expect(await captures(p.id)).toHaveLength(1)
+          return { ...p, attempt: a.id as string }
+        }
+        const notCaptured = { outcome: "not_captured", evidence_source: "bank_statement" }
+        const refund = (p: { id: string }) => c().resolve(Modules.PAYMENT).refundPayment({ payment_id: p.id, amount: 1 })
+
+        it("offline: not captured is refused, the attempt is closed as captured and the row stays", async () => {
+          gateway(false)
+          const p = await stranded("part_offline")
+          answers[p.ref] = "not_captured"
+          await expect(refund(p)).rejects.toMatchObject({ details: { reason: "capture_unresolved" } })
+          await expect(refundPaymentWorkflow(c()).run({ input: { payment_id: p.id, amount: 1 } })).rejects.toMatchObject({ message: expect.stringContaining("not resolved yet") })
+          expect(reason(await propose(t.a, person(t.a, "a"), p.attempt, notCaptured))).toBe("capture_recorded")
+          expect((await attempts(p.id))[0].state).toBe("succeeded")
+          expect(await captures(p.id)).toHaveLength(1)
+          await refund(p)
+        })
+
+        it("gateway: not captured is refused whatever the provider says, and the row stays", async () => {
+          const p = await stranded("part_gateway")
+          for (const answer of ["unknown", "not_captured"] as const) {
+            answers[p.ref] = answer
+            expect(reason(await propose(t.a, person(t.a, "a"), p.attempt, notCaptured))).toBe("capture_recorded")
+          }
+          await pg().raw(`update foulad_payment_capture_attempt set last_reconciled_at = null where id = ?`, [p.attempt])
+          await reconcileOpenCaptures(c())
+          expect((await attempts(p.id))[0].state).toBe("uncertain")
+          await expect(closeAttemptNotCaptured(c(), { ...(await mp().retrievePaymentCaptureAttempt(p.attempt)) }, "x")).rejects.toMatchObject({ details: { reason: "capture_recorded" } })
+          expect(await captures(p.id)).toHaveLength(1)
+          await expect(refund(p)).rejects.toMatchObject({ details: { reason: "capture_unresolved" } })
+          await expect(refundPaymentWorkflow(c()).run({ input: { payment_id: p.id, amount: 1 } })).rejects.toMatchObject({ message: expect.stringContaining("not resolved yet") })
+          expect(reason(await run(t.a, person(t.a, "a"), "orders.cancel", { order_id: p.order, reason: "customer asked" }))).toBe("capture_unresolved")
+          const users: any = c().resolve(Modules.USER)
+          const u = await users.createUsers({ email: "cancel-admin@example.test" })
+          await c().resolve(TENANT_MODULE).createPlatformAdmins({ user_id: u.id })
+          const secret = (c().resolve(ContainerRegistrationKeys.CONFIG_MODULE) as any).projectConfig.http.jwtSecret as string
+          const token = generateJwtToken({ actor_id: u.id, actor_type: "user", auth_identity_id: "", app_metadata: { user_id: u.id } }, { secret, expiresIn: "1h" } as any)
+          const res = await api.post(`/admin/orders/${p.order}/cancel`, {}, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
+          expect(res.data).toMatchObject({ code: "capture_unresolved" })
+          const back = await api.post(`/admin/payments/${p.id}/refund`, { amount: 1 }, { headers: { authorization: `Bearer ${token}` }, validateStatus: () => true })
+          expect(back.data).toMatchObject({ code: "capture_unresolved" })
+        })
+
+        it("the approver's reference must be their own, and a decision that cannot be audited changes nothing", async () => {
+          const p = await uncertain(t.a, "res_ref", false)
+          const A = person(t.a, "a"), B = person(t.a, "b")
+          const id = (await propose(t.a, A, p.attempt, { ...notCaptured, evidence_reference: "STMT-55" })).data.resolution.resolution_id
+          expect(reason(await approve(t.a, B, id, { verification_reference: " stmt 55 " }))).toBe("verification_not_independent")
+          const gov = c().resolve(AGENT_GOVERNANCE_MODULE)
+          const real = gov.createAuditLogs.bind(gov)
+          const broken = jest.spyOn(gov, "createAuditLogs").mockImplementation(async (d: any) => { if (d.capability === "payments.capture.resolution_approval_started") throw new Error("audit store down"); return real(d) })
+          expect(reason(await approve(t.a, B, id, { verification_reference: "own check, line 14" }))).toBe("audit_unavailable")
+          broken.mockRestore()
+          expect((await attempts(p.id))[0].state).toBe("uncertain")
+          expect((await approve(t.a, B, id, { verification_reference: "own check, line 14" })).status).toBe("success")
         })
       })
 

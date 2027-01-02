@@ -4,7 +4,7 @@ import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { FouladError } from "./errors"
 import {
-  CAPTURE_RECONCILE_AFTER_MS, captureRowOfAttempt, closeAttemptNotCaptured, listOpenCaptureAttempts, readPayment, reconcileCaptureAttempt,
+  CAPTURE_RECONCILE_AFTER_MS, attemptCaptureRecorded, closeAttemptNotCaptured, listOpenCaptureAttempts, readPayment, reconcileCaptureAttempt,
   withPaymentCaptureLock,
 } from "./payment-capture-guard"
 import { inquireProviderCapture, isGatewayProvider, type CaptureInquiry } from "./payment-capture-inquiry"
@@ -41,6 +41,7 @@ const REFUSALS = {
   provider_confirmation_required: ["conflict", "A capture is recorded only when the payment provider confirms it. The provider does not confirm it now. Nothing was changed.", "لا يُسجَّل التحصيل إلا بتأكيد مزود الدفع، وهو لا يؤكده الآن."],
   provider_shows_capture: ["conflict", "The payment provider shows this money as captured, so it cannot be resolved as not captured. Nothing was changed.", "يُظهر مزود الدفع أن المبلغ محصّل، فلا يمكن اعتباره غير محصّل."],
   capture_recorded: ["conflict", "Sedra has recorded this capture, so it cannot be resolved as not captured. Nothing was changed.", "التحصيل مسجّل في سيدرا، فلا يمكن اعتباره غير محصّل."],
+  verification_not_independent: ["conflict", "The approver's verification reference must be their own, not the proposer's evidence reference. Nothing was changed.", "يجب أن يكون مرجع التحقق خاصًا بالمعتمِد، لا مرجع الدليل الذي قدّمه المقترِح."],
   evidence_required: ["conflict", "The provider cannot be asked, so independently verified financial evidence is needed (a statement or portal reference, and the approver's own verification). Nothing was changed.", "تعذّر سؤال المزود، لذا يلزم دليل مالي تم التحقق منه بشكل مستقل."],
 } as const
 export type ResolutionRefusal = keyof typeof REFUSALS
@@ -52,7 +53,7 @@ const refusal = (reason: ResolutionRefusal, details: Record<string, unknown> = {
 
 const conflict = (reason: string, message: string, details: Record<string, unknown> = {}) => new FouladError("conflict", message, { reason, ...details })
 
-async function audit(ctx: any, step: "proposed" | "approved" | "rejected" | "superseded" | "refused", detail: Record<string, unknown>) {
+async function audit(ctx: any, step: "proposed" | "approval_started" | "approved" | "rejected" | "superseded" | "refused", detail: Record<string, unknown>, o: { required?: boolean } = {}) {
   try {
     await ctx.container.resolve(AGENT_GOVERNANCE_MODULE).createAuditLogs({
       actor_type: ctx.actor?.type ?? "unknown", actor_id: ctx.actor?.id ?? "unknown", tenant_id: ctx.tenantId, capability: `payments.capture.resolution_${step}`, action_class: "sensitive",
@@ -61,6 +62,7 @@ async function audit(ctx: any, step: "proposed" | "approved" | "rejected" | "sup
     })
   } catch (e: any) {
     try { ctx.container.resolve("logger")?.error?.(`[sedra] capture resolution audit failed: ${e?.message ?? e}`) } catch { /* no logger */ }
+    if (o.required) throw conflict("audit_unavailable", "The decision could not be written to the audit trail. Nothing was changed; try again")
   }
 }
 
@@ -68,6 +70,9 @@ async function refuse(ctx: any, reason: ResolutionRefusal, detail: Record<string
   await audit(ctx, "refused", { reason, ...detail })
   throw refusal(reason, detail)
 }
+
+/** The same reference however it is spaced, cased or punctuated. */
+const sameReference = (a: string, b: string) => { const n = (v: string) => v.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""); return n(a) === n(b) }
 
 const view = (r: any) => ({
   resolution_id: r.id, attempt_id: r.attempt_id, payment_id: r.payment_id, outcome: r.outcome, state: r.state, evidence_source: r.evidence_source,
@@ -120,7 +125,11 @@ async function assertOutcomeAllowed(ctx: any, attempt: any, payment: any, outcom
     return
   }
   if (check.state === "captured") await refuse(ctx, "provider_shows_capture", detail)
-  if (payment.captured_at && (await captureRowOfAttempt(ctx.container, attempt))) await refuse(ctx, "capture_recorded", detail)
+  if (await attemptCaptureRecorded(ctx.container, attempt)) {
+    // Without outside state Sedra's own rows are the whole truth: the open attempt is closed as captured, and nothing is removed.
+    if (!isGatewayProvider(payment.provider_id)) await reconcileCaptureAttempt(ctx.container, attempt, { by: `resolution-check:${ctx.actor.id}` })
+    await refuse(ctx, "capture_recorded", detail)
+  }
   if (check.state === "unknown" && (source === "provider_inquiry" || (verification !== "at_proposal" && !verification))) await refuse(ctx, "evidence_required", detail)
 }
 
@@ -169,6 +178,7 @@ export async function approveCaptureResolution(ctx: any, i: { resolution_id: str
     if (ctx.actor.id === r.proposed_by || ctx.actor.id === r.proposed_via?.id) await refuse(ctx, "cannot_approve_own_proposal", { resolution_id: r.id })
     const attempt = await attemptOf(ctx, r.attempt_id)
     const verification = i.verification_reference?.trim() || null
+    if (verification && sameReference(verification, r.evidence_reference)) await refuse(ctx, "verification_not_independent", { resolution_id: r.id })
     const finish = async (check: CaptureInquiry | null) => {
       const u = await svc(c).updatePaymentCaptureResolutions({ id: r.id, state: "approved", decided_by: ctx.actor.id, decided_at: new Date(), decision_note: i.note, verification_reference: verification, provider_check_at_decision: check ? checkView(check) : null })
       await audit(ctx, "approved", { resolution_id: r.id, attempt_id: attempt.id, payment_id: payment.id, outcome: r.outcome, proposed_by: r.proposed_by, verification_reference: verification, provider_state: check?.state ?? "already_resolved" })
@@ -177,12 +187,14 @@ export async function approveCaptureResolution(ctx: any, i: { resolution_id: str
     if (!["in_flight", "uncertain"].includes(attempt.state)) {
       // An earlier approval that stopped after closing the attempt is finished; so is a `captured` the provider has since confirmed by itself.
       if ((r.outcome === "captured" && attempt.state === "succeeded") || (r.outcome === "not_captured" && attempt.resolution === `resolved_not_captured:${r.id}`)) return finish(null)
-      await svc(c).updatePaymentCaptureResolutions({ id: r.id, state: "superseded", decided_at: new Date() })
+      await svc(c).updatePaymentCaptureResolutions({ id: r.id, state: "superseded", decided_by: ctx.actor.id, decided_at: new Date() })
       await audit(ctx, "superseded", { resolution_id: r.id, attempt_id: attempt.id, attempt_state: attempt.state })
       throw conflict("attempt_already_resolved", "This capture was resolved in the meantime. Nothing was changed", { state: attempt.state })
     }
     const check = await inquireProviderCapture(c, payment)
     await assertOutcomeAllowed(ctx, attempt, payment, r.outcome, r.evidence_source, check, verification)
+    // The decision is on record before it takes effect: without its audit row nothing is changed.
+    await audit(ctx, "approval_started", { resolution_id: r.id, attempt_id: attempt.id, payment_id: payment.id, outcome: r.outcome, proposed_by: r.proposed_by, verification_reference: verification, provider_state: check.state }, { required: true })
     if (r.outcome === "captured") {
       const done = await reconcileCaptureAttempt(c, attempt, { by: `resolution:${r.id}`, inquiry: check })
       if (done !== "succeeded") throw conflict("capture_not_recorded", "The provider confirms the capture but it could not be recorded. Nothing was resolved; try again", { resolution_id: r.id })

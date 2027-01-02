@@ -80,7 +80,12 @@ amounts), `payment-capture-inquiry.ts` (provider inquiry). Tests: `payment-captu
 | Reject or withdraw | an approver, or the proposer | changes nothing about the payment |
 
 - `captured` is accepted only when Sedra's own provider inquiry confirms the money for the attempt's amount, when proposed and again when approved. No document replaces it. The provider is never asked to capture.
-- `not_captured` is refused when the provider shows the money or Sedra has recorded the capture. When the provider cannot be asked it needs independently verified financial evidence (statement, portal or written confirmation) and the approver's own verification reference. Nothing is retried; a later capture is a new request.
+- `not_captured` is refused when the provider shows the money or Sedra has recorded the capture, whole or part. A recorded capture is never removed; for a provider with no outside state the refusal also closes the attempt as captured.
+- The approver's verification reference must differ from the proposer's evidence reference. The comparison cannot show that the two checks were independent.
+- An approval is written to the audit trail before it takes effect; if that fails nothing changes (409 `audit_unavailable`).
+- While a capture of a payment is open, refunds of it and cancellation of its order (capability, admin route, vending dispense failure) are refused, 409 `capture_unresolved`.
+- Before rolling this code back, list `in_flight` and `uncertain` rows in `foulad_payment_capture_attempt` and resolve them; older code ignores them. Keep the tables.
+- When the provider cannot be asked, `not_captured` needs independently verified financial evidence (statement, portal or written confirmation) and the approver's own verification reference. Nothing is retried; a later capture is a new request.
 - A business with no second approver cannot propose (`no_independent_approver`). One live proposal per attempt. Proposals, approvals, rejections and refusals are audited (`payments.capture.resolution_*`) and proposal rows are kept.
 - A provider that cannot confirm (for example BENEFIT until its inquiry is confirmed) can therefore never yield `captured` here: the attempt stays open for the owner.
 

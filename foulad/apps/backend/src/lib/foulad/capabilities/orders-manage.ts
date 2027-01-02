@@ -1,3 +1,4 @@
+import { assertNoOpenCapture } from "../payment-capture-guard"
 import { z } from "zod"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { cancelOrderWorkflow, createOrderWorkflow, createReservationsWorkflow } from "@medusajs/medusa/core-flows"
@@ -166,6 +167,7 @@ defineCapability({
       const { data } = await c.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "order", fields: ["id", "status", "metadata", "payment_collections.payments.amount", "payment_collections.payments.captured_at", "payment_collections.payments.refunds.amount"], filters: { id: i.order_id } })
       const o: any = data[0]
       if (o.status === "canceled") throw new FouladError("conflict", "This order is already canceled")
+      await assertNoOpenCapture(c, { orderId: i.order_id })
       const unrefunded = (o.payment_collections ?? []).flatMap((pc: any) => pc.payments ?? []).some((p: any) => p.captured_at && (p.refunds ?? []).reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0) < Number(p.amount))
       if (unrefunded) throw new FouladError("conflict", "This order has a captured payment. Refund it first (orders.refund, approval required), then cancel.", { reason: "captured_payment" })
       try {

@@ -171,7 +171,7 @@ export async function reconcileCaptureAttempt(c: any, attempt: any, opts: { by?:
 
   // A provider with no state outside Sedra: a capture row counts only when Medusa's own step after it demonstrably finished.
   if (found && !isGatewayProvider(payment.provider_id)) {
-    if (await captureStepFinished(c, payment, caps)) {
+    if (await captureRowRecorded(c, payment, caps, found)) {
       await finishRecordedCapture(c, payment, caps)
       return succeeded("capture_row_found", found.id)
     }
@@ -198,7 +198,7 @@ export async function reconcileCaptureAttempt(c: any, attempt: any, opts: { by?:
   if (inquiry.state === "not_captured") {
     if (found) {
       // A capture that Medusa recorded as finished contradicts a negative answer: a person decides.
-      if (payment.captured_at) return uncertain("provider_answer_contradicts_recorded_capture", inquiry.detail ?? undefined)
+      if (await captureRowRecorded(c, payment, caps, found)) return uncertain("provider_answer_contradicts_recorded_capture", inquiry.detail ?? undefined)
       try { await removeInterruptedCapture(c, payment, found) } catch (e: any) { return uncertain("interrupted_capture_not_removed", String(e?.message ?? e)) }
       return failed("provider_inquiry_not_captured_row_removed", inquiry.provider_ref, inquiry.detail)
     }
@@ -222,8 +222,34 @@ export async function captureRowOfAttempt(c: any, attempt: any): Promise<Capture
 export async function closeAttemptNotCaptured(c: any, attempt: any, resolution: string) {
   const payment = (await readPayment(c, attempt.payment_id))!
   const found = await captureRowOfAttempt(c, attempt)
+  // Last line of defence, whatever the caller checked: a recorded capture is never removed.
+  if (found && (await captureRowRecorded(c, payment, await readCaptures(c, payment.id), found))) throw new FouladError("conflict", "Sedra has recorded this capture", { reason: "capture_recorded" })
   if (found) await removeInterruptedCapture(c, payment, found)
   await settle(c, attempt, { state: "failed", finished_at: new Date(), last_reconciled_at: new Date(), resolution })
+}
+
+/** Whether Medusa finished recording this row, for a whole or a part capture: the step after it ran, or the order has its transaction. */
+async function captureRowRecorded(c: any, payment: PaymentRow, caps: CaptureRow[], row: CaptureRow): Promise<boolean> {
+  if (await captureStepFinished(c, payment, caps)) return true
+  const { rows } = await pg(c).raw(`select 1 from order_transaction where reference = 'capture' and reference_id = ? and deleted_at is null limit 1`, [row.id])
+  return !!rows[0]
+}
+
+export async function attemptCaptureRecorded(c: any, attempt: any): Promise<boolean> {
+  const payment = await readPayment(c, attempt.payment_id)
+  const row = payment ? await captureRowOfAttempt(c, attempt) : null
+  return !!row && captureRowRecorded(c, payment!, await readCaptures(c, attempt.payment_id), row)
+}
+
+const unresolved = () => new FouladError("conflict", "A capture of this payment is not resolved yet. Resolve it before refunding or cancelling", { reason: "capture_unresolved", retryable: false, needs_review: true })
+
+/** Money does not go back, and an order is not cancelled, while a capture of it is open: what was captured is not known yet. */
+export async function assertNoOpenCapture(c: any, of: { paymentId: string } | { orderId: string }) {
+  const [where, id] = "paymentId" in of
+    ? ["a.payment_id = ?", of.paymentId]
+    : ["a.payment_id in (select p.id from payment p join order_payment_collection opc on opc.payment_collection_id = p.payment_collection_id and opc.deleted_at is null where opc.order_id = ?)", of.orderId]
+  const { rows } = await pg(c).raw(`select 1 from foulad_payment_capture_attempt a where a.deleted_at is null and a.state in ('in_flight', 'uncertain') and ${where} limit 1`, [id])
+  if (rows[0]) throw unresolved()
 }
 
 /** Medusa recorded the whole capture: it sets `captured_at` (a full capture) or updates the collection's captured total only after the provider step. */
@@ -382,7 +408,7 @@ export function capturePaymentGuarded(c: any, req: CaptureRequest, run?: (amount
  * authorisation (`is_captured`) passes through too: its payment row is created in the same transaction, so no other request can see it, and
  * the UNIQUE index IDX_payment_payment_session_id_unique allows one payment per session.
  */
-function asMedusaError(e: FouladError) {
+export function asMedusaError(e: FouladError) {
   const details = e.details as { reason?: string } | undefined
   return Object.assign(new MedusaError(e.code === "invalid_input" ? MedusaError.Types.INVALID_DATA : MedusaError.Types.NOT_ALLOWED, e.message, details?.reason), { details })
 }
@@ -400,6 +426,14 @@ export function installPaymentCaptureGuard(container: any) {
     } catch (e) {
       // Medusa's own route knows only its own errors: without this a refusal of the guard reaches the admin caller as an unexplained 500.
       throw a.entryPoint === "admin_route" && e instanceof FouladError ? asMedusaError(e) : e
+    }
+  }
+  // Every refund, whichever route or workflow asks for it, goes through this module method.
+  if (typeof mod.refundPayment === "function") {
+    const refund = mod.refundPayment.bind(mod)
+    mod.refundPayment = async (data: any, sharedContext?: any) => {
+      if (!insideGuard.getStore()) await assertNoOpenCapture(container, { paymentId: data.payment_id })
+      return refund(data, sharedContext)
     }
   }
   mod.__sedraCaptureGuard = true
