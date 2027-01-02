@@ -6,6 +6,8 @@ import { BOOKING_MODULE } from "../../../modules/booking"
 import { FouladError } from "../errors"
 import { currencyDecimals, refundFitsRemaining } from "../money-precision"
 import { bookingRefundKeys, sumAmounts, withRefundLock } from "../refund-lock"
+import { withOrderCreditLock } from "../order-credit-lock"
+import { capturePaymentGuarded } from "../payment-capture-guard"
 import { blockFor, computeSlots } from "./availability"
 import { assertCanTransact } from "../onboarding/verification"
 import { assertCustomerNotBlocked } from "../customer-block"
@@ -273,16 +275,31 @@ export async function confirmHold(c: Ctx, bookingId: string, actor: string, o: {
   // A staff_recorded booking takes no online payment: it confirms without one, and staff record any payment offline (payments.record).
   if (["deposit", "full"].includes(b.payment_mode) && !o.skipPayment && !isStaffRecorded(b)) {
     if (!b.customer_id && (await customerAuthV2ForTenantId(c.container, b.tenant_id ?? c.tenantId))) throw new FouladError("unauthenticated", "Sign in to pay for this booking", { reason: "sign_in_required" })
-    const pay = c.container.resolve(Modules.PAYMENT)
-    const [pc] = await pay.listPaymentCollections({ id: b.payment_collection_id }, { relations: ["payment_sessions"] })
-    const session = pc?.payment_sessions?.[pc.payment_sessions.length - 1]
-    // Offline and manual sessions are a promise to pay: they never prove a deposit.
-    if (!session || session.provider_id === OFFLINE_PROVIDER_ID || session.provider_id === SYSTEM_PAYMENT_PROVIDER_ID) throw new FouladError("conflict", "Start a payment first", { reason: "payment_required" })
-    const payment = await pay.authorizePaymentSession(session.id, {})
-    if (!payment) throw new FouladError("conflict", "Payment was not authorized", { reason: "payment_not_authorized" })
-    await pay.capturePayment({ payment_id: payment.id, amount: Number(b.deposit_amount) })
-    paid = MathBN.convert(b.deposit_amount)
-    paymentStatus = b.payment_mode === "full" ? "paid" : "deposit_paid"
+    // Offline and manual sessions are a promise to pay: they never prove a deposit. Refused before the lock is taken (and again inside it, on the re-read).
+    const depositSession = async () => {
+      const [pc] = await c.container.resolve(Modules.PAYMENT).listPaymentCollections({ id: b.payment_collection_id }, { relations: ["payment_sessions"] })
+      const session = pc?.payment_sessions?.[pc.payment_sessions.length - 1]
+      if (!session || session.provider_id === OFFLINE_PROVIDER_ID || session.provider_id === SYSTEM_PAYMENT_PROVIDER_ID) throw new FouladError("conflict", "Start a payment first", { reason: "payment_required" })
+      return session
+    }
+    await depositSession()
+    // Two confirmations of one hold (a double click, a retried request) take the booking's lock (the same keys as every booking money path); the second
+    // re-reads the booking inside it, finds it confirmed and is refused, and the deposit is captured once (payment-capture-guard.ts joins this hold).
+    return withOrderCreditLock(c.container, c.tenantId, [], async () => {
+      const [again] = await svc.listBookings({ id: bookingId, tenant_id: c.tenantId }, { take: 1 })
+      if (!again || again.status !== "hold") throw new FouladError("conflict", `Booking is ${again?.status ?? "missing"}`)
+      const pay = c.container.resolve(Modules.PAYMENT)
+      const session = await depositSession()
+      const payment = await pay.authorizePaymentSession(session.id, {})
+      if (!payment) throw new FouladError("conflict", "Payment was not authorized", { reason: "payment_not_authorized" })
+      await capturePaymentGuarded(c.container, { paymentId: payment.id, amount: String(b.deposit_amount), capturedBy: actor, entryPoint: "booking_deposit", idempotencyKey: `booking:${b.id}:deposit`, tenantId: b.tenant_id ?? c.tenantId },
+        // A deposit has always been captured through the module (no order transaction, no bus event); the guard keeps that and adds the lock, the intent row and the key.
+        (amount) => pay.capturePayment({ payment_id: payment.id, amount: Number(amount), captured_by: actor } as any))
+      // The transition stays inside the lock: the second confirmation must see the booking as confirmed, not as a hold with a captured deposit.
+      return transition(c, b.id, b.policy_snapshot?.requires_confirmation ? "pending_confirmation" : "confirmed", actor, { policy_accepted: !!o.acceptPolicy, paid: String(MathBN.convert(b.deposit_amount)) }, {
+        paid_amount: String(MathBN.convert(b.deposit_amount)), raw_paid_amount: { value: String(MathBN.convert(b.deposit_amount)), precision: 20 }, payment_status: b.payment_mode === "full" ? "paid" : "deposit_paid",
+      })
+    }, { extraKeys: bookingRefundKeys(bookingId) })
   }
   const to: BookingStatus = b.policy_snapshot?.requires_confirmation ? "pending_confirmation" : "confirmed"
   return transition(c, b.id, to, actor, { policy_accepted: !!o.acceptPolicy, paid: paid.toString() }, {

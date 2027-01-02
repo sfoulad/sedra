@@ -1,7 +1,7 @@
 import crypto from "crypto"
 import { writeTenantSettingKeys } from "./tenant-settings"
 import { ContainerRegistrationKeys, MathBN, Modules } from "@medusajs/framework/utils"
-import { capturePaymentWorkflow, createOrderPaymentCollectionWorkflow, refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
+import { createOrderPaymentCollectionWorkflow, refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { MERCHANT_PAYMENTS_MODULE } from "../../modules/merchant-payments"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { BOOKING_MODULE } from "../../modules/booking"
@@ -11,6 +11,7 @@ import { TenantScope } from "./scope"
 import { currencyDecimals, hasAtMostDecimals, refundFitsRemaining } from "./money-precision"
 import { bookingRefundKeys, refundLockKey, refundOfKey, withRefundLock } from "./refund-lock"
 import { withOrderCreditLock } from "./order-credit-lock"
+import { capturePaymentGuarded } from "./payment-capture-guard"
 
 /**
  * Offline payments: money a business receives outside an online gateway (cash on delivery, cash at pickup,
@@ -362,11 +363,9 @@ export async function recordPayment(ctx: any, i: RecordInput) {
     let medusa: { payment_id?: string; capture_id?: string } = {}
     if (i.target.type === "order") {
       const paymentId = await offlinePaymentFor(ctx, b, i.amount, i.method)
-      // A capture is money in, but it moves the totals a refund or a cancellation of the same order reads: it takes the order's credit lock and the
-      // payment key like `orders.refund` does (order-credit-lock.ts), so a cancellation or Medusa's own capture route cannot interleave with it.
-      const { result: p } = await withOrderCreditLock(c, ctx.tenantId, i.target.id, () => capturePaymentWorkflow(c).run({ input: { payment_id: paymentId, amount: i.amount, captured_by: ctx.actor.id } }), { extraKeys: [refundLockKey(paymentId)] })
-      const captures = ((p as any).captures ?? []).slice().sort((x: any, y: any) => +new Date(y.created_at) - +new Date(x.created_at))
-      medusa = { payment_id: paymentId, capture_id: captures[0]?.id }
+      // The one capture choke point (payment-capture-guard.ts): lock, committed re-read, intent row, amount check, one capture per key.
+      const done = await capturePaymentGuarded(c, { paymentId, amount: i.amount, capturedBy: ctx.actor.id, entryPoint: "offline_record", idempotencyKey: i.idempotency_key ? `record:${i.idempotency_key}` : null, tenantId: ctx.tenantId })
+      medusa = { payment_id: paymentId, capture_id: done.capture_id ?? undefined }
     } else {
       const bk = b.booking
       const paid = MathBN.add(bk.paid_amount, i.amount)

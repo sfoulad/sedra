@@ -9,14 +9,14 @@
   "prohibited": "Intentionally prohibited"
  },
  "totals": {
-  "capabilities": 356,
+  "capabilities": 360,
   "assistant": {
-   "read_only": 151,
+   "read_only": 152,
    "direct": 91,
-   "approval": 58,
+   "approval": 59,
    "disabled": 5,
    "missing": 0,
-   "prohibited": 51
+   "prohibited": 53
   },
   "read_only": {
    "read_only": 113,
@@ -24,7 +24,7 @@
    "approval": 0,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 243
+   "prohibited": 247
   }
  },
  "domains": [
@@ -290,12 +290,12 @@
   },
   {
    "domain": "payments",
-   "read_only": 4,
+   "read_only": 5,
    "direct": 0,
-   "approval": 8,
+   "approval": 9,
    "disabled": 0,
    "missing": 0,
-   "prohibited": 1,
+   "prohibited": 3,
    "fully_supported": false
   },
   {
@@ -4349,6 +4349,68 @@
     "class": "prohibited",
     "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
     "note": "Needs role manager"
+   }
+  },
+  {
+   "capability": "payments.capture_resolutions.approve",
+   "tool": "payments_capture_resolutions_approve",
+   "scope": "orders:write",
+   "min_role": "viewer",
+   "assistant": {
+    "class": "prohibited",
+    "rule": "registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy)",
+    "note": "Deciding an uncertain capture takes a second signed-in person; AI assistants can only propose (payments.capture_resolutions.propose)."
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy)",
+    "note": "Deciding an uncertain capture takes a second signed-in person; AI assistants can only propose (payments.capture_resolutions.propose)."
+   }
+  },
+  {
+   "capability": "payments.capture_resolutions.list",
+   "tool": "payments_capture_resolutions_list",
+   "scope": "orders:read",
+   "min_role": "manager",
+   "assistant": {
+    "class": "read_only",
+    "rule": "registry.action=read"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "minimum role manager is above the role of this connection (ai-connections.ts ACCESS)",
+    "note": "Needs role manager"
+   }
+  },
+  {
+   "capability": "payments.capture_resolutions.propose",
+   "tool": "payments_capture_resolutions_propose",
+   "scope": "orders:write",
+   "min_role": "viewer",
+   "assistant": {
+    "class": "approval",
+    "rule": "registry.humanApproval: AI proposes, the approving person runs it (pipeline.ts proposal)"
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "scope orders:write is not part of this access level (ai-authorization.ts presetScopes; payments:sensitive is never granted to assistants)",
+    "note": "Needs scope orders:write"
+   }
+  },
+  {
+   "capability": "payments.capture_resolutions.reject",
+   "tool": "payments_capture_resolutions_reject",
+   "scope": "orders:write",
+   "min_role": "viewer",
+   "assistant": {
+    "class": "prohibited",
+    "rule": "registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy)",
+    "note": "Deciding an uncertain capture is a person's judgement; AI assistants can only propose (payments.capture_resolutions.propose)."
+   },
+   "read_only": {
+    "class": "prohibited",
+    "rule": "registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy)",
+    "note": "Deciding an uncertain capture is a person's judgement; AI assistants can only propose (payments.capture_resolutions.propose)."
    }
   },
   {

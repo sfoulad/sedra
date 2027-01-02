@@ -4337,6 +4337,8 @@
      "payments.refund_record",
      "payments.refund_record_external",
      "payments.refund_external_confirm",
+     "payments.capture_resolve_propose",
+     "payments.capture_resolve_approve",
      "payments.reverse",
      "payments.complete_paid_session",
      "orders.returns.receive",
@@ -4369,6 +4371,96 @@
    "member_id",
    "permission",
    "allowed"
+  ],
+  "additionalProperties": false
+ },
+ "payments.capture_resolutions.propose": {
+  "type": "object",
+  "properties": {
+   "attempt_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "outcome": {
+    "type": "string",
+    "enum": [
+     "captured",
+     "not_captured"
+    ]
+   },
+   "evidence_source": {
+    "type": "string",
+    "enum": [
+     "provider_inquiry",
+     "provider_statement",
+     "provider_portal",
+     "bank_statement",
+     "provider_written_confirmation"
+    ]
+   },
+   "evidence_reference": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 120
+   },
+   "evidence_note": {
+    "type": "string",
+    "minLength": 5,
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "attempt_id",
+   "outcome",
+   "evidence_source",
+   "evidence_reference",
+   "evidence_note"
+  ],
+  "additionalProperties": false
+ },
+ "payments.capture_resolutions.approve": {
+  "type": "object",
+  "properties": {
+   "resolution_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "note": {
+    "type": "string",
+    "minLength": 5,
+    "maxLength": 500
+   },
+   "verification_reference": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 120
+   }
+  },
+  "required": [
+   "resolution_id",
+   "note"
+  ],
+  "additionalProperties": false
+ },
+ "payments.capture_resolutions.reject": {
+  "type": "object",
+  "properties": {
+   "resolution_id": {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 64
+   },
+   "note": {
+    "type": "string",
+    "minLength": 5,
+    "maxLength": 500
+   }
+  },
+  "required": [
+   "resolution_id",
+   "note"
   ],
   "additionalProperties": false
  },

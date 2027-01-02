@@ -139,6 +139,7 @@ export const RECIPES = {
   "participation.listings.submit": { in: {}, blocked: NO_MKT },
   "participation.listings.unpublish": { in: {}, blocked: NO_MKT },
   "payments.offline_methods.set": P({ methods: { cash_on_delivery: { enabled: true, offer_at_checkout: true } } }),
+  "payments.capture_resolutions.propose": { in: {}, blocked: { kind: "fixture_seam", reason: "needs a payment capture whose outcome is unknown; only a failing payment provider produces one and there is no write capability that creates it on a synthetic business (covered by integration-tests/http/payment-capture-owner-rules.spec.ts)" } },
   "payments.paid_session.complete": P({ session_id: "ses_{{run}}" }, { alt: { session_id: "ses_{{run}}2" } }),
   "payments.refund_external_confirm": P({ record_id: own("record_id"), confirmation_note: "Acceptance confirmation {{run}}" }),
   "payments.refund_record_external": P({ order_id: own("order_id"), provider: "tap", provider_refund_reference: "re_{{run}}", amount: 1, currency_code: "bhd", confirmation_note: "Acceptance refund {{run}}" }),

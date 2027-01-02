@@ -1,3 +1,4 @@
+import { captureSweepEnabled } from "./payment-capture-guard"
 import fs from "fs"
 import path from "path"
 import "./capabilities"
@@ -110,6 +111,8 @@ export const PROBES: Record<string, () => string> = {
   SEDRA_BUSINESS_PHONE_OTP: () => onOff(contactOtpEnabled("phone", PROD)),
   SEDRA_LIVE_PAYMENTS_ENABLED: () => onOff(liveBusinessAllowed({ id: "any" }, { ...PROD, SEDRA_LIVE_PAYMENTS_BUSINESSES: "any" })),
   SEDRA_BILLING_APPLE_ENABLED: () => onOff(appleEnabled(PROD)),
+  SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED: () => onOff(captureSweepEnabled(PROD)),
+  SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP: () => onOff(captureSweepEnabled({ ...PROD, SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED: "1" })),
   SEDRA_BILLING_TAP_MODE: () => `mode ${tapBillingConfig(PROD).mode ?? "none"}`,
   SEDRA_NATIVE_AI: () => onOff(nativeAiEnabled(PROD)),
   SEDRA_PHONE_PRODUCTION: () => `shopper phone production ${onOff(customerAuthStatus(PROD, null).phone.production)}`,

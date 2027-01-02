@@ -13,6 +13,8 @@ import { FouladError } from "./errors"
  *   - the wait for the lock is capped (`lock_timeout`, default 4 s) and ends in a retryable 409 `refund_in_progress`;
  *   - at most `pool - 3` holders run at once in a process (2 on the default pool), so lock holders can never use every
  *     connection and starve the workflows they wait for; waiting for a holder slot counts against the same time cap;
+ * A second lock needed by code that already runs inside a hold (an order key held by the caller, the payment key needed by the capture guard)
+ * is taken on the hold's own transaction (order-credit-lock.ts), so nesting never uses a second slot or connection, at any pool size.
  * `refund_in_progress` is emitted only from these lock-acquisition paths (slot wait, advisory lock wait), where nothing
  * was refunded and a retry is safe. Anything thrown from inside `fn` (including a 55P03 from Medusa's own `lock_timeout`
  * or from a write after the refund committed) is rethrown untouched: the outcome is uncertain, so it must not be
@@ -93,7 +95,7 @@ export function orderRefundKey(ctx: { approvedExecution?: { approvalId: string }
  * Runs `fn` while holding the refund lock `key`. `fn` re-reads totals, checks them and refunds; it must not be started
  * before the lock is held. Throws 409 `refund_in_progress` only when the lock is not obtained in time; errors from `fn` pass through unchanged.
  */
-export async function withRefundLock<T>(container: any, key: string | string[], fn: () => Promise<T>, waitMs = REFUND_LOCK_WAIT_MS): Promise<T> {
+export async function withRefundLock<T>(container: any, key: string | string[], fn: (trx?: any) => Promise<T>, waitMs = REFUND_LOCK_WAIT_MS): Promise<T> {
   const keys = Array.isArray(key) ? key : [key]
   const started = Date.now()
   if (!(await slot(waitMs))) throw refundInProgress()
@@ -101,7 +103,10 @@ export async function withRefundLock<T>(container: any, key: string | string[], 
     const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
     return await pg.transaction(async (trx: any) => {
       const left = Math.max(1, waitMs - (Date.now() - started))
-      await trx.raw("select set_config('lock_timeout', ?, true)", [`${left}ms`])
+      // This transaction does nothing but hold the lock while `fn` works on other connections, so to Postgres it is idle for as long as `fn`
+      // runs. A server-side `idle_in_transaction_session_timeout` would end it and release the lock in the middle of the protected work: it is
+      // switched off for this transaction only. A process that dies still releases the lock (its connection closes).
+      await trx.raw("select set_config('lock_timeout', ?, true), set_config('idle_in_transaction_session_timeout', '0', true)", [`${left}ms`])
       try {
         for (const k of keys) await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [k])
       } catch (e: any) {
@@ -110,7 +115,9 @@ export async function withRefundLock<T>(container: any, key: string | string[], 
       }
       // Errors from `fn` are never mapped: after the refund moved money a later lock timeout (55P03) is uncertain, not
       // retryable, so it must surface as-is and never as `refund_in_progress`.
-      return await fn()
+      // `fn` receives the holding transaction so a nested lock request of the same chain can take its further keys on it
+      // (order-credit-lock.ts) instead of a second holder slot and connection.
+      return await fn(trx)
     })
   } finally {
     release()

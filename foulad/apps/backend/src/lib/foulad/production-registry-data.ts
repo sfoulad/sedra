@@ -54,6 +54,7 @@ export const ENV: Record<string, EnvInfo> = {
   SEDRA_DISABLE_ERP_SYNC: e("Accounting (ERP)", "kill_switch", "Emergency kill switch for the Core to ERP financial event outbox and the accounting.* capabilities."),
   SEDRA_DISABLE_POLICY_GATE: e("Workspace and AI", "kill_switch", "Emergency kill switch for the business policy enforcement gate (assistants' promotions.create and catalog.prices.bulk_update are no longer checked against active business policies). On by default; the gate acts only where an applicable active policy exists. A single business is switched out by a platform administrator (POST /sedra/app/admin/policy-gate)."),
   SEDRA_DISABLE_ERP_AUTO_PROVISION: e("Accounting (ERP)", "kill_switch", "Always wins over SEDRA_ERP_REAL_MERCHANT_ACTIVATION: no new ledger is started for a real merchant."),
+  SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP: e("Payments", "kill_switch", "Emergency kill switch of the payment capture recovery sweep: wins over SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED, also between two attempts of a running sweep."),
   SEDRA_DISABLE_SCHEDULED_JOBS: e("Platform", "kill_switch", "Test-only: makes the scheduler's calls a no-op. A production runtime ignores it, so it can never switch the real schedule off."),
 
   // Accounting and ERP activation
@@ -135,6 +136,7 @@ export const ENV: Record<string, EnvInfo> = {
   MCP_GATEWAY_SHARED_SECRET: e("MCP and AI access", "secret", "Shared secret between the MCP gateway Worker and Core."),
 
   // Payments and billing
+  SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED: e("Payments", "activation", "Runs the payment capture recovery sweep (every 10 minutes; 1/true/on/yes). Off by default. SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP stops it whatever this says."),
   SEDRA_LIVE_PAYMENTS_ENABLED: e("Payments", "activation", "Platform switch for live gateway charges (must be exactly 1). Also needs the business on SEDRA_LIVE_PAYMENTS_BUSINESSES, a valid SEDRA_LIVE_PAYMENT_MAX, platform-admin account activation, BHD only, and a gateway that is verified."),
   SEDRA_LIVE_PAYMENTS_BUSINESSES: e("Payments", "config", "Comma-separated tenant ids allowed live charges (handles never match)."),
   SEDRA_LIVE_PAYMENT_MAX: e("Payments", "config", "Per-charge cap in BHD; unset refuses every live charge."),
@@ -274,6 +276,7 @@ export const JOB_GATES: Record<string, string> = {
   "sedra-expire-pending-ai-connections": "Always runs.",
   "sedra-living-office": "Kill switch SEDRA_DISABLE_LIVING_OFFICE; per-business activation.",
   "sedra-living-workforce": "Kill switch SEDRA_DISABLE_LIVING_WORKFORCE; each skill runs only after a manager enables it.",
+  "sedra-payment-capture-reconcile": "Off unless SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED is set (SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP always wins): reconciles only captures left open after a failure, never contacts a live gateway, never retries blindly.",
   "sedra-qa-isolation-monitor": "Always runs.",
   "sedra-verification-expiry": "Always runs.",
   "sedra-website-scheduled-publish": "Always runs; per-business scheduled publishes.",

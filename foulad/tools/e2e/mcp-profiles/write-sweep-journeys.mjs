@@ -118,6 +118,7 @@ export const JOURNEYS = [
   J("payments.refund_external_confirm", () => ({ record_id: "rec_synthetic_missing", confirmation_note: "QA synthetic confirmation" })),
   J("payments.paid_session.complete", () => ({ session_id: "payses_synthetic_missing" })),
   J("payments.offline_methods.set", () => ({ methods: { cash_on_delivery: { enabled: true } } })),
+  J("payments.capture_resolutions.propose", () => ({ attempt_id: "capatt_synthetic_missing", outcome: "not_captured", evidence_source: "bank_statement", evidence_reference: "QA-REF-1", evidence_note: "QA synthetic evidence" })),
 
   /* finance */
   J("finance.expenses.create", () => ({ date: today, amount: 2, category: "rent", payment_method: "cash" })),

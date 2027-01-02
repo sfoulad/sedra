@@ -32,6 +32,65 @@ and idempotency keys, tested against the PSP sandbox before any real transaction
 6. Reconciliation: payments, captures and refunds are Medusa records; the sales and
    audit reports reconcile against PSP settlement files (provider-specific, planned).
 
+## Capture: one choke point, a durable intent, no blind retry (2026-12-23)
+
+Owner directive 2026-12-23: a payment is captured once, however many requests, entry points and retries reach it. Code:
+`apps/backend/src/lib/foulad/payment-capture-guard.ts` (guard, state machine, reconciler), `payment-capture-key.ts` (key derivation, exact
+amounts), `payment-capture-inquiry.ts` (provider inquiry). Tests: `payment-capture-key.unit.spec.ts`, `payment-capture-choke-point.unit.spec.ts` and
+`integration-tests/http/payment-capture-concurrency.spec.ts` (real PostgreSQL). Lock order: `docs/contracts/order-credit-lock.md`.
+
+### Entry points
+
+| Entry point | Code | Guard |
+| --- | --- | --- |
+| Staff offline record (`payments.record`, also by approval) | `offline-payments.ts` `recordPayment` | explicit: order lock, then `capturePaymentGuarded`, key `record:<idempotency key>` |
+| Device capture after dispensing | `devices.ts` `confirmDispensed` | explicit: order lock, vend re-read inside it, `capturePaymentGuarded` (the rest of the payment) |
+| Booking deposit | `booking/engine.ts` `confirmHold` | explicit: booking keys, booking re-read inside, `capturePaymentGuarded`, key `booking:<id>:deposit` |
+| Medusa admin capture route, payment webhook (and its redelivery), process-payment | Medusa core | the route and the webhook subscriber already hold order + payment locks (order-mutation-lock.ts, payment-webhook-lock.ts); the payment module's `capturePayment` is wrapped at the Sedra boundary (`installPaymentCaptureGuard`, installed by the `*` API middleware and by the locked webhook subscriber) and joins those locks |
+| Cart completion / hosted gateway that reports the session already captured | Medusa `authorizePaymentSession` | pass-through by design, outside this guard: its guarantees do not cover this path |
+| Redirect return | `payments/return/[session]` | records the return only; it never captures |
+| Subscription billing charges | `subscriptions/tap-flow.ts` | not a Medusa payment and outside this guard (its guarantees do not cover this path): settled per invoice under the business lock |
+
+### Guarantees (one payment, any number of requests)
+
+1. **One lock.** Everything runs inside the canonical per-payment key `sedra:refund:<payment>`, after the order credit lock (the same two keys `orders.refund`, Medusa's route middleware and the locked webhook subscriber take; a capture inside one of them joins its hold). State is re-read from committed rows inside it.
+2. **Intent before provider.** A `foulad_payment_capture_attempt` row (`in_flight`) is committed before the provider is asked. States: `in_flight` -> `succeeded` | `failed` | `uncertain`; `uncertain` -> `succeeded` | `failed` only by reconciliation. Id: `capatt_` + sha256(payment id, attempt number). Unique indexes: one live attempt per (tenant, payment, key); one unresolved attempt per payment; one attempt per Medusa capture.
+3. **Idempotent.** A request for "the rest" (no amount) has the key `full`: staff, webhook, device, retry and a different idempotency key all collapse into one capture. A fixed amount needs a deterministic identity: a caller key or a natural identity (a repeat replays), or being the whole authorised amount (treated as `full`; so is the webhook's session amount). A part capture with neither is refused before anything happens, 400 `capture_key_required`. On the Medusa admin capture route (platform administrators) the key is the `Idempotency-Key` header; the Medusa dashboard sends none, so a part capture there is refused, and a full capture is unaffected. A repeat returns the first result (`replayed`) and never captures, emits an event or asks the provider again.
+4. **Amount.** Exact decimals (MathBN): a capture above what is left of the authorisation is refused, 409 `capture_exceeds_authorized`.
+5. **Provider idempotency.** Medusa passes its capture id to the provider as the idempotency key. The Tap, CrediMax and BENEFIT adapters do not move money on `capturePayment` (a hosted checkout is a purchase captured at the provider; capture re-reads the status), so there is nothing to duplicate there. A provider that does move money on capture and has no idempotency key must never be retried blindly: an unclear answer makes the attempt `uncertain`, and the next request inquires first.
+6. **No blind retry; the provider decides.** `in_flight` (a crash) and `uncertain` (answer lost, timeout, unclear error, provider has not decided) block every further capture of that payment until reconciled. For a gateway provider (Tap, CrediMax, BENEFIT) the provider is asked FIRST, read-only (Tap `GET /v2/charges/{id}`; CrediMax order retrieve with the matching result indicator; BENEFIT inquiry is PENDING CONFIRMATION on BENEFIT's test terminal, so BENEFIT stays `uncertain`; live gateway modes are never contacted), whatever the capture rows say: Medusa commits the capture row before it calls the provider, so a row alone is not proof that the provider took the money.
+   - Provider shows the money for exactly the attempt's amount: the capture is finished once. A missing row is recorded (Medusa `is_captured`, the provider is not asked to capture again); an existing row gets `captured_at` (when the rows cover the authorisation), the collection totals, the order transaction and `payment.captured`. Each step is idempotent.
+   - Provider gives a definitive negative status (`failed`, `declined`, `cancelled`, `timed out`, ...): the interrupted row is removed (as Medusa does when the provider refuses), the attempt is `failed`, and a retry may capture. A row Medusa had already marked captured contradicts a negative answer: the attempt stays `uncertain` for a person.
+   - Anything else is `uncertain`, never "not captured": the provider cannot be asked, is still pending or only authorised, answers Tap `UNKNOWN` or CrediMax `NOT_FOUND`, returns an unrecognised status or a reference mismatch, or reports another amount than the attempt. An audit entry `payments.capture.uncertain` (operations.failed) puts it in front of a person, the open attempts are listed in `open_captures` of the reconciliation report (below), the request gets 409 `capture_uncertain` (`retryable: false`, `needs_review: true`), and the sweep asks again after a cooldown.
+   - A provider with no state outside Sedra (offline, sandbox): a capture row is claimed only when Medusa's own step after it finished (`captured_at` set, or the collection's captured total includes the row); an interrupted row is removed and the attempt fails, so nothing is recorded as paid without evidence.
+   - A request with an idempotency key that already has a captured result and a different amount is refused (409 `idempotency_conflict`); the same amount replays the first result.
+7. **Recovery sweep, OFF by default.** Job `sedra-payment-capture-reconcile` (every 10 minutes) does nothing unless `SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED` is `1`/`true`/`on`/`yes`. The emergency kill switch `SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP` wins over it, in production too, and also stops a running sweep between two attempts. With the sweep off the guard is unchanged: an open attempt still blocks new captures until a later request or two people resolve it. When on, it reconciles attempts open for more than 5 minutes, each under its payment lock, at most 25 per run: attempts never reconciled first (oldest first), then those checked longest ago, each no sooner than 5 minutes after its last check, and a busy or failing attempt also goes to the back of the line, so attempts the provider cannot answer for cannot starve the rest. Nothing is retried.
+   - **Report.** `GET payments/reconciliation` (capability `finance.reconciliation`) adds `open_captures` on its first page: this business's `in_flight` and `uncertain` attempts (attempt, payment, state, amount, last check, reason). Read-only and additive.
+   - One audit entry per attempt and reason: a repeated check that finds the same thing adds none (the attempt counts the checks), a new reason is recorded.
+8. **ERP.** Event ids are unchanged (`pay_<payment>:captured`, later captures `pay_<payment>:captured:<capture>`); one capture is one event, and a replay emits nothing. After a crash between the event and the close of the attempt, recovery announces `payment.captured` again: delivery is at least once, and consumers are idempotent (the ERP outbox by event id, the Living Office feed by a deterministic entry id).
+
+### Uncertain captures: resolution by two people
+
+`payment-capture-resolution.ts`; capabilities `payments.capture_resolutions.list`, `.propose`, `.approve`, `.reject`; table `foulad_payment_capture_resolution`.
+
+| Step | Who | Rule |
+| --- | --- | --- |
+| Propose | `payments.capture_resolve_propose` (default: managers) | attempt `uncertain` or interrupted; evidence source, reference and note; an AI assistant or integration only creates an approval, and the person who accepts it is the proposer |
+| Approve | `payments.capture_resolve_approve` (default: owners), a signed-in team member | never the proposer; human only; not available while acting as a business |
+| Reject or withdraw | an approver, or the proposer | changes nothing about the payment |
+
+- `captured` is accepted only when Sedra's own provider inquiry confirms the money for the attempt's amount, when proposed and again when approved. No document replaces it. The provider is never asked to capture.
+- `not_captured` is refused when the provider shows the money or Sedra has recorded the capture, whole or part. A recorded capture is never removed; for a provider with no outside state the refusal also closes the attempt as captured.
+- The approver's verification reference must differ from the proposer's evidence reference. The comparison cannot show that the two checks were independent.
+- An approval is written to the audit trail before it takes effect; if that fails nothing changes (409 `audit_unavailable`).
+- While a capture of a payment is open, refunds of it and cancellation of its order (capability, admin route, vending dispense failure) are refused, 409 `capture_unresolved`.
+- Before rolling this code back, list `in_flight` and `uncertain` rows in `foulad_payment_capture_attempt` and resolve them; older code ignores them. Keep the tables.
+- When the provider cannot be asked, `not_captured` needs independently verified financial evidence (statement, portal or written confirmation) and the approver's own verification reference. Nothing is retried; a later capture is a new request.
+- A business with no second approver cannot propose (`no_independent_approver`). One live proposal per attempt. Proposals, approvals, rejections and refusals are audited (`payments.capture.resolution_*`) and proposal rows are kept.
+- A provider that cannot confirm (for example BENEFIT until its inquiry is confirmed) can therefore never yield `captured` here: the attempt stays open for the owner.
+
+Known limits: a capture whose provider call and database write are separated by a crash is recovered by reconciliation, not prevented; a partial capture on a gateway provider stays `uncertain` (the provider's captured total is compared with the whole session); BENEFIT cannot be recovered until its inquiry is confirmed; the guard serialises Sedra's own paths and Medusa's through the wrapper, but a capture made by another process that does not run the wrapper (a script that loads the payment module without the HTTP middleware) is protected only by Medusa's own row lock and amount check.
+
 ## Currency
 
 BHD is the default store currency (3 minor digits). The Bahrain region applies 10%

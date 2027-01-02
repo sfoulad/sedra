@@ -2,7 +2,6 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import {
   addShippingMethodToCartWorkflow,
   cancelOrderWorkflow,
-  capturePaymentWorkflow,
   completeCartWorkflow,
   createCartWorkflow,
   createOrderFulfillmentWorkflow,
@@ -17,6 +16,7 @@ import {
   createInventoryLevelsWorkflow,
 } from "@medusajs/medusa/core-flows"
 import { DEVICE_MODULE } from "../../modules/device"
+import { assertNoOpenCapture } from "./payment-capture-guard"
 import { TENANT_MODULE } from "../../modules/tenant"
 import { BUSINESS_MODULE } from "../../modules/business"
 import { invalidateModuleGate } from "./business-modules"
@@ -25,7 +25,7 @@ import { FouladError } from "./errors"
 import { generateSecret, hashSecret, parseToken, safeEqualHex } from "./keys"
 import { TenantScope } from "./scope"
 import { withOrderCreditLock } from "./order-credit-lock"
-import { refundLockKey } from "./refund-lock"
+import { capturePaymentGuarded } from "./payment-capture-guard"
 import { SANDBOX_PROVIDER_ID, ensurePlatformBase } from "./provision"
 import { redactDeep } from "./redact"
 import { assertCanTransact } from "./onboarding/verification"
@@ -186,21 +186,22 @@ export async function confirmVendPayment(container: Container, device: any, vend
 /** Dispensing physically succeeded: fulfill from the machine's location, then capture the payment. */
 export async function confirmDispensed(container: Container, device: any, vendId: string) {
   const first = await vendOf(container, device, vendId)
+  // A second request for the same vend (a retried or doubled dispense report) waits for the first under the order's lock, then sees the vend
+  // as dispensed and gets the same answer: it fulfils nothing and captures nothing again (payment-capture-guard.ts).
+  if (first.status === "dispensed") return { vend_id: first.id, order_id: first.order_id, status: "dispensed" }
   if (first.status !== "paid") throw new FouladError("conflict", `Vend is ${first.status}`)
-  // Capture and cancellation of one vend are mutually exclusive: both run under the order credit lock and re-read the vend status inside it,
-  // so a dispense failure reported at the same moment can never cancel an order whose payment this call captured (or the other way round).
   return withOrderCreditLock(container, device.tenant_id, first.order_id, async () => {
-    const vend = await vendOf(container, device, vendId)
-    if (vend.status !== "paid") throw new FouladError("conflict", `Vend is ${vend.status}`)
-    const query = container.resolve(ContainerRegistrationKeys.QUERY)
-    const { data: [order] } = await query.graph({ entity: "order", fields: ["id", "items.id", "items.quantity", "payment_collections.payments.id"], filters: { id: vend.order_id } })
-    await createOrderFulfillmentWorkflow(container).run({ input: { order_id: order.id, location_id: device.stock_location_id, items: order.items.map((i: any) => ({ id: i.id, quantity: Number(i.quantity) })), created_by: `device:${device.id}` } })
-    for (const p of order.payment_collections?.flatMap((pc: any) => pc.payments ?? []) ?? []) {
-      // Money in under the vend's order lock (joined) plus the payment key, as orders.refund takes them.
-      await withOrderCreditLock(container, device.tenant_id, order.id, () => capturePaymentWorkflow(container).run({ input: { payment_id: p.id, captured_by: `device:${device.id}` } }), { extraKeys: [refundLockKey(p.id)] })
-    }
-    await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispensed" })
-    return { vend_id: vend.id, order_id: order.id, status: "dispensed" }
+  const vend = await vendOf(container, device, vendId)
+  if (vend.status === "dispensed") return { vend_id: vend.id, order_id: vend.order_id, status: "dispensed" }
+  if (vend.status !== "paid") throw new FouladError("conflict", `Vend is ${vend.status}`)
+  const query = container.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: [order] } = await query.graph({ entity: "order", fields: ["id", "items.id", "items.quantity", "payment_collections.payments.id"], filters: { id: vend.order_id } })
+  await createOrderFulfillmentWorkflow(container).run({ input: { order_id: order.id, location_id: device.stock_location_id, items: order.items.map((i: any) => ({ id: i.id, quantity: Number(i.quantity) })), created_by: `device:${device.id}` } })
+  for (const p of order.payment_collections?.flatMap((pc: any) => pc.payments ?? []) ?? []) {
+    await capturePaymentGuarded(container, { paymentId: p.id, capturedBy: `device:${device.id}`, entryPoint: "device_dispense", idempotencyKey: `vend:${vend.id}`, tenantId: device.tenant_id })
+  }
+  await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispensed" })
+  return { vend_id: vend.id, order_id: order.id, status: "dispensed" }
   })
 }
 
@@ -213,6 +214,7 @@ export async function reportDispenseFailure(container: Container, device: any, v
   return withOrderCreditLock(container, device.tenant_id, first.order_id, async () => {
     const vend = await vendOf(container, device, vendId)
     if (vend.status !== "paid") throw new FouladError("conflict", `Vend is ${vend.status}`)
+    await assertNoOpenCapture(container, { orderId: vend.order_id })
     await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "dispense_failed", failure_reason: reason })
     await cancelOrderWorkflow(container).run({ input: { order_id: vend.order_id, canceled_by: `device:${device.id}` } as any })
     await container.resolve(DEVICE_MODULE).updateVendTransactions({ id: vend.id, status: "refunded" })
