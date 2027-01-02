@@ -175,7 +175,7 @@ medusaIntegrationTestRunner({
         } },
         { name: "offline payment reversal", prep: async (tag) => {
           const o = await invoiced(t.a)
-          const rec: any = await recordPayment(ctx(t.a), { target: { type: "order", id: o.id }, amount: 5, method: "cash_in_store", reference: `rev-${tag}`, allow_duplicate: true })
+          const rec: any = await recordPayment(ctx(t.a), { target: { type: "order", id: o.id }, amount: 5, method: "cash_in_store", reference: `rev-${tag}`, idempotency_key: `rev-${tag}`, allow_duplicate: true })
           return { order: o, run: () => reversePayment(ctx(t.a), rec.record.id, "recorded by mistake") }
         } },
         { name: "order cancellation (orders.cancel)", prep: async () => {
