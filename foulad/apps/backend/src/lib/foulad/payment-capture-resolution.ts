@@ -40,7 +40,7 @@ const REFUSALS = {
   no_independent_approver: ["conflict", "A resolution must be approved by a different person, and this business has no one else who can approve it. Give a second person the permission to approve payment resolutions. Nothing was changed.", "يجب أن يعتمد المعالجةَ شخص آخر، ولا يوجد في نشاطك من يستطيع ذلك. امنح شخصًا ثانيًا صلاحية اعتماد معالجة المدفوعات."],
   provider_confirmation_required: ["conflict", "A capture is recorded only when the payment provider confirms it. The provider does not confirm it now. Nothing was changed.", "لا يُسجَّل التحصيل إلا بتأكيد مزود الدفع، وهو لا يؤكده الآن."],
   provider_shows_capture: ["conflict", "The payment provider shows this money as captured, so it cannot be resolved as not captured. Nothing was changed.", "يُظهر مزود الدفع أن المبلغ محصّل، فلا يمكن اعتباره غير محصّل."],
-  capture_recorded: ["conflict", "Sedra has recorded this capture, so it cannot be resolved as not captured. Nothing was changed.", "التحصيل مسجّل في سدرة، فلا يمكن اعتباره غير محصّل."],
+  capture_recorded: ["conflict", "Sedra has recorded this capture, so it cannot be resolved as not captured. Nothing was changed.", "التحصيل مسجّل في سيدرا، فلا يمكن اعتباره غير محصّل."],
   evidence_required: ["conflict", "The provider cannot be asked, so independently verified financial evidence is needed (a statement or portal reference, and the approver's own verification). Nothing was changed.", "تعذّر سؤال المزود، لذا يلزم دليل مالي تم التحقق منه بشكل مستقل."],
 } as const
 export type ResolutionRefusal = keyof typeof REFUSALS
