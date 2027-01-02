@@ -308,6 +308,23 @@ medusaIntegrationTestRunner({
         }
       })
 
+      it(`a full cancellation credit note is stored before a return is confirmed received: the receipt is then recorded without money, ${RUNS} fresh orders`, async () => {
+        for (let k = 0; k < RUNS; k++) {
+          const o = await setup(t.a, `fc_${k}`)
+          const invoice = await posted(t.a, o.id)
+          const rid = await receiveReturn(o, 1)
+          // No receipt is confirmed yet: the cancellation is the full credit note of the invoice (no credit_amount).
+          expect(await emitOrderCancelled(c(), o.id, null, ON)).toMatchObject({ status: "created" })
+          expect((await confirmReturn(rid)).status).toBe(200)
+          await settle(() => emitOrderReturned(c(), o.id, rid, null, ON))
+          const stored = await rows(t.a, o.id)
+          expect(stored.filter((r) => r.type === "order.cancelled" && live(r)).map((r) => r.payload?.credit_amount)).toEqual([undefined])
+          expect(credited(stored, invoice)).toBeLessThanOrEqual(invoice)
+          // The receipt is not dropped: it is recorded without money (skipped), never sent.
+          expect(stored.filter((r) => r.type === "order.returned").every((r) => r.status === "skipped")).toBe(true)
+        }
+      })
+
       /* ------------------------------------------------------------------ deterministic lock probes (skip proof) */
 
       /** Fires `start()` while the order's credit lock is held elsewhere: nothing may complete or be written until the lock is released. */

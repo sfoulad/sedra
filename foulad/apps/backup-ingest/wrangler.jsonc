@@ -7,5 +7,7 @@
   "limits": { "cpu_ms": 200 },
   "observability": { "enabled": true },
   // Secret INGEST_TOKEN is set with `wrangler secret put INGEST_TOKEN` (never committed).
+  // Optional secret FILES_INGEST_TOKEN enables the file backup routes; without it they answer 404.
+  "ratelimits": [{ "name": "FILES_LIMITER", "namespace_id": "4201", "simple": { "limit": 600, "period": 60 } }],
   "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "foulad-os-backups" }]
 }
