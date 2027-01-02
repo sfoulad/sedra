@@ -73,7 +73,8 @@ function view(o: any, currency: string) {
     name_ar: o.data?.name_ar ?? null,
     description: o.type?.description ?? null,
     amount: price ? Number(price.amount) : null,
-    currency_code: currency,
+    // The currency of the amount shown: the business currency, or the fallback price's own currency when the option has no business-currency price.
+    currency_code: price?.currency_code ?? currency,
     enabled,
     pickup,
   }
@@ -97,7 +98,9 @@ async function hidingLeavesCheaper(ctx: any, id: string) {
   if (!me) throw new FouladError("not_found", "Delivery option not found in this business")
   if (!me.enabled || !(Number(me.amount) > 0)) return false
   // Compared with what shoppers can pick: a vending machine's own free option is not a cheaper web choice.
-  return (await listOptions(ctx, undefined, { shopper: true })).some((o) => o.id !== id && o.enabled && Number(o.amount ?? 0) < Number(me.amount))
+  // Amounts are only compared within one currency: an option priced in another currency is never "cheaper".
+  const sameCurrency = (o: { currency_code: string }) => String(o.currency_code).toLowerCase() === String(me.currency_code).toLowerCase()
+  return (await listOptions(ctx, undefined, { shopper: true })).some((o) => o.id !== id && o.enabled && sameCurrency(o) && Number(o.amount ?? 0) < Number(me.amount))
 }
 
 const rulesFor = (enabled: boolean) => [

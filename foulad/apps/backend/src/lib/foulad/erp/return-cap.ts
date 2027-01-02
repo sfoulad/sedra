@@ -19,15 +19,34 @@ async function orderOf(c: any, orderId: string, fields: string[]) {
 }
 
 /**
+ * Is a FULL cancellation credit note of the order stored and bound for the ledger (order.cancelled without credit_amount: it credits the
+ * whole posted invoice)? priorCredits does not return it (it has no amount of its own), so a credit judged against the invoice would
+ * otherwise see nothing credited. The held marker of an uncredited remainder carries no credit and is not one; a cancellation held as
+ * unplaced has no built event (no date) and is not counted either. Same exclusion and `after` rules as priorCredits.
+ */
+async function fullCancellationStored(c: any, tenantId: string, orderId: string, excludeEventId: string | string[], trx?: any, after?: { created_at: Date | string; id: string }): Promise<boolean> {
+  const exclude = [...new Set(Array.isArray(excludeEventId) ? excludeEventId : [excludeEventId])]
+  const afterSql = after ? ` and not (status = 'held' and (created_at, id) > (?::timestamptz, ?))` : ""
+  const { rows } = await (trx ?? pg(c)).raw(
+    `select 1 from foulad_erp_outbox where deleted_at is null and tenant_id = ? and payload->>'order_id' = ? and type = 'order.cancelled'
+        and status not in ('failed_permanent', 'skipped') and coalesce(last_error_reason, '') <> 'cancel_remainder_uncredited'
+        and not jsonb_exists(payload, 'credit_amount') and jsonb_exists(payload, 'date') and event_id not in (${exclude.map(() => "?").join(", ")})${afterSql} limit 1`,
+    [tenantId, orderId, ...exclude, ...(after ? [new Date(after.created_at).toISOString(), after.id] : [])])
+  return rows.length > 0
+}
+
+/**
  * The order's credit position on the invoice's own rounding basis: the posted total, what earlier refunds and returns already credit, and the
  * value of `thisReturn` (null: whatever is left). `trx` and `after` are the release revalidation's (see priorCredits).
  */
 export async function returnCredit(c: any, tenantId: string, orderId: string, thisReturn: { sku: string; qty: number }[] | null, excludeEventId: string | string[], trx?: any, after?: { created_at: Date | string; id: string }): Promise<{ posted: string; credited: string; refunded: string; mine: string }> {
   const { standalone, returns: earlierReturns } = await priorCredits(c, tenantId, orderId, excludeEventId, trx, after)
-  const standaloneRefunded = standalone.reduce((s: string, r: any) => addMoney(s, r.type === "order.cancelled" ? r.payload.credit_amount : r.payload.amount), "0.000")
   const taxOrder = await invoicedOrderOf(c, orderId)
   // One rounding basis: the posted invoice total, against each credit note rounded the same way (returnNoteValue). No tolerance.
   const posted = await invoicedTotalOf(c, tenantId, taxOrder)
+  // A full cancellation credit note (no credit_amount) credits the whole posted invoice: a money-only credit, like a standalone refund.
+  const fullCancel = await fullCancellationStored(c, tenantId, orderId, excludeEventId, trx, after)
+  const standaloneRefunded = standalone.reduce((s: string, r: any) => addMoney(s, r.type === "order.cancelled" ? r.payload.credit_amount : r.payload.amount), fullCancel ? posted : "0.000")
   const returned = sumMoney(earlierReturns.map((r) => returnNoteValue(taxOrder, r)))
   const mine = thisReturn ? returnNoteValue(taxOrder, thisReturn) : compareMoney(posted, returned) > 0 ? subMoney(posted, returned) : "0.000"
   return { posted, credited: sumMoney([standaloneRefunded, returned]), refunded: standaloneRefunded, mine }

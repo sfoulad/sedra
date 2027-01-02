@@ -1,6 +1,7 @@
 import { grantStore } from "./claim"
 import { GRANT_KEY, TOKEN_KEY, TOKEN_LIST_PREFIX } from "./token-format"
 import { countDo, countKvRead, countKvWrite } from "./monitor"
+import { RotationConflict, auditRefresh } from "./refresh-rotation"
 
 /**
  * Workers KV with strongly consistent OAuth grants and tokens. Workers KV caches a read in each location for at least
@@ -47,7 +48,14 @@ export function consistentKv(kv: KVNamespace, nsRaw: DurableObjectNamespace): KV
     },
     async put(key: string, value: any, o?: any) {
       const owner = ownerOf(key)
-      if (owner) await grantStore(ns, owner, { op: "put", key, value: String(value), exp: expiryOf(o) })
+      if (owner) {
+        // The object compares and sets (claim.ts): a refused write never reaches Workers KV.
+        const r = await grantStore(ns, owner, { op: "put", key, value: String(value), exp: expiryOf(o) })
+        if (r?.conflict) {
+          auditRefresh("mcp_refresh_conflict", { connection: owner.split(".")[0], reason: String(r.conflict) })
+          throw new RotationConflict(String(r.conflict), owner.split(".")[0])
+        }
+      }
       countKvWrite(1, !!owner) // anonymous writes (/register, authorization state) never feed the hard stop
       return kv.put(key, value, o)
     },

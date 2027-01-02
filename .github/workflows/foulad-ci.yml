@@ -142,6 +142,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Brand name guard (the Arabic name is written with the owner-approved spelling everywhere; offline)
         run: node --test foulad/tools/guard/brand-name.test.mjs
+      - name: Provider sandbox runner guard and plan mode (offline; never contacts a provider)
+        working-directory: foulad/tools/e2e
+        run: |
+          node --test provider-sandbox/guard.test.mjs provider-sandbox/run.test.mjs
+          node provider-sandbox/run.mjs --mode=plan
       - name: Backup rehearsal safety (local database only, no .env file reaches Medusa)
         run: node --test foulad/tools/backup/rehearse.test.mjs
 

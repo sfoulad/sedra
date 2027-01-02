@@ -2,6 +2,7 @@ import { legacyRegistry } from "./claim"
 import { userIdKind } from "./grant-id"
 import { config, ipHash, tokenCheckEvent, type CheckKind } from "./monitor"
 import { connectionOf, OAUTH_TOKEN } from "./token-format"
+import { refreshGuard } from "./refresh-rotation"
 import type { Env } from "./index"
 
 /**
@@ -109,7 +110,8 @@ export async function tokenEndpointGate(env: Env, request: Request): Promise<Res
   if (typeof credential !== "string" || !credential) return null
   const g = await gate(env, request, credential, "token")
   await logGate(env, request, g)
-  if (g.ok) return null
+  // Refresh tokens: reuse detection and single-use rotation (refresh-rotation.ts), after the structural gate.
+  if (g.ok) return grantType === "refresh_token" ? refreshGuard(env, request, form, credential) : null
   if (g.reason === "throttled") return oauthError(429, "temporarily_unavailable", "Too many requests; try again shortly", { "retry-after": "60" })
   if (!grantType) return new Response("", { status: 200, headers: { "cache-control": "no-store" } })
   // A bare connection id the registry does not list yet (a grant created by an older version during a rollback, not

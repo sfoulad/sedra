@@ -61,3 +61,15 @@ setting the matching gateway variable.
 | `CUSTOMER_APPLE_SERVICES_ID`, `APPLE_TEAM_ID`, `CUSTOMER_APPLE_KEY_ID`, `CUSTOMER_APPLE_PRIVATE_KEY` | Railway (key is secret) | Shopper web sign-in with Apple (return URL `https://api.sedra.one/sedra/customer/auth/apple/callback`, code exchange with a Sign in with Apple key). Recommended: the same Services ID as `APPLE_SERVICES_ID`. Not configured in production. |
 | `FOULAD_DEV_AUTH_SECRET` | Local / CI only | Developer sign-in for tests (at least 32 characters). Updated 2026-11-30: accepted only in local development and tests (#33, #43); production ignores it, and it has been removed from Railway. |
 | `SEDRA_QA_AUTH_SECRET_SHA256` | Railway | Added 2026-11-30 (#43): SHA-256 (64 hex characters) of the QA test credential used for production acceptance. Production stores only the hash; the credential itself is not kept in Railway. Restricted to reserved test identities and test businesses, never a platform administrator. |
+
+## Memory readings in logs and job heartbeats
+
+Observation only; there is nothing to configure. Search the backend logs for the prefix `[sedra-mem]`. Each line is
+`[sedra-mem] <label> rss_mb=<n> heap_used_mb=<n> external_mb=<n>` (numbers only, no data or configuration values):
+
+- `job:<name>:start` and `job:<name>:end` around every job run that writes a `foulad_job_run` row.
+- `backup:before-dump`, `backup:after-dump`, `backup:after-encrypt`, `backup:after-upload` inside the database backup.
+- `signal:SIGTERM` (with `uptime_s=<n>`) when the process receives SIGTERM, logged before Medusa's own graceful shutdown continues.
+
+A successful run also stores `peak_rss_mb` in the job's `details` (the highest rss seen at those points, sampled at phase
+points rather than continuously, so a short spike between points is not captured). Failed runs keep their details unchanged.
