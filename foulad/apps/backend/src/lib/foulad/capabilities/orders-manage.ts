@@ -151,6 +151,7 @@ defineCapability({
   tenantScoped: true,
   // AI assistants may only request a cancellation; a person approves it in the Sedra app.
   humanApproval: true,
+  inputAliases: { cancellation_reason: "reason" },
   input: z.object({ order_id: z.string(), reason: z.string().min(3).max(500) }).strict(),
   preview: async (ctx, i) => {
     await assertScopedOrder(ctx, i.order_id)

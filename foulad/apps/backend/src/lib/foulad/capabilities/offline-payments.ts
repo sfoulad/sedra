@@ -105,6 +105,7 @@ defineCapability({
   title: "Reverse a recorded payment",
   description: "Reverses a payment that was recorded by mistake. The original entry stays; a reversal entry with the reason is added and the balance is outstanding again. Reports exclude reversals from both paid and refunds. People only (default: owners).",
   action: "write", scope: "orders:write", minRole: "viewer", permission: "payments.reverse", tenantScoped: true, humanApproval: true,
+  inputAliases: { reversal_reason: "reason" },
   input: z.object({ record_id: z.string().min(3).max(64), reason: z.string().trim().min(3).max(500) }).strict(),
   preview: async (ctx, i) => ({ will_reverse: i.record_id, reason: i.reason }),
   handler: async (ctx, i) => reversePayment(ctx, i.record_id, i.reason),

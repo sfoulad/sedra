@@ -274,7 +274,7 @@ await check("S5", "bookings: service and staff upsert, availability search, hold
   const bid = idOf(h, "booking.id", "id", "booking_id")
   if (!bid) return "hold requested; no id"
   const cf = outcome(await opS.call("bookings_confirm", { ...T, id: bid, idempotency_key: key() })); track(cf)
-  const cx = outcome(await opS.call("bookings_cancel_request", { ...T, id: bid, reason: "acceptance cleanup", idempotency_key: key() })); track(cx)
+  const cx = outcome(await opS.call("bookings_cancel_request", { ...T, id: bid, cancellation_reason: "acceptance cleanup", idempotency_key: key() })); track(cx)
   return `hold ok; confirm ${cf.pending ? "approval" : cf.applied ? "applied" : "refused"}; cancel request ${cx.pending ? "approval" : cx.applied ? "applied" : "refused"}`
 })
 
@@ -346,7 +346,7 @@ async function financeProposal(name, tool, args) {
   const today = new Date().toISOString().slice(0, 10)
   await financeProposal("payment record", "payments_record", { target: { type: "order", id: orderId }, amount: 1, method: "bank_transfer", reference: "cg-acc" })
   await financeProposal("payment confirm", "payments_confirm", { record_id: "payrec_0000000000000000" })
-  await financeProposal("payment reverse", "payments_reverse", { record_id: "payrec_0000000000000000", reason: "acceptance" })
+  await financeProposal("payment reverse", "payments_reverse", { record_id: "payrec_0000000000000000", reversal_reason: "acceptance" })
   await financeProposal("refund record", "payments_refund_record", { target: { type: "order", id: orderId }, amount: 1, method: "bank_transfer", note: "acceptance" })
   await financeProposal("purchases pay", "finance_purchases_pay", { date: today, purchase_event_id: "purchase_event_0000", amount: "1.000" })
   await financeProposal("VAT close", "finance_vat_close_period", { period_start: "2026-01-01", period_end: "2026-03-31", return_reference: "cg-acc-q1" })

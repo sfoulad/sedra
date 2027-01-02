@@ -10,7 +10,7 @@ import { Actor, hasRole, hasScope, readOnlyCredential, vendorScopeIn } from "./a
 import { tagActAs, actAsBlocksCapability, actAsBlocksDownload } from "./act-as-audit"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { actorFromUser } from "./actor"
-import { CapabilityContext, getCapability, isCapabilityEnabled, type Capability } from "./registry"
+import { CapabilityContext, getCapability, isCapabilityEnabled, resolveInputAliases, type Capability } from "./registry"
 import { redactDeep } from "./redact"
 import { rateLimit } from "./rate-limit"
 import { activeModules, cachedEntitlements, moduleOfCapability } from "./business-modules"
@@ -239,7 +239,11 @@ async function invokeSerialised(container: Container, actor: Actor, req: InvokeR
       }
     }
 
-    const parsed = cap.input.safeParse(req.input ?? {})
+    // A declared alias of an input key (for example cancellation_reason for reason) is renamed to the key first, so the stored
+    // approval input, the idempotency hash and every replay only ever carry the key. The request-level reason is never used here.
+    const resolved = resolveInputAliases(cap, req.input ?? {})
+    if (resolved.conflict) return await fail(new FouladError("invalid_input", `${resolved.conflict} and the field it stands for were both sent with different values`, { reason: "input_alias_conflict", field: resolved.conflict }), "denied")
+    const parsed = cap.input.safeParse(resolved.input)
     if (!parsed.success) {
       // A validator that names a machine-readable reason (params.reason) has it surfaced as details.reason (additive),
       // so clients can map it to a localized message without parsing the validation tree.

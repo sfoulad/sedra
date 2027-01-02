@@ -98,6 +98,7 @@ defineCapability({
   title: "Block, unblock or withdraw consent for a customer",
   description: "Blocks or unblocks a customer of this business (status blocked or active), withdraws their marketing consent (marketing_consent false) or sets which channels this business may use (communication_preferences). A reason code is required to block or withdraw consent. Giving marketing consent is only ever the customer's own action and is refused here (consent_customer_only). Blocking is ENFORCED by Core for this business only: the customer can place no new order, booking, checkout or payment with it (403, details.reason customer_blocked), while history, existing orders, refunds, disputes and support continue, other businesses are unaffected and unblocking restores everything. Marketing consent withdrawal and channel settings are only RECORDED: no sender reads them yet. Channels can only be switched off by staff. A customer who asked for erasure cannot be changed (customer_erased). Private to this business; needs the customers.manage permission (default manager). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Audited with field names and the reason code. Supports dry_run.",
   action: "write", scope: "customers:write", minRole: "manager", permission: "customers.manage", humanApproval: true, tenantScoped: true, returnsUntrustedContent: true,
+  inputAliases: { reason_code: "reason" },
   input: z.object({
     customer_id: z.string().min(3).max(64),
     status: z.enum(["active", "blocked"]).optional(),
@@ -129,6 +130,7 @@ defineCapability({
   title: "Classify a customer",
   description: "Sets whether a customer of this business is retail, business or both, and optionally the company details this business holds for it (company name, CR number, VAT number, billing address, payment terms). The same customer keeps one identity: enabling a retail customer for business use creates no second profile and moves no personal transactions to the company. Details are private to this business. Owners and managers only. Moving to business or both needs a company name. Supports dry_run.",
   action: "write", scope: "customers:write", minRole: "manager", tenantScoped: true, returnsUntrustedContent: true,
+  inputAliases: { classification_reason: "reason" },
   input: z.object({ customer_id: z.string().min(3).max(64), kind: z.enum(CUSTOMER_KINDS).optional(), business: BusinessProfileInput.partial().optional(), reason: z.string().max(200).optional() }).strict()
     .refine((b) => b.kind !== undefined || b.business !== undefined, "send kind or business"),
   preview: async (ctx, i) => { await assertRecordWritable(ctx.container, ctx.tenantId!, i.customer_id); return { will_set_kind: i.kind ?? "unchanged", customer: i.customer_id, business_fields: Object.keys(i.business ?? {}) } },
