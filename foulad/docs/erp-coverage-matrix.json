@@ -1770,21 +1770,21 @@
    "name": "psp_fee.corrected",
    "erp": "implemented",
    "core": {
-    "state": "not_integrated",
-    "reason": "Core has no event builder for provider fee events"
+    "state": "exposed",
+    "via": "erp/psp-fee-emit.ts emitPspFeeDecision (outbox emitter; no route, capability or tool)"
    },
    "apple": {
     "state": "not_integrated",
-    "reason": "Core does not send it"
+    "reason": "No route or capability exposes it yet"
    },
    "mcp": {
     "state": "not_integrated",
-    "reason": "Core does not send the type, so no tool"
+    "reason": "No capability exposes it yet, so no tool"
    },
-   "approval": "not applicable (not integrated)",
+   "approval": "two people: a finance proposer and a different approver; an AI may only propose and is refused on the wire",
    "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
-   "e2e": "None.",
-   "activation": "Not integrated."
+   "e2e": "Unit specs and an integration spec with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Off: SEDRA_ERP_PSP_FEE_EVENTS unset writes nothing; also gated by erp_sync and ledger eligibility."
   },
   {
    "id": "event.psp_fee.hold_resolved",
@@ -1792,21 +1792,21 @@
    "name": "psp_fee.hold_resolved",
    "erp": "implemented",
    "core": {
-    "state": "not_integrated",
-    "reason": "Core has no event builder for provider fee events"
+    "state": "exposed",
+    "via": "erp/psp-fee-emit.ts emitPspFeeDecision (outbox emitter; no route, capability or tool)"
    },
    "apple": {
     "state": "not_integrated",
-    "reason": "Core does not send it"
+    "reason": "No route or capability exposes it yet"
    },
    "mcp": {
     "state": "not_integrated",
-    "reason": "Core does not send the type, so no tool"
+    "reason": "No capability exposes it yet, so no tool"
    },
-   "approval": "not applicable (not integrated)",
+   "approval": "two people: a finance proposer and a different approver; an AI may only propose and is refused on the wire",
    "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
-   "e2e": "None.",
-   "activation": "Not integrated."
+   "e2e": "Unit specs and an integration spec with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Off: SEDRA_ERP_PSP_FEE_EVENTS unset writes nothing; also gated by erp_sync and ledger eligibility."
   },
   {
    "id": "event.psp_fee.receipts_settled",
@@ -1814,21 +1814,21 @@
    "name": "psp_fee.receipts_settled",
    "erp": "implemented",
    "core": {
-    "state": "not_integrated",
-    "reason": "Core has no event builder for provider fee events"
+    "state": "exposed",
+    "via": "erp/psp-fee-emit.ts emitPspFeeDecision (outbox emitter; no route, capability or tool)"
    },
    "apple": {
     "state": "not_integrated",
-    "reason": "Core does not send it"
+    "reason": "No route or capability exposes it yet"
    },
    "mcp": {
     "state": "not_integrated",
-    "reason": "Core does not send the type, so no tool"
+    "reason": "No capability exposes it yet, so no tool"
    },
-   "approval": "not applicable (not integrated)",
+   "approval": "two people: a finance proposer and a different approver; an AI may only propose and is refused on the wire",
    "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
-   "e2e": "None.",
-   "activation": "Not integrated."
+   "e2e": "Unit specs and an integration spec with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Off: SEDRA_ERP_PSP_FEE_EVENTS unset writes nothing; also gated by erp_sync and ledger eligibility."
   },
   {
    "id": "event.psp_fee.returned",
@@ -1836,21 +1836,21 @@
    "name": "psp_fee.returned",
    "erp": "implemented",
    "core": {
-    "state": "not_integrated",
-    "reason": "Core has no event builder for provider fee events"
+    "state": "exposed",
+    "via": "erp/psp-fee-emit.ts emitPspFeeDecision (outbox emitter; no route, capability or tool)"
    },
    "apple": {
     "state": "not_integrated",
-    "reason": "Core does not send it"
+    "reason": "No route or capability exposes it yet"
    },
    "mcp": {
     "state": "not_integrated",
-    "reason": "Core does not send the type, so no tool"
+    "reason": "No capability exposes it yet, so no tool"
    },
-   "approval": "not applicable (not integrated)",
+   "approval": "two people: a finance proposer and a different approver; an AI may only propose and is refused on the wire",
    "deployment": "ERP: unverified for a given deployment (ERP docs disagree on what is deployed). Core: in foulad/main; production state not verified here.",
-   "e2e": "None.",
-   "activation": "Not integrated."
+   "e2e": "Unit specs and an integration spec with an ERP fake; no live-ERP end-to-end verified.",
+   "activation": "Off: SEDRA_ERP_PSP_FEE_EVENTS unset writes nothing; also gated by erp_sync and ledger eligibility."
   },
   {
    "id": "event.purchase.invoiced",
