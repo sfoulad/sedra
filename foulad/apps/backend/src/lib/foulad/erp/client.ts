@@ -263,14 +263,24 @@ const errWord = (m: any) => {
   return ERP_ERRORS.has(e) ? `:${e.replace(/[^a-z]+/g, "_")}` : ""
 }
 
+/** The document name stored for an applied decision that created no accounting document. */
+export const NO_DOCUMENT = "(no document)"
+
 /** Pure classification of a gateway answer to apply_event (status and parsed JSON body, or null). */
 export function classifyResponse(status: number, body: any, retryAfterMs?: number | null): ErpOutcome {
   const m = unwrap(body)
   // Retry-After is read for 429 and 5xx only (the answers that mean "later"), and only adds a field: the reason and the kind never change.
   const ra = status === 429 || status >= 500 ? retryAfterOf(retryAfterMs) : {}
   if (status >= 200 && status < 300) {
-    const doc = m?.ok === true && typeof m?.document === "string" ? m.document.trim() : ""
-    const result = m?.quotation && typeof m.quotation === "object" && !Array.isArray(m.quotation) && JSON.stringify(m.quotation).length <= 32_000 ? (m.quotation as Record<string, unknown>) : undefined
+    let doc = m?.ok === true && typeof m?.document === "string" ? m.document.trim() : ""
+    const plain = (v: any) => v && typeof v === "object" && !Array.isArray(v) && JSON.stringify(v).length <= 32_000 ? (v as Record<string, unknown>) : undefined
+    // The provider fee events that post nothing (a dismissal, receipts recorded as settled) answer 200 with `document: null` and a `result`
+    // that names the decision: that answer IS the acknowledgement (erp-provider-fees.md). A payout or a fee that ERP HOLDS for a person is answered the same
+    // way (`result.settlement` or `result.fee` held): it is acknowledged, and the result is kept so Core knows it is still undecided. Any other document-less answer stays a retry.
+    const noDocument = m?.ok === true && m?.document === null && !!plain(m?.result) && ((m.result as any).outcome === "dismiss" || "receipts_settled" in (m.result as any) || (m.result as any).settlement === "held" || (m.result as any).fee === "held")
+    if (noDocument) doc = NO_DOCUMENT
+    // A provider fee or payout result (e.g. a held payout) is kept on the row for Core's own payout eligibility check; it carries no free text of ERP's.
+    const result = plain(m?.quotation) ?? (m?.ok === true ? plain(m?.result) : undefined)
     return doc && doc.length <= 140 ? { kind: "applied", document: doc, status, duplicate: m?.duplicate === true, ...(result ? { result } : {}) } : { kind: "retryable", reason: "missing_document_name", status }
   }
   // ERP's readiness gate answers 503 with code `migration_not_ready` for every event type. Nothing was posted; it is never a 422.
