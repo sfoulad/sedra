@@ -68,6 +68,7 @@ Every environment variable that switches behaviour. Default = what the code does
 | `SEDRA_CLAUDE_LIVE_CALLS` | Workspace and AI | activation | refused in production (needs owner-approved) | owner (Railway variable, redeploy) | In a production runtime, live Claude calls need the value owner-approved. |
 | `SEDRA_CUSTOMER_AUTH_V2` | Customer authentication | activation | mode on | owner (Railway variable, redeploy) | Customer authentication v2 (ADR 0019): sign-in required, guest checkout prohibited. On by default; 1 or unset = everywhere, qa = test businesses only, anything else = off (development and tests only). |
 | `SEDRA_DISABLE_ERP_AUTO_PROVISION` | Accounting (ERP) | kill switch | real-merchant provisioning off | owner (Railway variable, redeploy) | Always wins over SEDRA_ERP_REAL_MERCHANT_ACTIVATION: no new ledger is started for a real merchant. |
+| `SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP` | Payments | kill switch | ON | owner (Railway variable, redeploy) | Emergency kill switch of the payment capture recovery sweep: wins over SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED, also between two attempts of a running sweep. |
 | `SEDRA_DISABLE_SCHEDULED_JOBS` | Platform | kill switch | never effective in production | owner (Railway variable, redeploy) | Test-only: makes the scheduler's calls a no-op. A production runtime ignores it, so it can never switch the real schedule off. |
 | `SEDRA_ERP_BANK_ALLOCATION` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Allows matching bank statement lines to ledger items (finance.bank.allocate, finance.bank.allocation.correct, finance.bank.allocation.reverse, bank.allocated, bank.allocation_corrected, bank.allocation_reversed) and shows its two reads. Fail closed: unset refuses the three writes, their previews and the emit (409 bank_allocation_disabled) and the reads answer available false. Needs erp_sync on and a ready ledger. Leave off until the ERP engine has the matching Company switch on and the recorded-exchange test (sedra-erp #124) has passed on synthetic businesses. |
 | `SEDRA_ERP_DEPOSIT_PROVIDER` | Accounting (ERP) | activation | off | owner (Railway variable, redeploy) | Fail-closed gate of the advance-contract fields on deposit.received: provider (credimax, benefit, tap; routes the receipt to PSP Clearing in ERP), psp_fee when the gateway exposes it, and the booking order_id. Off: the deposit event is byte-identical to before. Enable only after ERP #125 (booking advances) is deployed and compatibility is verified; an older ERP refuses the unknown fields (422). |
@@ -84,6 +85,7 @@ Every environment variable that switches behaviour. Default = what the code does
 | `SEDRA_LEGACY_CURRENCY_REPORTS_FALLBACK` | Platform | kill switch | on (only false, 0, off or no turns it off) | owner (Railway variable, redeploy) | Temporary. On by default: app builds that do not send X-Sedra-Currency-Reports: grouped get app_update_required for multi-currency sales, payout and comparison reports instead of a single figure. Set to false to turn the older-build handling off (those builds then get the grouped shapes, with null legacy money). Remove with the layer once the minimum supported app build sends the header. |
 | `SEDRA_LIVE_PAYMENTS_ENABLED` | Payments | activation | off | owner (Railway variable, redeploy) | Platform switch for live gateway charges (must be exactly 1). Also needs the business on SEDRA_LIVE_PAYMENTS_BUSINESSES, a valid SEDRA_LIVE_PAYMENT_MAX, platform-admin account activation, BHD only, and a gateway that is verified. |
 | `SEDRA_NATIVE_AI` | Workspace and AI | activation | off | owner (Railway variable, redeploy) | Deploy-level kill switch for native AI; nothing runs unless it is exactly enabled. Also needs the database switch, allow-list, office activation, verified credits and ANTHROPIC_API_KEY. |
+| `SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED` | Payments | activation | off | owner (Railway variable, redeploy) | Runs the payment capture recovery sweep (every 10 minutes; 1/true/on/yes). Off by default. SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP stops it whatever this says. |
 | `SEDRA_PAYOUTS_ENABLED` | Payments | activation | off (only exactly 1 turns it on) | owner (Railway variable, redeploy) | Vendor payout recording (must be exactly 1). Owner decision 2026-11-29: off. |
 | `SEDRA_PHONE_PRODUCTION` | Customer authentication | activation | shopper phone production off | owner (Railway variable, redeploy) | Project-level confirmation that real SMS may be sent (Blaze plan and a real-device test done). Together with the platform setting shopper_phone_sms.sms_enabled and the key lockdown. |
 | `SEDRA_PHONE_VERIFICATION` | Customer authentication | activation | off (only exactly 1 turns it on) | owner (Railway variable, redeploy) | Enables merchant phone verification through Firebase (1). Real SMS also needs SEDRA_PHONE_PRODUCTION and the platform SMS activation. |
@@ -161,7 +163,7 @@ Read from `src/jobs/*.ts`. A production runtime ignores `SEDRA_DISABLE_SCHEDULED
 | `sedra-expire-pending-ai-connections` | `*/5 * * * *` | Always runs. |
 | `sedra-living-office` | `*/5 * * * *` | Kill switch SEDRA_DISABLE_LIVING_OFFICE; per-business activation. |
 | `sedra-living-workforce` | `*/5 * * * *` | Kill switch SEDRA_DISABLE_LIVING_WORKFORCE; each skill runs only after a manager enables it. |
-| `sedra-payment-capture-reconcile` | `*/10 * * * *` | Always runs; reconciles only captures left open after a failure, never contacts a live gateway, never retries blindly. |
+| `sedra-payment-capture-reconcile` | `*/10 * * * *` | Off unless SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED is set (SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP always wins): reconciles only captures left open after a failure, never contacts a live gateway, never retries blindly. |
 | `sedra-qa-isolation-monitor` | `17 2 * * *` | Always runs. |
 | `sedra-verification-expiry` | `0 3 * * *` | Always runs. |
 | `sedra-website-scheduled-publish` | `* * * * *` | Always runs; per-business scheduled publishes. |
@@ -210,11 +212,11 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 7. Capabilities
 
-359 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
+363 capabilities are registered (3 platform-only). Counts by gating module; the per-capability table is [mcp-coverage.md](mcp-coverage.md).
 
 | Module gate | Capabilities | People only | Approval or proposal for AI |
 | --- | --- | --- | --- |
-| (no module gate) | 265 | 30 | 58 |
+| (no module gate) | 269 | 32 | 59 |
 | (platform administration) | 3 | 0 | 1 |
 | commerce.physical | 52 | 1 | 9 |
 | devices.vending | 3 | 0 | 0 |
@@ -1204,7 +1206,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 
 ## 9. Environment variable inventory
 
-189 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
+191 names found by scanning the source. Names classified as not environment variables: `SEDRA_BASE`, `SEDRA_CATEGORY`, `SEDRA_JOINED_TEXT`, `SEDRA_MARKETPLACE_URL`, `SEDRA_POLICY_RESOURCES`, `SEDRA_PRESETS`, `SEDRA_SUPPORT_NAME`, `SEDRA_TAX_PROVIDER_ID`, `SEDRA_THEME_ID`.
 
 | Variable | Area | Kind | Code default | Who can change | Note |
 | --- | --- | --- | --- | --- | --- |
@@ -1311,6 +1313,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SEDRA_DISABLE_ERP_SYNC` | Accounting (ERP) | kill_switch | ON | owner (Railway variable, redeploy) | Emergency kill switch for the Core to ERP financial event outbox and the accounting.* capabilities. |
 | `SEDRA_DISABLE_LIVING_OFFICE` | Workspace and AI | kill_switch | ON | owner (Railway variable, redeploy) | Emergency kill switch for Living Office (office capabilities, commerce-event subscriber, lifecycle job). Served only while the automatic platform build gate passes. |
 | `SEDRA_DISABLE_LIVING_WORKFORCE` | Workspace and AI | kill_switch | ON | owner (Railway variable, redeploy) | Emergency kill switch for the Living Workforce engine. Each skill still runs only after a manager of the business enables it. |
+| `SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP` | Payments | kill_switch | ON | owner (Railway variable, redeploy) | Emergency kill switch of the payment capture recovery sweep: wins over SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED, also between two attempts of a running sweep. |
 | `SEDRA_DISABLE_POLICY_GATE` | Workspace and AI | kill_switch | unset | owner (Railway variable, redeploy) | Emergency kill switch for the business policy enforcement gate (assistants' promotions.create and catalog.prices.bulk_update are no longer checked against active business policies). On by default; the gate acts only where an applicable active policy exists. A single business is switched out by a platform administrator (POST /sedra/app/admin/policy-gate). |
 | `SEDRA_DISABLE_SCHEDULED_JOBS` | Platform | kill_switch | never effective in production | owner (Railway variable, redeploy) | Test-only: makes the scheduler's calls a no-op. A production runtime ignores it, so it can never switch the real schedule off. |
 | `SEDRA_EMAIL_APP_DAILY_BUDGET` | Email | config | unset | owner (Railway variable, redeploy) | Daily app email budget. |
@@ -1353,6 +1356,7 @@ Plans are database rows (versioned, assigned per business) and are not in the co
 | `SEDRA_NATIVE_AI` | Workspace and AI | activation | off | owner (Railway variable, redeploy) | Deploy-level kill switch for native AI; nothing runs unless it is exactly enabled. Also needs the database switch, allow-list, office activation, verified credits and ANTHROPIC_API_KEY. |
 | `SEDRA_OFFICE_HEARTBEAT_TIMEOUT_MIN` | Workspace and AI | config | unset | owner (Railway variable, redeploy) | Office heartbeat timeout in minutes (default 5). |
 | `SEDRA_OWNER_ACTOR_IDS` | Workspace and AI | config | unset | owner (Railway variable, redeploy) | Actor ids allowed to use the owner-only native AI controls. Unset: every owner-only call is refused. |
+| `SEDRA_PAYMENT_CAPTURE_SWEEP_ENABLED` | Payments | activation | off | owner (Railway variable, redeploy) | Runs the payment capture recovery sweep (every 10 minutes; 1/true/on/yes). Off by default. SEDRA_DISABLE_PAYMENT_CAPTURE_SWEEP stops it whatever this says. |
 | `SEDRA_PAYOUTS_ENABLED` | Payments | activation | off (only exactly 1 turns it on) | owner (Railway variable, redeploy) | Vendor payout recording (must be exactly 1). Owner decision 2026-11-29: off. |
 | `SEDRA_PHONE_APP_CHECK` | Customer authentication | config | unset | owner (Railway variable, redeploy) | App Check mode for the phone flow. |
 | `SEDRA_PHONE_PRODUCTION` | Customer authentication | activation | shopper phone production off | owner (Railway variable, redeploy) | Project-level confirmation that real SMS may be sent (Blaze plan and a real-device test done). Together with the platform setting shopper_phone_sms.sms_enabled and the key lockdown. |

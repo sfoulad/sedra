@@ -146,6 +146,8 @@ export const CAPABILITY_EXEMPT: Record<string, string> = {
   "participation.apply": "Joining a marketplace is a commercial commitment made by the owner in the Sedra app.",
   "participation.leave": "Leaving a marketplace ends a commercial relationship; done by the owner in the Sedra app.",
   "payments.records.attach": EX.receipt,
+  "payments.capture_resolutions.approve": "Deciding an uncertain capture takes a second signed-in person; AI assistants can only propose (payments.capture_resolutions.propose).",
+  "payments.capture_resolutions.reject": "Deciding an uncertain capture is a person's judgement; AI assistants can only propose (payments.capture_resolutions.propose).",
   "bookings.cancel": "AI assistants use bookings.cancel_request, which needs a person's approval.",
   "bookings.payment.record": "AI assistants propose payments with payments.record, which a person approves.",
   "office.assignments.create": "Starting Sedra's own AI work spends the business's AI credits; a manager or owner starts it in the Sedra app. Assistants plan work with memory.assignments.save.",

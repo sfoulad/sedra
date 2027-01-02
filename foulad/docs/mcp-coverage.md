@@ -8,7 +8,7 @@ Generated from the capability registry by `npx medusa exec ./src/scripts/mcp-mat
 - **MCP** (for a credential holding the capability's scope and role; an OAuth connection may hold less, see the classification below): `yes` = tool available to AI assistants; `approval` = the call creates an approval request; `proposal` = money action, approved and executed as the approving person; `no (exempt)` = people only (reason given); `no (people only)` = needs a people permission that assistants never hold, so it is not offered to them (a call is refused with 403 missing_permission).
 - Platform administration capabilities are never offered to merchant AI and are not listed.
 
-Totals (for any AI credential that holds the capability's scope and role, for example a custom credential; the reconciliation and classification below apply an OAuth Assistant or Read only connection, which never holds `payments:sensitive` and is capped at manager): 356 merchant capabilities; 311 available to AI (70 only as approvals or proposals); 45 people only.
+Totals (for any AI credential that holds the capability's scope and role, for example a custom credential; the reconciliation and classification below apply an OAuth Assistant or Read only connection, which never holds `payments:sensitive` and is capped at manager): 360 merchant capabilities; 313 available to AI (71 only as approvals or proposals); 47 people only.
 
 ## Reconciliation: what an AI connection can use
 
@@ -16,18 +16,18 @@ Computed from the same code the Core capability catalog and the MCP gateway use 
 
 | Step | Assistant (manager) | Read only (viewer) | Rule |
 | --- | --- | --- | --- |
-| Registered capabilities | 359 | 359 | `defineCapability` |
-| Release flag on | 359 | 359 | `registry.ts` isCapabilityEnabled |
-| Offered (not platform-only) | 356 | 356 | `merchant-only.ts` offeredTo |
-| Usable by the connection | 306 | 113 | `merchant-only.ts` usableBy |
-| of which approval or proposal only | 63 | 0 | `registry.ts` requires_approval |
-| Not usable | 50 | 243 | classified in the table below |
+| Registered capabilities | 363 | 363 | `defineCapability` |
+| Release flag on | 363 | 363 | `registry.ts` isCapabilityEnabled |
+| Offered (not platform-only) | 360 | 360 | `merchant-only.ts` offeredTo |
+| Usable by the connection | 308 | 113 | `merchant-only.ts` usableBy |
+| of which approval or proposal only | 64 | 0 | `registry.ts` requires_approval |
+| Not usable | 52 | 247 | classified in the table below |
 | Gateway session tools (not capabilities) | 2 | 2 | `mcp-gateway/src/index.ts` GATEWAY_TOOLS |
-| Exposed MCP tools | 308 | 115 | usable capabilities + session tools |
+| Exposed MCP tools | 310 | 115 | usable capabilities + session tools |
 
 Listed but always refused (kept only because they are in the published tool baseline, so hiding them is a breaking change and an owner decision): `customers.notes.update`. They are counted as usable and exposed above, and classified as intentionally prohibited below.
 
-Not usable by an Assistant connection, by class: intentionally human-only 34; platform-only 0; missing permission (role or scope) 16; subscription restriction 0; feature disabled 0; genuine MCP implementation gap 0. Business module, plan and entitlement checks run per business at call time, so a listed tool can still be refused for a business that lacks the module or plan (`pipeline.ts`).
+Not usable by an Assistant connection, by class: intentionally human-only 36; platform-only 0; missing permission (role or scope) 16; subscription restriction 0; feature disabled 0; genuine MCP implementation gap 0. Business module, plan and entitlement checks run per business at call time, so a listed tool can still be refused for a business that lacks the module or plan (`pipeline.ts`).
 
 ## Classification of every merchant capability (owner classes)
 
@@ -35,12 +35,12 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 
 | Class | Assistant | Read only |
 | --- | --- | --- |
-| Read-only | 151 | 113 |
+| Read-only | 152 | 113 |
 | Direct execution permitted | 91 | 0 |
-| Human approval required | 58 | 0 |
+| Human approval required | 59 | 0 |
 | Available but currently disabled | 5 | 0 |
 | Missing implementation | 0 | 0 |
-| Intentionally prohibited | 51 | 243 |
+| Intentionally prohibited | 53 | 247 |
 
 | Domain | Fully supported | Read-only | Direct | Approval | Disabled | Missing | Prohibited |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -70,7 +70,7 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | operations | yes | 3 | 0 | 0 | 0 | 0 | 0 |
 | orders | no | 5 | 9 | 2 | 0 | 0 | 2 |
 | participation | no | 3 | 2 | 0 | 0 | 0 | 2 |
-| payments | no | 4 | 0 | 8 | 0 | 0 | 1 |
+| payments | no | 5 | 0 | 9 | 0 | 0 | 3 |
 | platform | yes | 2 | 0 | 0 | 0 | 0 | 0 |
 | promotions | yes | 2 | 3 | 1 | 0 | 0 | 0 |
 | reports | yes | 7 | 0 | 0 | 0 | 0 | 0 |
@@ -350,6 +350,10 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | `participation.listings.unpublish` | Direct execution permitted | Intentionally prohibited | - |
 | `participation.marketplaces.list` | Read-only | Read-only | - |
 | `payments.accounts.list` | Read-only | Intentionally prohibited | - |
+| `payments.capture_resolutions.approve` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Deciding an uncertain capture takes a second signed-in person; AI assistants can only propose (payments.capture_resolutions.propose). |
+| `payments.capture_resolutions.list` | Read-only | Intentionally prohibited | - |
+| `payments.capture_resolutions.propose` | Human approval required | Intentionally prohibited | - |
+| `payments.capture_resolutions.reject` | Intentionally prohibited | Intentionally prohibited | registry.humanOnly (pipeline.ts reserved for signed-in humans; merchant-only.ts usableBy); Deciding an uncertain capture is a person's judgement; AI assistants can only propose (payments.capture_resolutions.propose). |
 | `payments.confirm` | Human approval required | Intentionally prohibited | - |
 | `payments.offline_methods.get` | Read-only | Read-only | - |
 | `payments.offline_methods.set` | Human approval required | Intentionally prohibited | - |
@@ -709,6 +713,10 @@ One class per capability and connection (`lib/foulad/mcp-reconcile.ts` classifyC
 | participation | `participation.listings.unpublish` | yes (`POST marketplace/listings/[id]/unpublish`) | yes | yes | manager | dry_run + idempotency | - | - |
 | participation | `participation.marketplaces.list` | yes (invoke) | yes | yes | viewer | - | - | merchant-ai |
 | payments | `payments.accounts.list` | yes (`GET payments/accounts`, `GET payments/accounts/[id]/events`) | yes | yes | manager | - | - | gateways-sandbox, payments |
+| payments | `payments.capture_resolutions.approve` | yes (invoke) | yes | no (exempt) | viewer + payments.capture_resolve_approve (default owner) | dry_run + idempotency | Deciding an uncertain capture takes a second signed-in person; AI assistants can only propose (payments.capture_resolutions.propose). | http:payment-capture-owner-rules |
+| payments | `payments.capture_resolutions.list` | yes (invoke) | yes | yes | manager | - | - | http:payment-capture-owner-rules |
+| payments | `payments.capture_resolutions.propose` | yes (invoke) | yes | proposal | viewer + payments.capture_resolve_propose (default manager) | AI: approval, runs as the approving person | - | http:payment-capture-owner-rules |
+| payments | `payments.capture_resolutions.reject` | yes (invoke) | yes | no (exempt) | viewer | dry_run + idempotency | Deciding an uncertain capture is a person's judgement; AI assistants can only propose (payments.capture_resolutions.propose). | http:payment-capture-owner-rules |
 | payments | `payments.confirm` | yes (invoke) | yes | proposal | viewer + payments.confirm (default manager) | AI: approval, runs as the approving person | - | offline-payments, http:self-permissions |
 | payments | `payments.offline_methods.get` | yes (`GET payments/offline-methods`) | yes | yes | viewer | - | - | merchant-ai |
 | payments | `payments.offline_methods.set` | yes (`POST payments/offline-methods`) | yes | proposal | manager | AI: approval, runs as the approving person | - | merchant-ai, offline-payments, http:approval-decision-audit, http:qa-approvals-isolation, http:returns-finance-analytics, http:sales-summary-returns |

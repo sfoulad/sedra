@@ -106,8 +106,7 @@ export async function withRefundLock<T>(container: any, key: string | string[], 
       // This transaction does nothing but hold the lock while `fn` works on other connections, so to Postgres it is idle for as long as `fn`
       // runs. A server-side `idle_in_transaction_session_timeout` would end it and release the lock in the middle of the protected work: it is
       // switched off for this transaction only. A process that dies still releases the lock (its connection closes).
-      await trx.raw("select set_config('idle_in_transaction_session_timeout', '0', true)")
-      await trx.raw("select set_config('lock_timeout', ?, true)", [`${left}ms`])
+      await trx.raw("select set_config('lock_timeout', ?, true), set_config('idle_in_transaction_session_timeout', '0', true)", [`${left}ms`])
       try {
         for (const k of keys) await trx.raw("select pg_advisory_xact_lock(hashtextextended(?, 0))", [k])
       } catch (e: any) {

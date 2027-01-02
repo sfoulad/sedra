@@ -94,6 +94,7 @@ const APPROVAL_CLASSES = {
     memory.settings.set
     orders.cancel
     orders.customer_requests.decide
+    payments.capture_resolutions.propose
     payments.confirm
     payments.offline_methods.set
     payments.paid_session.complete
