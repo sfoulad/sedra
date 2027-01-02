@@ -1,5 +1,6 @@
 import { spawn } from "child_process"
 import crypto from "crypto"
+import { createMemTracker, type MemTracker } from "./memory-observation"
 
 /**
  * Logical, encrypted database backup (Railway volume backups require Pro).
@@ -47,10 +48,13 @@ export function decrypt(file: Buffer, keyB64: string) {
   return Buffer.concat([d.update(file.subarray(17, file.length - 16)), d.final()])
 }
 
-export async function runBackup() {
+export async function runBackup(mem: MemTracker = createMemTracker("backup")) {
   const started = Date.now()
+  mem.sample("before-dump")
   const plain = await dump(process.env.DATABASE_URL!)
+  mem.sample("after-dump")
   const sealed = encrypt(plain, process.env.BACKUP_ENCRYPTION_KEY!)
+  mem.sample("after-encrypt")
   const name = `foulad-os-${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}.dump.enc`
   const sha256 = crypto.createHash("sha256").update(sealed).digest("hex")
   const res = await fetch(`${process.env.BACKUP_INGEST_URL!.replace(/\/$/, "")}/v1/backups/${name}`, {
@@ -59,5 +63,6 @@ export async function runBackup() {
     body: sealed,
   })
   if (!res.ok) throw new Error(`Backup upload failed: HTTP ${res.status} ${await res.text()}`)
+  mem.sample("after-upload")
   return { name, dump_bytes: plain.length, encrypted_bytes: sealed.length, sha256, duration_ms: Date.now() - started }
 }
