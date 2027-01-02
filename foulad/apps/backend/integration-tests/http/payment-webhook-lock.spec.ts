@@ -80,18 +80,31 @@ medusaIntegrationTestRunner({
 
       const open: Array<() => Promise<void>> = []
       afterEach(async () => { for (const r of open.splice(0)) await r() })
-      const holdKeys = async (tenantId: string, orderIds: string[], extraKeys: string[] = []) => {
+      /**
+       * `longLived`: the holder runs on a transaction of its own in which the test runner's idle_in_transaction_session_timeout
+       * (20 s, set by the Medusa test runner on every pooled connection) is switched off, because a holder that is idle for
+       * the whole re-emit schedule (5 deliveries x the 4 s lock wait) would otherwise be ended by the server and free the lock
+       * mid-test. The lock keys and the helper are the production ones (the caller-transaction branch of withOrderCreditLock).
+       */
+      const holdKeys = async (tenantId: string, orderIds: string[], extraKeys: string[] = [], longLived = false) => {
         let release!: () => void
         const gate = new Promise<void>((r) => { release = r })
         let acquired = false
-        const done = withOrderCreditLock(c(), tenantId, orderIds, async () => { acquired = true; await gate }, { extraKeys, waitMs: 20000 })
+        const body = async () => { acquired = true; await gate }
+        const opts = { extraKeys, waitMs: 20000 }
+        const done: Promise<unknown> = longLived
+          ? pg().transaction(async (trx: any) => {
+              await trx.raw("set local idle_in_transaction_session_timeout = 0")
+              await withOrderCreditLock(trx, tenantId, orderIds, body, opts)
+            })
+          : withOrderCreditLock(c(), tenantId, orderIds, body, opts)
         for (let i = 0; i < 100 && !acquired; i++) await sleep(50)
         const rel = async () => { release(); await done.catch(() => {}) }
         open.push(rel)
         expect(acquired).toBe(true)
         return { release: rel }
       }
-      const hold = (tenant: any, orderId: string, extraKeys: string[] = []) => holdKeys(tenant.tenant.id, [orderId], extraKeys)
+      const hold = (tenant: any, orderId: string, extraKeys: string[] = [], longLived = false) => holdKeys(tenant.tenant.id, [orderId], extraKeys, longLived)
 
       beforeAll(async () => {
         setRootContainer(c())
@@ -202,7 +215,7 @@ medusaIntegrationTestRunner({
         const logger: any = c().resolve("logger")
         const errSpy = jest.spyOn(logger, "error").mockImplementation(((m: any) => { errors.push(String(m)) }) as any)
         open.push(async () => { errSpy.mockRestore() })
-        const h = await hold(t.a, o.id)
+        const h = await hold(t.a, o.id, [], true)
         expect((await settle(deliver(w))).ok).toBe(true)
         for (let i = 1; i <= 5; i++) {
           expect(emitted).toHaveLength(i)

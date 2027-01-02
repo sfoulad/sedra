@@ -13,8 +13,9 @@ const fmt = (n: number, cur: string) => `${n.toFixed(currencyDecimals(cur))} ${c
  * appears only when every priced option costs 0; when some are free and some are not, the text says a free option
  * exists.
  */
-export function deliveryFeature(delivery: { amount?: number | null }[], cur: string, numerals: Numerals = "latin") {
-  const priced = delivery.map((d) => d.amount).filter((a): a is number => typeof a === "number" && Number.isFinite(a))
+export function deliveryFeature(delivery: { amount?: number | null; currency_code?: string | null }[], cur: string, numerals: Numerals = "latin") {
+  // Amounts in another currency are never mixed into the "from" price.
+  const priced = delivery.filter((d) => !d.currency_code || d.currency_code.toLowerCase() === cur.toLowerCase()).map((d) => d.amount).filter((a): a is number => typeof a === "number" && Number.isFinite(a))
   const title = { en: "Home delivery", ar: "توصيل للمنازل" }
   if (!priced.length) return { icon: "delivery", title, text: { en: "Delivery to your address", ar: "التوصيل إلى عنوانك" } }
   const min = Math.min(...priced)

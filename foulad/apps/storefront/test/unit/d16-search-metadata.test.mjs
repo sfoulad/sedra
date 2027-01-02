@@ -244,6 +244,17 @@ test("Product JSON-LD on all 60 products: parses, no null or empty field, price,
   }
 })
 
+test("Product JSON-LD shipping rate: a cheaper option in another currency is never ranked against the business currency", async () => {
+  const sf = await store()
+  sf.backend.delivery = [
+    { id: "so_usd", kind: "delivery", name: "Abroad", amount: 0.2, currency_code: "usd", pickup: null },
+    { id: "so_bhd", kind: "delivery", name: "Standard", amount: 1, currency_code: "bhd", pickup: null },
+  ]
+  const r = await sf.get("/products/item-00")
+  const prod = ldOf(r.html).find((x) => x["@type"] === "Product")
+  assert.deepEqual([prod.offers[0].shippingDetails.shippingRate.currency, prod.offers[0].shippingDetails.shippingRate.value], ["BHD", 1])
+})
+
 test("a product without a SKU or photo has no sku and no image field, never null", async () => {
   const sf = await store()
   const p = product("bare", 3, 2, { thumbnail: null })

@@ -11,7 +11,7 @@ export const POST = async (req: AuthenticatedMedusaRequest, res: MedusaResponse)
     requirePlatformAdmin(await adminActor(req))
     if (!backupConfigured()) throw new FouladError("conflict", "Backups are not configured")
     let result: any
-    await withHeartbeat(req.scope, "database-backup", async () => (result = await runBackup()))
+    await withHeartbeat(req.scope, "database-backup", async (mem) => (result = await runBackup(mem)))
     res.json(result)
   } catch (e) {
     sendError(res, e)
