@@ -77,6 +77,12 @@ function makeWorld() {
       Object.assign(r, { status: "pending", attempts: 0, next_attempt_at: now, last_error_reason: null, meta: JSON.parse(meta) })   // never the payload
       return { rows: [{ event_id: r.event_id }] }
     }
+    if (sql.includes("jsonb_exists(payload, 'date')")) {   // return-cap: a stored FULL cancellation credit note (no credit_amount, built event with a date)
+      const after = afterOf(sql, a)
+      const [t, orderId, ...exclude] = after ? a.slice(0, -2) : a
+      return { rows: rows.filter((r) => r.tenant_id === t && r.payload?.order_id === orderId && r.type === "order.cancelled" && !["failed_permanent", "skipped"].includes(r.status) && r.last_error_reason !== "cancel_remainder_uncredited"
+        && r.payload.credit_amount === undefined && r.payload.date !== undefined && !exclude.includes(r.event_id) && !laterHeld(r, after)).map(() => ({ "?column?": 1 })) }
+    }
     if (sql.includes("payload->>'order_id' = ?") && sql.includes("order.returned")) {   // priorCredits
       const after = afterOf(sql, a)
       const [t, orderId, ...exclude] = after ? a.slice(0, -2) : a
