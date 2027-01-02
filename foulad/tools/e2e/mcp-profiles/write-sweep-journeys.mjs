@@ -25,7 +25,7 @@ export const JOURNEYS = [
   J("delivery.options.update", (f) => ({ id: f.delivery_option, name: "QA delivery renamed" })),
   J("locations.address.set", (f) => ({ location_id: f.location, address: { country_code: "BH", block: "428", road: "2825", building: "100", location: { lat: 26.235, lng: 50.54, source: "pin", confirmed: true } } })),
   J("devices.config.update", () => ({ device_id: "dev_synthetic_missing", maintenance_mode: true })),
-  J("marketplace.vendors.set_status", () => ({ vendor_id: "ven_synthetic_missing", status: "suspended" })),
+  J("marketplace.vendors.set_status", () => ({ vendor_id: "ven_synthetic_missing", status: "suspended", status_reason: "QA suspension" })),
   J("participation.listings.submit", (f) => ({ participation_id: "par_synthetic_missing", kind: "product", item_id: f.product })),
   J("participation.listings.unpublish", () => ({ listing_id: "lst_synthetic_missing" })),
 
@@ -39,15 +39,15 @@ export const JOURNEYS = [
   J("orders.shipment.create", (f) => ({ order_id: f.order, fulfillment_id: "ful_synthetic_missing" })),
   J("orders.delivery.mark_delivered", (f) => ({ order_id: f.order, fulfillment_id: "ful_synthetic_missing" })),
   J("orders.customer_requests.update", (f) => ({ order_id: f.order, request_id: "req_synthetic_missing", status: "in_review" })),
-  J("orders.customer_requests.decide", (f) => ({ order_id: f.order, request_id: "req_synthetic_missing", decision: "decline", reason: "QA" })),
-  J("orders.cancel", (f) => ({ order_id: f.order_to_cancel, reason: "QA cancellation" })),
+  J("orders.customer_requests.decide", (f) => ({ order_id: f.order, request_id: "creq_syntheticmissing", decision: "decline", decision_reason: "QA decision" })),
+  J("orders.cancel", (f) => ({ order_id: f.order_to_cancel, cancellation_reason: "QA cancellation" })),
 
   /* customers */
   J("customers.business.create", () => ({ business: { company_name: `QA Co ${rid()}` } })),
   J("customers.notes.update", (f) => ({ customer_id: f.customer, notes: "QA" })),
-  J("customers.kind.set", (f) => ({ customer_id: f.customer, kind: "both" })),
+  J("customers.kind.set", (f) => ({ customer_id: f.customer, kind: "both", classification_reason: "QA classification" })),
   J("customers.contact.update", (f) => ({ customer_id: f.customer, first_name: "QA" })),
-  J("customers.relationship.set", (f) => ({ customer_id: f.customer, status: "blocked", reason: "abuse" })),
+  J("customers.relationship.set", (f) => ({ customer_id: f.customer, status: "blocked", reason_code: "abuse" })),
 
   /* bookings */
   J("bookings.locations.upsert", () => ({ name: `QA site ${rid()}` })),
@@ -55,7 +55,7 @@ export const JOURNEYS = [
   J("bookings.staff.upsert", (f) => ({ display_name: `QA staff ${rid()}`, location_ids: [f.booking_location] })),
   J("bookings.resources.upsert", (f) => ({ location_id: f.booking_location, name: "QA chair", type: "chair" })),
   J("bookings.schedule.set", (f) => ({ owner_type: "location", owner_id: f.booking_location, hours: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_time: "00:00", end_time: "23:00" })) })),
-  J("bookings.exceptions.add", (f) => ({ owner_type: "location", owner_id: f.booking_location, kind: "holiday", starts_at: iso(40), ends_at: iso(41) })),
+  J("bookings.exceptions.add", (f) => ({ owner_type: "location", owner_id: f.booking_location, kind: "holiday", starts_at: iso(40), ends_at: iso(41), exception_reason: "QA holiday" })),
   J("bookings.exceptions.remove", (f, m) => ({ id: m["bookings.exceptions.add"]?.id ?? "exc_synthetic_missing" })),
   J("bookings.hold", (f) => ({ service_id: f.booking_service, location_id: f.booking_location, staff_id: f.booking_staff, starts_at: f.hold_slot, customer_id: f.customer })),
   // The hold just made by this connection, so a long run never confirms an expired one.
@@ -68,7 +68,7 @@ export const JOURNEYS = [
   J("bookings.assign", (f) => ({ id: f.booking, staff_id: f.booking_staff })),
   J("bookings.reschedule", (f) => ({ id: f.booking, starts_at: f.hold_slot.replace("T20:", "T21:") })),
   J("bookings.no_show", (f) => ({ id: f.booking })),
-  J("bookings.cancel_request", (f) => ({ id: f.booking, reason: "QA" })),
+  J("bookings.cancel_request", (f) => ({ id: f.booking, cancellation_reason: "QA cancellation" })),
 
   /* website, marketing, media */
   J("website.update_draft", () => ({ patch: { name: { en: "QA site", ar: "موقع تجريبي" } } })),
@@ -106,13 +106,13 @@ export const JOURNEYS = [
   J("campaigns.preview_link", (f, m) => ({ id: m["campaigns.create"]?.id ?? "cmp_synthetic_missing" })),
   J("campaigns.schedule", (f, m) => ({ id: m["campaigns.create"]?.id ?? "cmp_synthetic_missing", if_revision: m["campaigns.update"]?.revision ?? 2 })),
   J("campaigns.retry", (f, m) => ({ id: m["campaigns.create"]?.id ?? "cmp_synthetic_missing" })),
-  J("campaigns.cancel", (f, m) => ({ id: m["campaigns.create"]?.id ?? "cmp_synthetic_missing", reason: "QA" })),
+  J("campaigns.cancel", (f, m) => ({ id: m["campaigns.create"]?.id ?? "cmp_synthetic_missing", cancellation_reason: "QA cancellation" })),
   J("campaigns.opportunities.convert", () => ({ id: "opp_synthetic_missing" })),
 
   /* money: every one of these must end as a proposal or be refused, never recorded */
   J("payments.record", (f) => ({ target: target(f), amount: 1, method: "cash_on_delivery" })),
   J("payments.confirm", () => ({ record_id: "rec_synthetic_missing" })),
-  J("payments.reverse", () => ({ record_id: "rec_synthetic_missing", reason: "QA" })),
+  J("payments.reverse", () => ({ record_id: "rec_synthetic_missing", reversal_reason: "QA reversal" })),
   J("payments.refund_record", (f) => ({ target: target(f), amount: 1, method: "cash_on_delivery", note: "QA" })),
   J("payments.refund_record_external", (f) => ({ order_id: f.order, provider: "tap", provider_refund_reference: "QA-REF-1", amount: 1, currency_code: "bhd", confirmation_note: "QA synthetic confirmation" })),
   J("payments.refund_external_confirm", () => ({ record_id: "rec_synthetic_missing", confirmation_note: "QA synthetic confirmation" })),
@@ -122,12 +122,12 @@ export const JOURNEYS = [
 
   /* finance */
   J("finance.expenses.create", () => ({ date: today, amount: 2, category: "rent", payment_method: "cash" })),
-  J("finance.expenses.update", (f) => ({ id: f.expense, amount: 4, if_revision: 1, reason: "QA correction" })),
-  J("finance.expenses.delete", (f) => ({ id: f.expense, reason: "QA" })),
+  J("finance.expenses.update", (f) => ({ id: f.expense, amount: 4, if_revision: 1, correction_reason: "QA correction" })),
+  J("finance.expenses.delete", (f) => ({ id: f.expense, deletion_reason: "QA deletion" })),
   J("finance.purchases.suppliers.upsert", () => ({ supplier_id: "QA-SUP-1", name_en: "QA Supplier" })),
   J("finance.purchases.invoice", () => ({ date: today, supplier_id: "QA-SUP-1", bill_no: "QA-1", lines: [{ sku, qty: 1, price: 1 }] })),
   J("finance.purchases.pay", () => ({ date: today, purchase_event_id: "evt_synthetic_missing", amount: 1 })),
-  J("finance.purchases.return", () => ({ date: today, purchase_event_id: "evt_synthetic_missing", lines: [{ sku, qty: 1 }] })),
+  J("finance.purchases.return", () => ({ date: today, purchase_event_id: "evt_synthetic_missing", lines: [{ sku, qty: 1 }], return_reason: "QA return" })),
   J("finance.purchases.refund", () => ({ date: today, purchase_return_event_id: "evt_synthetic_missing", amount: 1 })),
   J("finance.purchases.advance", () => ({ date: today, supplier_id: "QA-SUP-1", amount: 1 })),
   J("finance.purchases.advance_allocate", () => ({ date: today, advance_event_id: "evt_synthetic_missing", purchase_event_id: "evt_synthetic_missing2", amount: 1 })),
@@ -142,8 +142,8 @@ export const JOURNEYS = [
   J("finance.bank_accounts.upsert", () => ({ code: "QA", account_name: "QA account", bank_name: "QA bank" })),
   J("finance.bank_statements.import", () => ({ bank_account_code: "QA", lines: [{ date: today, description: "QA", deposit: "1.000" }] })),
   J("finance.bank.allocate", () => ({ line_id: "line_synthetic_missing", items: [{ event_id: "evt_synthetic_missing", amount: "1.000" }] })),
-  J("finance.bank.allocation.correct", () => ({ allocation_id: "alc_synthetic_missing", items: [{ event_id: "evt_synthetic_missing", amount: "1.000" }], reason: "QA" })),
-  J("finance.bank.allocation.reverse", () => ({ allocation_id: "alc_synthetic_missing", reason: "QA" })),
+  J("finance.bank.allocation.correct", () => ({ allocation_id: "alc_0123456789abcdef01234567", items: [{ event_id: "evt_synthetic_missing", amount: "1.000" }], correction_reason: "QA correction" })),
+  J("finance.bank.allocation.reverse", () => ({ allocation_id: "alc_0123456789abcdef01234567", reversal_reason: "QA reversal" })),
   J("finance.vat.close_period", () => ({ period_start: day(-120), period_end: day(-31), return_reference: "QA-VAT-1" })),
   J("finance.vat.record_payment", () => ({ date: today, direction: "pay", amount: 1, period_start: day(-120), period_end: day(-31), return_reference: "QA-VAT-1" })),
   J("finance.opening_receivables.import", () => ({ dry_run: false })),
@@ -151,7 +151,7 @@ export const JOURNEYS = [
   J("finance.budgets.set", () => ({ category: "rent", year: 2027, amount: 100 })),
   J("finance.quotations.save", () => ({ customer_name: "QA Co", valid_until: day(20), lines: [{ description: "QA", qty: 1, price: 1 }] })),
   J("finance.quotations.send", (f) => ({ id: f.quotation })),
-  J("finance.quotations.lost", (f) => ({ id: f.quotation })),
+  J("finance.quotations.lost", (f) => ({ id: f.quotation, lost_reason: "QA lost" })),
   J("finance.quotations.convert", (f) => ({ id: f.quotation, order_id: f.order })),
   J("accounting.setup_configure", () => ({ books_start_date: today })),
   J("accounting.opening_balances.capture", () => ({ as_of: today, lines: [{ kind: "cash", reference: "QA", amount: "1.000" }] })),
@@ -164,7 +164,7 @@ export const JOURNEYS = [
   /* shared business memory and office */
   J("memory.entries.write", () => ({ title: "QA fact", body: "Synthetic." })),
   J("memory.entries.confirm", (f, m) => ({ id: m["memory.entries.write"]?.entry?.id ?? m["memory.entries.write"]?.id ?? "mem_synthetic_missing" })),
-  J("memory.entries.archive", (f, m) => ({ id: m["memory.entries.write"]?.entry?.id ?? m["memory.entries.write"]?.id ?? "mem_synthetic_missing", if_version: 1, reason: "QA" })),
+  J("memory.entries.archive", (f, m) => ({ id: m["memory.entries.write"]?.entry?.id ?? m["memory.entries.write"]?.id ?? "mem_synthetic_missing", if_version: 1, archive_reason: "QA archive" })),
   J("memory.objectives.save", () => ({ title: "QA objective", kpi: "orders_count", target_value: 5, due_date: day(30) })),
   J("memory.objectives.set_status", (f, m) => ({ id: m["memory.objectives.save"]?.objective?.id ?? m["memory.objectives.save"]?.id ?? "obj_synthetic_missing", status: "abandoned" })),
   J("memory.decisions.propose", () => ({ title: "QA decision", statement: "Synthetic." })),

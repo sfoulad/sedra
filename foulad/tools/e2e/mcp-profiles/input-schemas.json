@@ -15,6 +15,7 @@
     "additionalProperties": {}
    },
    "reason": {
+    "description": "Why the proposal was revised. Shown to the person who decides the revised proposal; it is the request reason, not a field of the corrected input.",
     "type": "string",
     "maxLength": 500
    }

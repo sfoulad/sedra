@@ -54,7 +54,10 @@ export function makeStub(snapshot, profilesJson, { run = "stubrun" } = {}) {
     if (why) return fail("forbidden", why.detail, "x")
     const t = args.tenant
     if (t !== p.handle && t !== p.tenant_id) return fail("tenant_forbidden", `Not authorized for business "${t}"`, "x")
-    const { tenant: _t, idempotency_key, dry_run, ...input } = args
+    // The gateway takes tenant, idempotency_key, dry_run and reason out of the arguments (the request-level reason is the approver's
+    // and is never part of input); Core renames a declared alias back to the key it stands for before it validates.
+    const { tenant: _t, idempotency_key, dry_run, reason: _requestReason, ...offered } = args
+    const input = Object.fromEntries(Object.entries(offered).map(([k, v]) => [cap.input_aliases?.[k] ?? k, v]))
     const missing = cap.input_required.filter((k) => !(k in input))
     const tooBig = Object.entries(cap.array_limits).some(([k, l]) => l.max !== null && Array.isArray(input[k]) && input[k].length > l.max)
     if (missing.length || tooBig) return fail("invalid_input", "Input failed validation", true)

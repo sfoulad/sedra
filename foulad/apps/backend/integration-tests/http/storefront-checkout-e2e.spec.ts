@@ -1,5 +1,5 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils"
-import { Modules } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { provisionTenant, SANDBOX_PROVIDER_ID } from "../../src/lib/foulad/provision"
 import { listOptions } from "../../src/lib/foulad/capabilities/delivery"
 import { invoke } from "../../src/lib/foulad/pipeline"
@@ -189,6 +189,148 @@ medusaIntegrationTestRunner({
         expect(done.status).toBe(200)
         expect(done.data.type).toBe("order")
         expect(await orderLinks(cartId)).toHaveLength(1)
+      })
+
+      // Exercise one continuous order history, without a gateway, captures or payment records.
+      // All fixtures belong to this spec's disposable test business.
+      describe("cash at pickup, before collection", () => {
+        const pickupCart = async (quantity: number) => {
+          const id = await newCart(signedIn(), quantity)
+          const shipping = await api.post(`/store/carts/${id}/shipping-methods`, { option_id: pickupId }, signedIn())
+          expect(shipping.status).toBe(200)
+          return { id, lineId: shipping.data.cart.items[0].id as string }
+        }
+        const collection = async (id: string) => {
+          const result = await api.post("/store/payment-collections", { cart_id: id }, signedIn())
+          expect(result.status).toBe(200)
+          return result.data.payment_collection.id as string
+        }
+        const session = (id: string, cfg: ReturnType<typeof signedIn>) =>
+          api.post(`/store/payment-collections/${id}/payment-sessions`, { provider_id: "pp_offline_sedra", data: { method: "cash_at_pickup" } }, cfg)
+
+        const complete = async (cartId: string, pc: string, quantity: number) => {
+          const cfg = await confirmed(cartId)
+          expect((await session(pc, cfg)).status).toBe(200)
+          // Two tabs submit the same confirmation before either sees a response.
+          const submit = () => api.post(`/store/carts/${cartId}/complete`, {}, cfg)
+          const [a, b] = await Promise.all([submit(), submit()])
+          expect([a.status, b.status]).toEqual([200, 200])
+          expect([a.data.type, b.data.type]).toEqual(["order", "order"])
+          const id = a.data.order.id as string
+          expect(b.data.order.id).toBe(id)
+          expect(await orderLinks(cartId)).toEqual([{ order_id: id }])
+          expect(await level()).toEqual({ stocked: 5, reserved: quantity })
+
+          const detail = await run("orders.get", { id })
+          expect(detail).toMatchObject({
+            ok: true,
+            data: {
+              currency_code: "bhd",
+              payment_summary: { payment_state: "not_paid", paid: 0, awaiting_offline_method: "cash_at_pickup" },
+              payment_records: [],
+              payments: [{ source: "offline", method: "cash_at_pickup", status: "awaiting_payment", captured_amount: 0, refunded_amount: 0 }],
+              items_detail: [{ quantity, unit_price: 3.5 }],
+            },
+          })
+          expect(detail.data.payment_summary.outstanding).toBe(detail.data.total)
+          expect(detail.data.total).toBeGreaterThan(0)
+          return { id, item: detail.data.items_detail[0].id as string }
+        }
+
+        beforeEach(async () => {
+          const methods = await run("payments.offline_methods.set", { methods: { cash_at_pickup: { enabled: true } } })
+          expect(methods.ok).toBe(true)
+        })
+
+        it("rejects an outdated review in both languages, accepts the revised cart once and releases its stock once on cancellation", async () => {
+          const { id: cartId, lineId } = await pickupCart(1)
+          const old = await confirmed(cartId)
+          const update = await api.post(`/store/carts/${cartId}/line-items/${lineId}`, { quantity: 2 }, signedIn())
+          expect(update.status).toBe(200)
+          expect(update.data.cart.items).toMatchObject([{ quantity: 2 }])
+          const pc = await collection(cartId)
+          const stale = await session(pc, old)
+          expect(stale.status).toBe(409)
+          const error = stale.data.error.details
+          expect(error).toMatchObject({ reason: "total_changed", currency_code: "bhd", confirmation: { can_confirm: true } })
+          expect(error.previous_total).toMatch(/^\d+\.\d{3}$/)
+          expect(error.new_total).toMatch(/^\d+\.\d{3}$/)
+          expect(Number(error.new_total)).toBeGreaterThan(Number(error.previous_total))
+          expect(error.changes).toContainEqual(expect.objectContaining({
+            kind: "items", message: { en: expect.stringMatching(/items/i), ar: expect.stringMatching(/سلتك/) },
+          }))
+          expect(await orderLinks(cartId)).toHaveLength(0)
+          expect(await level()).toEqual({ stocked: 5, reserved: 0 })
+
+          const { id } = await complete(cartId, pc, 2)
+          const request = { order_id: id, reason: "Customer withdrew before collection" }
+          // Same database, different merchant. An owner in the second business cannot
+          // see or cancel the first one's order, even with the correct order id.
+          const other = await provisionTenant(getContainer(), {
+            handle: "other-pickup", name: "Other Pickup", settings: { test_business: true },
+          })
+          const otherOwner = { ...owner(), id: "user_other_pickup", memberships: { [other.tenant.id]: "owner" as const } }
+          const asOther = (capability: string, input: Record<string, unknown>) =>
+            invoke(getContainer(), otherOwner, {
+              tenant: other.tenant.id, capability, input, idempotency_key: `other-pickup-${++n}`,
+            }, { channel: "app" })
+          expect(await asOther("orders.list", {})).toMatchObject({ ok: true, data: { orders: [], count: 0 } })
+          expect(await asOther("orders.get", { id })).toMatchObject({ ok: false, error: { code: "not_found" } })
+          expect(await asOther("orders.cancel", request)).toMatchObject({ ok: false, error: { code: "not_found" } })
+          expect(await level()).toEqual({ stocked: 5, reserved: 2 })
+
+          const key = `cancel-${id}`
+          const cancel = (input = request) => invoke(getContainer(), owner(), {
+            tenant: shop.tenant.id, capability: "orders.cancel", input, idempotency_key: key,
+          }, { channel: "app" })
+          expect(await cancel()).toMatchObject({ ok: true, status: "success", data: { order_id: id, status: "canceled" } })
+          expect(await level()).toEqual({ stocked: 5, reserved: 0 })
+          expect(await cancel()).toMatchObject({ ok: true, status: "replayed", data: { order_id: id, status: "canceled" } })
+          expect(await cancel({ ...request, reason: "Changed payload" })).toMatchObject({ ok: false, error: { code: "idempotency_conflict" } })
+          expect(await run("orders.get", { id })).toMatchObject({
+            ok: true, data: { status: "canceled", payments: [{ status: "canceled", captured_amount: 0, refunded_amount: 0 }], payment_records: [] },
+          })
+          expect(await level()).toEqual({ stocked: 5, reserved: 0 })
+        })
+
+        it("distinguishes an unpaid pickup return from a refund and restocks only the undamaged unit", async () => {
+          const { id: cartId } = await pickupCart(2)
+          const { id, item } = await complete(cartId, await collection(cartId), 2)
+          const fulfil = await run("orders.fulfillment.create", { order_id: id })
+          expect(fulfil.ok).toBe(true)
+          const shipment = { order_id: id, fulfillment_id: fulfil.data.fulfillment_id }
+          expect(await run("orders.shipment.create", shipment)).toMatchObject({ ok: true, data: { status: "shipped" } })
+          expect(await run("orders.delivery.mark_delivered", shipment)).toMatchObject({ ok: true, data: { status: "delivered" } })
+          expect(await level()).toEqual({ stocked: 3, reserved: 0 })
+
+          const pg = getContainer().resolve(ContainerRegistrationKeys.PG_CONNECTION) as any
+          const options = await pg.raw(`select so.id from shipping_option so join shipping_option_type t
+            on t.id = so.shipping_option_type_id where t.code = ? and so.deleted_at is null`, [`${shop.tenant.handle}-return`])
+          expect(options.rows).toHaveLength(1)
+          const requested = await api.post("/store/returns", {
+            order_id: id, items: [{ id: item, quantity: 2 }], return_shipping: { option_id: options.rows[0].id },
+          }, signedIn())
+          expect(requested.status).toBe(200)
+          expect(await level()).toEqual({ stocked: 3, reserved: 0 })
+          const returns = await pg.raw('select id from "return" where order_id = ? and deleted_at is null', [id])
+          expect(returns.rows).toHaveLength(1)
+          const receipt = { return_id: returns.rows[0].id, lines: [{ item_id: item, received_quantity: 1, damaged_quantity: 1 }] }
+          expect(await run("orders.returns.confirm_receipt", receipt)).toMatchObject({
+            ok: true, data: { order_id: id, fully_received: true, location_id: shop.stock_location_id },
+          })
+          expect(await level()).toEqual({ stocked: 4, reserved: 0 })
+          expect(await run("orders.returns.confirm_receipt", receipt)).toMatchObject({
+            ok: false, error: { code: "conflict", details: { reason: "already_received" } },
+          })
+
+          // The order was never paid. Even one fils must be refused.
+          const refund = await run("payments.refund_record", { order_id: id, method: "cash_at_pickup", amount: 0.001, note: "Uncollected order" })
+          expect(refund).toMatchObject({ ok: false, error: { code: "conflict", details: { reason: "exceeds_refundable" } } })
+          expect(await run("orders.get", { id })).toMatchObject({
+            ok: true, data: { payment_records: [], payments: [{ captured_amount: 0, refunded_amount: 0 }] },
+          })
+          expect(await level()).toEqual({ stocked: 4, reserved: 0 })
+        })
       })
     })
   },

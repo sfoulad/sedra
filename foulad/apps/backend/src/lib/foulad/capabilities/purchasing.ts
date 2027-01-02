@@ -64,6 +64,7 @@ defineCapability({
   action: "write", scope: "orders:write", minRole: "viewer",
   permission: "purchasing.manage",
   tenantScoped: true, humanApproval: true,
+  inputAliases: { return_reason: "reason" },
   input: z.object({ date: Dt, purchase_event_id: EventId, lines: z.array(z.object({ sku: z.string().max(64), qty: Money }).strict()).max(200), reason: z.string().max(140).optional() }).strict(),
   preview: async (ctx, i) => previewPurchasing(ctx, "purchase.returned", i),
   handler: async (ctx, i) => recordPurchasing(ctx, "purchase.returned", i),

@@ -3,7 +3,7 @@ import crypto from "crypto"
 import fs from "fs"
 import path from "path"
 import "../capabilities"
-import { describeCapability, listCapabilities, isCapabilityEnabled } from "../registry"
+import { describeCapability, listCapabilities, isCapabilityEnabled, resolveInputAliases } from "../registry"
 import { DOC_ENV, accessActor } from "../mcp-coverage-doc"
 import { GATEWAY_META_TOOLS, classifyCapability, reconcile, toolNameOf } from "../mcp-reconcile"
 import { LISTED_THOUGH_REFUSED } from "../merchant-only"
@@ -95,6 +95,8 @@ function buildSnapshot() {
       returns_untrusted_content: !!c.returnsUntrustedContent,
       dry_run_preview: d.dry_run_preview,
       listed_though_refused: LISTED_THOUGH_REFUSED.has(c.name),
+      ...(c.inputAliases ? { input_aliases: c.inputAliases } : {}),
+      ...(c.gatewayInputs ? { gateway_inputs: c.gatewayInputs } : {}),
       input_required: ((d.input_schema as any)?.required ?? []).slice().sort(),
       input_properties: Object.fromEntries(Object.entries<any>((d.input_schema as any)?.properties ?? {}).map(([k, v]) => [k, v?.type ?? (v?.enum ? "enum" : v?.anyOf ? "anyOf" : "unknown")]).sort(([a], [b]) => String(a).localeCompare(String(b)))),
       array_limits: arrayLimits(d.input_schema),
@@ -233,7 +235,8 @@ describe("MCP acceptance catalogue inputs", () => {
         const cap = caps.get(st.capability ?? s.capability)
         if (st.kind !== "tool" || !cap) continue
         const outcome = st.expect?.outcome ?? "allowed"
-        const r = cap.input.safeParse(subst(st.input ?? {}))
+        // A tool step carries the names the tool offers (an alias for a key the gateway keeps for itself); Core renames them back.
+        const r = cap.input.safeParse(resolveInputAliases(cap, subst(st.input ?? {})).input)
         if (s.family === "bulk_limit" && outcome === "invalid_input") {
           const tooBig = !r.success && r.error.issues.some((i: any) => i.code === "too_big" && i.path[0] === s.bulk?.property)
           if (!tooBig) bad.push(`${s.id}: the padded ${s.bulk?.property} is not refused for size`)

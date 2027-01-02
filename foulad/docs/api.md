@@ -30,6 +30,20 @@ Response:
 ```
 HTTP: 200 success/dry-run/replay, 202 pending approval, 400 invalid, 401, 403 forbidden/tenant_forbidden/not_a_member, 404, 409 conflict/idempotency, 429.
 
+### Request reason and the reason kept with a record (additive, 2026-12-27)
+
+`reason` at the top of the envelope is the request reason: why an assistant proposes a sensitive change, stored on the approval
+request and shown to the person who decides. Some capabilities also take their own reason inside `input` (a cancellation
+reason, a reversal reason, ...), which is kept with the record. They are separate fields and neither fills the other.
+
+The MCP gateway keeps `tenant`, `idempotency_key`, `dry_run` and `reason` for itself, so a capability whose input key has one of
+those names declares an alias, published in the capability descriptor as `input_aliases` (`{ "cancellation_reason": "reason" }`).
+Core renames the alias to the key before validation, on every channel (agent, app, MCP, approvals, office recommendations). The
+key itself stays accepted wherever it was accepted; sending both with different values is refused (400 `invalid_input`,
+`details.reason: input_alias_conflict`). The MCP tool offers the alias only. A key that the gateway carries itself
+(`finance.opening_receivables.import` `dry_run`) is published as `gateway_inputs`. A test (`mcp-gateway-input-contract`) checks
+every capability offered over MCP against this rule, so a new capability cannot declare a reserved key without a mapping.
+
 **Merchant View.** App requests may send `X-Sedra-Context: merchant` (or `?context=merchant`). Authorization then uses only the caller's membership in the business (role and vendor seat): platform-admin powers are dropped, a caller without a membership gets 403 `not_a_member`, `/experience` returns the membership role with `context: "merchant"`, and audit rows record the channel as `app.merchant`.
 
 ## Foulad admin routes

@@ -74,6 +74,8 @@ defineCapability({
   title: "Import opening receivables",
   description: "Sends the accounting ledger the amounts customers still owed on orders placed before the books started: for each such order, the order total less what was paid (net of refunds) before the books start; settled, cancelled and non-BHD orders send nothing. Later payments are allocated against it by accounting. dry_run=true lists exactly what would be sent (order, amount) and changes nothing. Optional order_ids narrows it; at most 200 orders a call (has_more tells you to call again). One event per order, so repeating is safe. Needs an active accounting (ERP) connection (409 erp_not_active) and started books (409 books_not_started). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
   action: "write", scope: "orders:write", minRole: "viewer", permission: "banking.manage", tenantScoped: true, humanApproval: true,
+  // Over MCP the gateway's own dry_run argument has this effect (the preview below lists the same orders), so the key is not offered twice.
+  gatewayInputs: ["dry_run"],
   input: z.object({ dry_run: z.boolean().optional(), order_ids: z.array(z.string().min(8).max(96)).max(200).optional(), limit: z.number().int().min(1).max(200).optional() }).strict(),
   preview: async (ctx, i) => importOpeningReceivables(ctx.container, ctx.tenantId!, actorFrom(`${ctx.actor.type}:${ctx.actor.id}`, ctx.requestId), { ...i, dry_run: true }),
   handler: async (ctx, i) => importOpeningReceivables(ctx.container, ctx.tenantId!, actorFrom(`${ctx.actor.type}:${ctx.actor.id}`, ctx.requestId), i),
@@ -135,6 +137,7 @@ defineCapability({
   title: "Correct a bank allocation",
   description: "Replaces the items and amounts of an allocation (allocation_id from finance.bank.allocations) in ONE step: the new items replace the old ones entirely and the line stays the same. A reason is required. Same amount rule and limits as finance.bank.allocate, checked with the old version released. Optional version (the version you saw; REQUIRED, with a fixed date, in an AI proposal): if the allocation has moved on, 422 allocation_not_latest; a reversed allocation is 422 allocation_reversed; 409 allocation_held or allocation_version_failed when an event of the allocation is held or refused. Needs banking.reconcile (managers by default). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
   planFeature: "banking", action: "write", scope: "orders:write", minRole: "viewer", permission: "banking.reconcile", tenantScoped: true, humanApproval: true,
+  inputAliases: { correction_reason: "reason" },
   input: z.object({ allocation_id: AllocationId, items: AllocItems, reason: Reason, date: OptionalDate, note: z.string().max(140).optional(), version: z.number().int().min(1).max(999).optional() }).strict(),
   preview: async (ctx, i) => previewAllocation(allocCtx(ctx), "correct", i),
   handler: async (ctx, i) => recordAllocation(allocCtx(ctx), "correct", i),
@@ -145,6 +148,7 @@ defineCapability({
   title: "Reverse a bank allocation",
   description: "Undoes an allocation completely (the line and its items become open again; the history is kept). A reason is required. Reversing an allocation already reversed returns the existing reversal with duplicate=true. Optional version (the version you saw; REQUIRED, with a fixed date, in an AI proposal): 422 allocation_not_latest if it moved on; 409 allocation_held or allocation_reversal_failed. Needs the owner role (and banking.reconcile). AI assistants can only PROPOSE it; a person approves it in the Sedra app. Beta.",
   planFeature: "banking", action: "write", scope: "orders:write", minRole: "owner", permission: "banking.reconcile", tenantScoped: true, humanApproval: true,
+  inputAliases: { reversal_reason: "reason" },
   input: z.object({ allocation_id: AllocationId, reason: Reason, date: OptionalDate, version: z.number().int().min(1).max(999).optional() }).strict(),
   preview: async (ctx, i) => previewAllocation(allocCtx(ctx), "reverse", i),
   // The allocation entry the reversal would undo (a later correction changes it, with or without a named version).
